@@ -23,6 +23,14 @@ namespace BookDownloader
         public string Source = "LibGen";               // LibGen, Memory of the World, Randombook, Anna's Archive
         public List<string> DirectUrls = new List<string>();   // linkuri directe cunoscute din căutare (ex. Memory of the World)
         public string Isbn = "";
+        // Căutarea tematică și cea avansată aduc și cărți fără fișier (doar fișa din catalog) sau pagini web.
+        public string Access = BookAccess.File;   // vezi BookAccess
+        public string InfoUrl;                    // pagina cărții (catalog, bibliotecă digitală, pagină web)
+        public string Note = "";                  // ex. „text, fără paginație” sau „verificat: PDF, 2,1 MB”
+        public string FileCheck;                  // pentru fișele din catalog: rezultatul căutării de fișiere
+        public List<Book> Files;                  // fișierele găsite pentru o fișă din catalog
+        public bool StrictWeb;                    // fișier găsit pe web: se acceptă doar formate de carte, cu scanare antivirus
+        public int Rank;                          // ordinea relevanței la sursă
 
         public string AuthorsText { get { return string.Join(", ", Authors); } }
 
@@ -38,6 +46,16 @@ namespace BookDownloader
             string ext = string.IsNullOrEmpty(FileType) ? "bin" : FileType.ToLowerInvariant();
             return FileNames.Sanitize(sb.ToString()) + "." + ext;
         }
+    }
+
+    /// <summary>Cum se poate obține o carte din rezultate.</summary>
+    public static class BookAccess
+    {
+        public const string File = "fișier";            // se descarcă direct
+        public const string Free = "liber online";      // bibliotecă digitală, domeniu public
+        public const string Borrow = "împrumut online"; // Open Library / archive.org, cere cont
+        public const string Catalog = "doar fișă";      // există cartea, fișierul trebuie căutat
+        public const string Page = "pagină web";        // pagină găsită pe web, de verificat în browser
     }
 
     public class SearchOutcome

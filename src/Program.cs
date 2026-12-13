@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Book Downloader")]
 [assembly: AssemblyCopyright("MIT")]
 // Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 [assembly: ComVisible(false)]
 
 namespace BookDownloader
@@ -31,6 +31,8 @@ namespace BookDownloader
                 Http.Init();
                 var settings = AppSettings.Load();
                 Theme.Init();
+                var custom = CustomSpec.Parse(settings.CustomTheme);
+                if (custom != null) Theme.SetCustom(custom);
                 Theme.Apply(settings.Theme, false);
                 ProviderStats.Load();
                 Application.Run(new MainForm(settings));

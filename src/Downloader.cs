@@ -35,6 +35,8 @@ namespace BookDownloader
         public string Folder;
         public string FilePath;           // completat când s-a terminat
         public bool ExpectPdf;
+        public bool StrictBook;           // fișier găsit pe un site necunoscut: doar formate de carte, scanare antivirus
+        public string LastUrl;            // linkul de pe care s-a descărcat ultimul transfer
         public string ExpectedMd5;
         public string BrowserFallback;    // pagina de deschis manual dacă totul eșuează
         public Func<DownloadItem, CancellationToken, Task<List<string>>> GetCandidates;
@@ -394,8 +396,33 @@ namespace BookDownloader
                 item.Log("MD5 verificat: " + actual);
             }
             string name = src.FileName ?? item.Name;
+            if (item.StrictBook)
+            {
+                // fișier de pe un site necunoscut: tipul real decide extensia, apoi îl scanează Defender
+                string ext = FileSafety.ExtensionFor(part);
+                if (ext == null)
+                {
+                    item.Log("Respins: " + host + " a trimis un fișier care nu e o carte.");
+                    errors.Add(host + ": fișierul nu e o carte (respins)");
+                    TryDelete(part);
+                    return false;
+                }
+                name = Path.GetFileNameWithoutExtension(name) + "." + ext;
+                SetStatus(item, "Scanez fișierul cu Microsoft Defender…");
+                var clean = await FileSafety.ScanAsync(part, ct).ConfigureAwait(false);
+                if (clean == false)
+                {
+                    item.Log("Microsoft Defender a găsit o amenințare în fișierul de la " + host + ". Fișierul a fost șters.");
+                    errors.Add(host + ": amenințare detectată de antivirus (fișier șters)");
+                    ProviderStats.RecordFailure(host, "fișier periculos");
+                    TryDelete(part);
+                    return false;
+                }
+                item.Log(clean == true ? "Scanat cu Microsoft Defender: nicio amenințare." : "Scanarea cu Microsoft Defender nu a fost posibilă (antivirusul tău îl verifică la deschidere).");
+            }
             string target = FileNames.Unique(item.Folder, name);
             File.Move(part, target);
+            FileSafety.MarkFromInternet(target, item.LastUrl);
             item.FilePath = target;
             item.Name = name;
             if (src.IsAlternative) item.Note = "alt fișier al aceleiași cărți";
@@ -427,6 +454,7 @@ namespace BookDownloader
             string host = Http.HostOf(url);
             item.State = DownloadState.Downloading;
             item.CurrentHost = host;
+            item.LastUrl = url;
             item.Speed = 0;
             long existing = canResume && File.Exists(part) ? new FileInfo(part).Length : 0;
             if (!canResume) TryDelete(part);
@@ -489,6 +517,7 @@ namespace BookDownloader
                                 }
                                 if (head == 0) { ProviderStats.RecordFailure(finalHost, "răspuns gol"); return AttemptResult.Of(AttemptKind.Fail, finalHost, "răspuns gol"); }
                                 string reason = Validate(buffer, head, mediaType, expectPdf);
+                                if (reason == null) reason = FileSafety.Check(buffer, head, item.StrictBook);
                                 if (reason != null)
                                 {
                                     if (reason == HtmlReason)

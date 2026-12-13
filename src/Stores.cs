@@ -22,6 +22,12 @@ namespace BookDownloader
         public string Category, Name, SearchUrl;   // SearchUrl: cu {q}, {q+} (spații → +) sau {q-} (spații → -); fără {q} = se detectează formularul
         public string Kind = "";                   // "" (pagină HTML), shopify, openlibrary, archive, gutendex, browser
         public bool Enabled = true;
+        public string City = "";                   // orașul (orașele, separate prin virgulă) magazinului fizic; gol = online, toată țara
+
+        public List<string> Cities
+        {
+            get { return (City ?? "").Split(',').Select(c => c.Trim()).Where(c => c.Length > 0).ToList(); }
+        }
 
         public string Domain { get { return Http.HostOf(SearchUrl.Replace("{q}", "x").Replace("{q+}", "x").Replace("{q-}", "x")); } }
         public bool HasTemplate { get { return SearchUrl.Contains("{q"); } }
@@ -38,6 +44,9 @@ namespace BookDownloader
     public class StoreHit
     {
         public string Title = "", Url = "", Price = "", Detail = "";
+        public string Author = "";       // autorul afișat lângă produs (dacă se poate citi)
+        public string Kind = "";         // fizic, ebook, fizic+ebook, audio
+        public string Context = "";      // textul din jurul produsului (pentru filtrul „doar autor”)
         public bool? InStock;
         public double Score;
         public bool TitleMatch = true;   // termenul căutat e în titlul produsului (nu doar în textul din jur)
@@ -62,6 +71,63 @@ namespace BookDownloader
         }
 
         public bool Available { get { return Status == StoreStatus.Found && Hits.Any(h => h.InStock != false); } }
+
+        /// <summary>Tipurile cărților găsite: „Fizic”, „Ebook”, „Fizic, ebook”, „Audio”.</summary>
+        public string KindText
+        {
+            get
+            {
+                var hits = Hits.Where(h => h.InStock != false).ToList();
+                if (hits.Count == 0) hits = Hits;
+                bool phys = hits.Any(h => h.Kind.Contains("fizic")), eb = hits.Any(h => h.Kind.Contains("ebook")), au = hits.Any(h => h.Kind == "audio");
+                var parts = new List<string>();
+                if (phys) parts.Add("Fizic");
+                if (eb) parts.Add(parts.Count > 0 ? "ebook" : "Ebook");
+                if (au) parts.Add(parts.Count > 0 ? "audio" : "Audio");
+                return string.Join(", ", parts);
+            }
+        }
+
+        /// <summary>Rezultatul văzut prin filtrul de tip (0 toate, 1 doar fizic, 2 doar ebook).</summary>
+        public StoreResult View(int kind)
+        {
+            if (kind == 0 || Status != StoreStatus.Found) return this;
+            var hits = Hits.Where(h => kind == 1 ? (h.Kind.Contains("fizic") || h.Kind.Length == 0) : h.Kind.Contains("ebook")).ToList();
+            if (hits.Count == Hits.Count) return this;
+            var v = new StoreResult { Store = Store, Status = hits.Count > 0 ? StoreStatus.Found : StoreStatus.NotFound, Hits = hits, SearchUrl = SearchUrl, Ms = Ms };
+            v.Message = hits.Count > 0 ? hits.Count + (hits.Count == 1 ? " potrivire" : " potriviri") : (kind == 1 ? "are doar ediția electronică" : "are doar ediția tipărită");
+            return v;
+        }
+    }
+
+    /// <summary>Ce caută utilizatorul în magazine și cum se potrivesc rezultatele.</summary>
+    public class StoreQuery
+    {
+        public const int TitleAndAuthor = 0, TitleOnly = 1, AuthorOnly = 2, Anywhere = 3;
+        public int Mode = Anywhere;
+        public string Title = "", Author = "";
+
+        /// <summary>Textul trimis motorului de căutare al magazinului.</summary>
+        public string Text
+        {
+            get
+            {
+                if (Mode == AuthorOnly) return Author.Trim();
+                if (Mode == TitleOnly) return Title.Trim();
+                return (Title + " " + Author).Trim();
+            }
+        }
+
+        public string Describe()
+        {
+            switch (Mode)
+            {
+                case TitleOnly: return "titlul „" + Title.Trim() + "”";
+                case AuthorOnly: return "autorul „" + Author.Trim() + "”";
+                case TitleAndAuthor: return "„" + Title.Trim() + "”" + (Author.Trim().Length > 0 ? " de " + Author.Trim() : "");
+                default: return "„" + Text + "”";
+            }
+        }
     }
 
     /// <summary>
@@ -75,32 +141,36 @@ namespace BookDownloader
         public const string EdRo = "Edituri (RO)";
         public const string NewWorld = "Carte nouă (străinătate)";
         public const string UsedWorld = "Anticariate (străinătate)";
-        public const string Digital = "Biblioteci digitale";
-        public static readonly string[] Categories = { AntRo, LibRo, EdRo, NewWorld, UsedWorld, Digital };
+        public static readonly string[] Categories = { AntRo, LibRo, EdRo, NewWorld, UsedWorld };
+        /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
+        public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 1;
+        const int CatalogVersion = 2;
+        // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei)
+        static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)" };
         public static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores.txt"); } }
 
         static readonly string[] Defaults =
         {
             // ---- anticariate și second-hand, România
             AntRo + "|PrintreCarti|https://www.printrecarti.ro/?cauta={q}|",
-            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}|",
+            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}||Cluj-Napoca",
             AntRo + "|Anticariat Unu|https://www.anticariat-unu.ro/cautare?keyword={q}|",
-            AntRo + "|Anticariat Logos (Iași)|https://anticariatlogos.ro/index.php?controller=search&s={q}|",
+            AntRo + "|Anticariat Logos (Iași)|https://anticariatlogos.ro/index.php?controller=search&s={q}||Iași",
             AntRo + "|Anticariat Arhaic|https://anticariatarhaic.ro/?s={q}&post_type=product|",
             AntRo + "|Anticariatonline.ro|https://www.anticariatonline.ro/cautare/{q}|",
-            AntRo + "|Anticariat Ursu (Iași)|https://anticariat-ursu.ro/index.php?route=product/search&search={q}|",
+            AntRo + "|Anticariat Ursu (Iași)|https://anticariat-ursu.ro/index.php?route=product/search&search={q}||Iași",
             AntRo + "|Anticariat.org|https://www.anticariat.org/advanced_search_result.php?keywords={q}|",
             AntRo + "|Cărți Online (anticariat)|https://www.carti-online.ro/?s={q}&post_type=product|",
             AntRo + "|Anticariat Albert|https://anticariatalbert.com/search/suggest.json?q={q}&resources%5Btype%5D=product&resources%5Blimit%5D=10|shopify",
-            AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/|",
+            AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București",
             AntRo + "|Cartea de citit|https://www.carteadecitit.ro/?s={q}&post_type=product|",
             AntRo + "|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product|",
             AntRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}|",
             AntRo + "|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
             AntRo + "|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
             AntRo + "|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
+            AntRo + "|Google: „anticariat”|https://www.google.com/search?q=%22{q}%22+anticariat|browser",
             // ---- librării, România
             LibRo + "|Libris|https://www.libris.ro/search?q={q}|",
             LibRo + "|Cărturești|https://carturesti.ro/product/search/{q}|",
@@ -113,15 +183,15 @@ namespace BookDownloader
             LibRo + "|Libristo|https://www.libristo.ro/ro/cautare?t={q}|",
             LibRo + "|Cartepedia|https://www.cartepedia.ro/cautare?q={q}|",
             LibRo + "|Librăria Delfin|https://www.librariadelfin.ro/cauta?q={q}|",
-            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}|",
+            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București",
             LibRo + "|BookNation|https://www.booknation.ro/cauta?q={q}|",
             LibRo + "|CLB|https://www.clb.ro/cauta/{q}|",
             LibRo + "|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",
-            LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product|",
+            LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product||București",
             LibRo + "|Bookhub|https://www.bookhub.ro/?s={q}&post_type=product|",
             LibRo + "|Librăriile Humanitas|https://www.libhumanitas.ro/cautare?q={q}|",
-            LibRo + "|Paideia|https://www.paideia.ro/en/search?search_query={q}&controller=search|",
-            LibRo + "|Cartier (Chișinău)|https://www.cartier.md/?s={q}&post_type=product|",
+            LibRo + "|Paideia|https://www.paideia.ro/en/search?search_query={q}&controller=search||București",
+            LibRo + "|Cartier (Chișinău)|https://www.cartier.md/?s={q}&post_type=product||Chișinău",
             // ---- edituri, România
             EdRo + "|Humanitas|https://humanitas.ro/search/{q}|",
             EdRo + "|Polirom|https://polirom.ro/cautare?q={q}|",
@@ -171,13 +241,6 @@ namespace BookDownloader
             UsedWorld + "|Maremagnum|https://www.maremagnum.com/it/search/?q={q}|",
             UsedWorld + "|BookFinder (comparator)|https://www.bookfinder.com/search/?keywords={q}&mode=basic&st=sr&ac=qr|browser",
             UsedWorld + "|viaLibri (meta-căutare)|https://www.vialibri.net/searches?all_text={q}|browser",
-            // ---- biblioteci digitale
-            Digital + "|Open Library|https://openlibrary.org/search.json?q={q}&limit=12&fields=key,title,author_name,first_publish_year,ebook_access,has_fulltext|openlibrary",
-            Digital + "|Internet Archive|https://archive.org/advancedsearch.php?q={q}+AND+mediatype%3Atexts&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=year&rows=12&output=json|archive",
-            Digital + "|Project Gutenberg|https://gutendex.com/books?search={q}|gutendex",
-            Digital + "|Google Books|https://www.google.com/search?tbm=bks&q={q}|browser",
-            Digital + "|WorldCat (biblioteci)|https://search.worldcat.org/search?q={q}|browser",
-            Digital + "|Google: „anticariat”|https://www.google.com/search?q=%22{q}%22+anticariat|browser",
         };
 
         public static List<Store> Parse(IEnumerable<string> lines)
@@ -192,7 +255,7 @@ namespace BookDownloader
                 string url = p[2];
                 if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
                 var opts = p.Length > 3 ? p[3].ToLowerInvariant() : "";
-                var s = new Store { Category = p[0], Name = p[1], SearchUrl = url };
+                var s = new Store { Category = p[0], Name = p[1], SearchUrl = url, City = p.Length > 4 ? p[4] : "" };
                 foreach (var o in opts.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     if (o == "off" || o == "oprit") s.Enabled = false;
@@ -206,7 +269,7 @@ namespace BookDownloader
         static string Line(Store s)
         {
             string opts = s.Kind + (s.Enabled ? "" : (s.Kind.Length > 0 ? "," : "") + "off");
-            return s.Category + " | " + s.Name + " | " + s.SearchUrl + " | " + opts;
+            return s.Category + " | " + s.Name + " | " + s.SearchUrl + " | " + opts + (s.City.Length > 0 ? " | " + s.City : "");
         }
 
         /// <summary>Citește lista; la prima pornire (sau după o versiune nouă a aplicației) adaugă magazinele implicite.</summary>
@@ -229,8 +292,9 @@ namespace BookDownloader
                     {
                         var old = list.FirstOrDefault(x => string.Equals(x.Name, d.Name, StringComparison.OrdinalIgnoreCase));
                         if (old == null) list.Add(d);
-                        else { old.SearchUrl = d.SearchUrl; old.Kind = d.Kind; old.Category = d.Category; }
+                        else { old.SearchUrl = d.SearchUrl; old.Kind = d.Kind; old.Category = d.Category; if (old.City.Length == 0) old.City = d.City; }
                     }
+                    list.RemoveAll(x => Removed.Contains(x.Name, StringComparer.OrdinalIgnoreCase));
                     Write(list);
                 }
                 return list.Count > 0 ? list : defaults;
@@ -246,7 +310,8 @@ namespace BookDownloader
                 var sb = new StringBuilder();
                 sb.AppendLine("# catalog-version: " + CatalogVersion);
                 sb.AppendLine("# Magazinele în care Book Downloader verifică disponibilitatea unei cărți.");
-                sb.AppendLine("# O linie pe magazin:  Categorie | Nume | URL de căutare | opțiuni");
+                sb.AppendLine("# O linie pe magazin:  Categorie | Nume | URL de căutare | opțiuni | Oraș");
+                sb.AppendLine("#   Oraș: localitatea magazinului fizic (mai multe, separate prin virgulă); gol = magazin online, livrează în toată țara.");
                 sb.AppendLine("#   URL: {q} = textul căutat; {q+} = cuvinte unite cu +; {q-} = cuvinte unite cu -.");
                 sb.AppendLine("#   Poți scrie doar adresa site-ului (ex. https://anticariatul-meu.ro/): aplicația îi găsește singură formularul de căutare.");
                 sb.AppendLine("#   Opțiuni: off (dezactivat), browser (doar deschide căutarea în browser), shopify, openlibrary, archive, gutendex.");
@@ -346,7 +411,7 @@ namespace BookDownloader
         }
 
         // ------------------------------------------------------------------ căutare
-        public static async Task SearchAll(string query, IList<Store> stores, Action<StoreResult> onResult, CancellationToken ct)
+        public static async Task SearchAll(StoreQuery query, IList<Store> stores, Action<StoreResult> onResult, CancellationToken ct)
         {
             LoadDiscovered();
             var gate = new SemaphoreSlim(12);
@@ -363,8 +428,9 @@ namespace BookDownloader
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
-        public static async Task<StoreResult> SearchOne(Store store, string query, CancellationToken ct)
+        public static async Task<StoreResult> SearchOne(Store store, StoreQuery sq, CancellationToken ct)
         {
+            string query = sq.Text;
             var res = new StoreResult { Store = store };
             var sw = Stopwatch.StartNew();
             var tokens = Tokens(query);
@@ -453,7 +519,18 @@ namespace BookDownloader
             // pagina spune explicit că nu a găsit nimic: rămân doar produsele cu termenul în titlu
             // (unele site-uri propun totuși cărți asemănătoare), nu cele potrivite doar după textul din jur
             if (res.Hits.Count > 0 && store.Kind.Length == 0 && NoResults(r.Body)) res.Hits = res.Hits.Where(h => h.TitleMatch).ToList();
-            res.Hits = res.Hits.OrderByDescending(h => h.Score).Take(15).ToList();
+            int raw = res.Hits.Count;
+            foreach (var h in res.Hits) if (h.Kind.Length == 0) h.Kind = DefaultKind(store, h);
+            if (!isbn) res.Hits = ApplyMode(res.Hits, sq);
+            res.Hits = res.Hits.OrderByDescending(h => h.Score).Take(sq.Mode == StoreQuery.AuthorOnly ? 30 : 15).ToList();
+            if (res.Hits.Count == 0 && raw > 0)
+            {
+                res.Status = StoreStatus.NotFound;
+                res.Message = sq.Mode == StoreQuery.AuthorOnly ? "are cărți despre „" + sq.Author.Trim() + "”, dar nu scrise de el"
+                            : sq.Mode == StoreQuery.TitleOnly ? "termenul apare doar la autor sau în descriere, nu în titlu"
+                            : "rezultatele nu se potrivesc cu titlul și autorul";
+                return res;
+            }
             if (res.Hits.Count > 0)
             {
                 res.Status = StoreStatus.Found;
@@ -630,7 +707,7 @@ namespace BookDownloader
         // „disponibil” doar ca întreg („Disponibilitate” din filtrele paginii nu înseamnă că produsul e în stoc)
         static readonly Regex InRx = new Regex(@"\b(?:in stoc|în stoc|stoc limitat|stoc furnizor|disponibil[aă]?|livrare in|livrare în|in stock|add to cart|adauga in cos|adaugă în coș|adauga in co|auf lager|sofort lieferbar|en stock|disponibile|disponible)\b", RegexOptions.IgnoreCase);
 
-        class Anchor { public int Start, End; public string Href, Text, Extra = "", Before = ""; public double Score; public string Window; public bool InAnchor; }
+        class Anchor { public int Start, End; public string Href, Text, Extra = "", Before = ""; public double Score; public string Window; public bool InAnchor; public string Author = "", Own = "", KindText = ""; }
 
         // texte de interfață care apar lipite de titluri: insigne, butoane
         static readonly Regex Badge = new Regex(@"^(?:-?\d{1,2}\s?%|sponsored ad\s?–|sponsored|sponsorizat|vezi detalii|detalii|nou|new|reducere|xmas deals|black friday|lips[aă] stoc|stoc epuizat|epuizat|top|bestseller|promo(?:tie)?|ofert[aă])(?=\s|$)\s*", RegexOptions.IgnoreCase);
@@ -734,6 +811,10 @@ namespace BookDownloader
                 an.Score = score + (hasInAnchor > 0 ? 0.2 * hasInAnchor / tokens.Count : 0);
                 an.InAnchor = hasInAnchor > 0;
                 an.Window = after;
+                int blockStart = Math.Max(prevEnd, an.Start - 700), blockEnd = Math.Min(Math.Max(nextProduct, an.End), an.End + 3000);
+                an.Author = ExtractAuthor(html.Substring(blockStart, Math.Max(0, blockEnd - blockStart)), productWin);
+                an.Own = own;
+                an.KindText = an.Text + " " + an.Extra + " " + productWin + " " + an.Href;
                 candidates.Add(an);
             }
 
@@ -744,6 +825,9 @@ namespace BookDownloader
                                     .OrderByDescending(t => tokens.Count(tok => ContainsWord(Fold(t), tok)))
                                     .ThenByDescending(t => t.Length).FirstOrDefault() ?? TitleOf(best.Text);
                 var hit = new StoreHit { Title = Clean(title), Url = best.Href, Score = best.Score, TitleMatch = group.Any(c => c.InAnchor) };
+                hit.Author = group.Select(c => c.Author).FirstOrDefault(a => a.Length > 0) ?? "";
+                hit.Context = best.Own;
+                hit.Kind = DetectKind(string.Join(" ", group.Select(c => c.KindText)));
                 // prețul: în textul de după link (până la următorul produs)
                 var nextStart = anchors.Where(x => x.Start > best.End && candidates.Contains(x) && x.Href != best.Href).Select(x => x.Start).DefaultIfEmpty(-1).First();
                 string localWin = best.Window;
@@ -823,6 +907,131 @@ namespace BookDownloader
             return (n.Trim() + " " + c).Trim();
         }
 
+        // ------------------------------------------------------------------ autor, tip (fizic / ebook), filtrul după titlu sau autor
+        static readonly Regex AuthorElem = new Regex(@"<(\w+)\b[^>]*\b(?:class|itemprop|id)\s*=\s*[""'][^""']*(?:author|autor|brand|manufacturer|creator|contributor|writer|scriitor|verfasser|auteur|autore)[^""']*[""'][^>]*>([\s\S]{0,400}?)</\1>", RegexOptions.IgnoreCase);
+        static readonly Regex AuthorLink = new Regex(@"<a\b[^>]*href\s*=\s*[""'][^""']*(?:/autori?/|/autor-|/authors?/|/author-|/contributors?/|/scriitori?/|/autoren/|/auteurs?/|[?&](?:autor|author|manufacturer_id|brand)=)[^""']*[""'][^>]*>([\s\S]{0,200}?)</a>", RegexOptions.IgnoreCase);
+        static readonly Regex AuthorLabel = new Regex(@"(?:^|[\s|•·,;(])(?:autor(?:i|ul)?|author(?:s)?|de|by|von|par|di|por|scris de|written by)\s*:?\s+([A-ZĂÂÎȘŞȚŢÄÖÜÉÈ][\w.\-' ăâîșşțţäöüéèáíóúñ]{2,60}?)(?=\s*(?:$|[|•·;(\n]|\d|lei|ron|€|\$|editura|publisher|isbn|an |pret|preț))", RegexOptions.None);
+
+        /// <summary>Autorul afișat lângă produs: elemente marcate „author”, linkuri spre pagina autorului sau „Autor: …”.</summary>
+        static string ExtractAuthor(string blockHtml, string blockText)
+        {
+            var found = new List<string>();
+            foreach (Match m in AuthorElem.Matches(blockHtml))
+            {
+                string t = Html.Text(m.Groups[2].Value).Trim();
+                t = Regex.Replace(t, @"^(autor(i|ul)?|author(s)?|de|by|von|par)\s*:?\s*", "", RegexOptions.IgnoreCase).Trim();
+                if (t.Length >= 3 && t.Length <= 80) found.Add(t);
+            }
+            foreach (Match m in AuthorLink.Matches(blockHtml))
+            {
+                string t = Html.Text(m.Groups[1].Value).Trim();
+                if (t.Length >= 3 && t.Length <= 80) found.Add(t);
+            }
+            if (found.Count == 0)
+            {
+                var m = AuthorLabel.Match(blockText ?? "");
+                if (m.Success) found.Add(m.Groups[1].Value.Trim());
+            }
+            return string.Join(", ", found.Distinct().Take(3));
+        }
+
+        static readonly Regex EbookRx = new Regex(@"\b(?:e-?books?|epub|kindle|carte electronic[aă]|carte digital[aă]|format (?:electronic|digital)|e-?carte|digitale ausgabe|livre num[ée]rique|libro digitale|libro electr[oó]nico|pdf)\b", RegexOptions.IgnoreCase);
+        static readonly Regex AudioRx = new Regex(@"\b(?:audiobook|audio ?book|carte audio|audiocarte|h[öo]rbuch|livre audio|audiolibro|audible)\b", RegexOptions.IgnoreCase);
+        static readonly Regex PhysRx = new Regex(@"\b(?:paperback|hardcover|hardback|softcover|bro[sș]at[aă]?|cartonat[aă]?|copert[aă]|taschenbuch|gebunden|broch[ée]|reli[ée]|tapa (?:blanda|dura)|copertina|mass market)\b", RegexOptions.IgnoreCase);
+
+        static string DetectKind(string text)
+        {
+            bool eb = EbookRx.IsMatch(text ?? ""), ph = PhysRx.IsMatch(text ?? ""), au = AudioRx.IsMatch(text ?? "");
+            if (eb && ph) return "fizic+ebook";
+            if (eb) return "ebook";
+            if (au && !ph) return "audio";
+            if (ph) return "fizic";
+            return "";
+        }
+
+        /// <summary>Tipul implicit: magazinele de e-book vând e-book, anticariatele și librăriile vând cărți tipărite.</summary>
+        static string DefaultKind(Store store, StoreHit h)
+        {
+            string n = Fold(store.Name + " " + store.Domain);
+            if (n.Contains("kobo") || n.Contains("e-book") || n.Contains("ebook")) return "ebook";
+            return "fizic";
+        }
+
+        static readonly HashSet<string> TitleWords = new HashSet<string> { "si", "sau", "despre", "pentru", "istoria", "opere", "the", "of", "and", "on", "in", "la", "de", "din", "cu", "und", "der", "die", "das", "et", "le", "la", "les", "il", "vol", "volumul", "editia", "carte" };
+
+        /// <summary>Părțile unui titlu de forma „Titlu - Autor” / „AUTOR - TITLU” / „Titlu de Autor”.</summary>
+        static string[] Sides(string title)
+        {
+            var m = Regex.Match(title ?? "", @"^(.+?)\s+(?:[-–—/|]|de|by|von|par)\s+(.+)$");
+            return m.Success ? new[] { m.Groups[1].Value.Trim(), m.Groups[2].Value.Trim() } : null;
+        }
+
+        /// <summary>Arată ca un nume de persoană: puține cuvinte, cu majusculă, fără cuvinte de titlu.</summary>
+        static bool NameLike(string s)
+        {
+            var words = Regex.Split(s ?? "", @"[\s,]+").Where(w => w.Length > 0).ToList();
+            if (words.Count == 0 || words.Count > 5) return false;
+            foreach (var w in words)
+            {
+                if (TitleWords.Contains(Fold(w))) return false;
+                if (!char.IsUpper(w[0]) && !char.IsDigit(w[0])) return false;
+            }
+            return true;
+        }
+
+        static bool HasAll(string text, List<string> tokens)
+        {
+            if (tokens.Count == 0) return true;
+            string f = Fold(text);
+            int n = tokens.Count(t => ContainsWord(f, t));
+            return tokens.Count >= 4 ? n >= Math.Ceiling(tokens.Count * 0.8) : n == tokens.Count;
+        }
+
+        /// <summary>Partea din titlu care e chiar titlul (fără autorul scris în el, când se poate deosebi).</summary>
+        static string TitlePart(StoreHit h)
+        {
+            string t = Regex.Replace(h.Title ?? "", @"\s+—\s+.*$", "");   // JSON-LD: „Titlu — Autor”
+            var sides = Sides(t);
+            if (sides == null) return t;
+            bool l = NameLike(sides[0]), r = NameLike(sides[1]);
+            string authorF = Fold(h.Author);
+            if (l && r && authorF.Length > 0)
+            {
+                if (authorF.Contains(Fold(sides[0])) || Fold(sides[0]).Contains(authorF)) return sides[1];
+                if (authorF.Contains(Fold(sides[1])) || Fold(sides[1]).Contains(authorF)) return sides[0];
+                return t;
+            }
+            if (l && !r) return sides[1];
+            if (r && !l) return sides[0];
+            return t;
+        }
+
+        /// <summary>Filtrul „doar titlu” / „doar autor” / „titlu și autor”: păstrează doar produsele care se potrivesc cu adevărat.</summary>
+        static List<StoreHit> ApplyMode(List<StoreHit> hits, StoreQuery q)
+        {
+            if (q.Mode == StoreQuery.Anywhere) return hits;
+            var tt = Tokens(q.Title);
+            var at = Tokens(q.Author);
+            return hits.Where(h =>
+            {
+                string titlePart = TitlePart(h);
+                bool authorOk;
+                if (at.Count == 0) authorOk = true;
+                else if (HasAll(h.Author, at)) authorOk = true;
+                else
+                {
+                    var sides = Sides(Regex.Replace(h.Title ?? "", @"\s+—\s+", " - "));
+                    bool inNameSide = sides != null && sides.Any(sd => NameLike(sd) && HasAll(sd, at) && Fold(sd) != Fold(titlePart));
+                    bool inTitle = HasAll(h.Title, at);
+                    authorOk = inNameSide || (h.Author.Length == 0 && !inTitle && HasAll(h.Context, at));
+                }
+                if (q.Mode == StoreQuery.AuthorOnly) return authorOk;
+                bool titleOk = HasAll(titlePart, tt);
+                if (q.Mode == StoreQuery.TitleOnly) return titleOk;
+                return titleOk && (authorOk || HasAll(h.Title + " " + h.Context, at));
+            }).ToList();
+        }
+
         // ------------------------------------------------------------------ JSON-LD (schema.org Product / Book)
         static List<StoreHit> ParseJsonLd(string html, string baseUrl, List<string> tokens)
         {
@@ -863,7 +1072,9 @@ namespace BookDownloader
                 double score = MatchScore(tokens, Fold(name + " " + author + " " + S(d, "isbn") + " " + S(d, "gtin13")));
                 if (score >= (tokens.Count <= 2 ? 0.99 : 0.66))
                 {
-                    var hit = new StoreHit { Title = Clean(name + (author.Trim().Length > 0 ? " — " + author.Trim() : "")), Score = score + 0.3 };
+                    var hit = new StoreHit { Title = Clean(name + (author.Trim().Length > 0 ? " — " + author.Trim() : "")), Score = score + 0.3, Author = S(d, "author").Trim() };
+                    string fmt = S(d, "bookFormat");
+                    hit.Kind = fmt.Contains("EBook") ? "ebook" : fmt.Contains("Audiobook") ? "audio" : fmt.Contains("Paperback") || fmt.Contains("Hardcover") ? "fizic" : DetectKind(name);
                     hit.Url = Html.Resolve(baseUrl, S(d, "url")) ?? "";
                     object offers;
                     if (d.TryGetValue("offers", out offers))
@@ -909,7 +1120,7 @@ namespace BookDownloader
                 string title = S(p, "title");
                 double score = MatchScore(tokens, Fold(title + " " + S(p, "vendor") + " " + Html.Text(S(p, "body"))));
                 if (score < 0.66) continue;
-                var h = new StoreHit { Title = Clean(title), Url = Html.Resolve(site, S(p, "url").Split('?')[0]) ?? site, Score = score };
+                var h = new StoreHit { Title = Clean(title), Url = Html.Resolve(site, S(p, "url").Split('?')[0]) ?? site, Score = score, Author = S(p, "vendor") };
                 string price = S(p, "price");
                 if (price.Length > 0) h.Price = price + " lei";
                 string av = S(p, "available");

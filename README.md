@@ -2,9 +2,11 @@
 
 Aplicație Windows (cu installer) care caută și descarcă:
 
-- **cărți** de pe Library Genesis, Memory of the World, Randombook și Anna's Archive, după titlu, autor, ISBN, serie sau editură (logica LibGen e preluată din [totallynotdavid/books](https://github.com/totallynotdavid/books), licență MIT);
-- **articole științifice** după DOI, link doi.org, link de editură sau PMID, prin oglinzile Sci-Hub (inclusiv sci-hub.reatk.com); numele fișierului se ia de la Crossref;
-- **disponibilitatea unei cărți** în anticariatele și librăriile din România, la edituri, în marile librării și anticariate din străinătate și în biblioteci digitale (aproximativ 85 de site-uri; lista se poate extinde);
+- **cărți** din bibliotecile online (Library Genesis, Memory of the World, Randombook, Anna's Archive, Internet Archive, Project Gutenberg, Open Library, Wikisource, Google Books), după titlu, autor, ISBN, serie sau editură (logica LibGen e preluată din [totallynotdavid/books](https://github.com/totallynotdavid/books), licență MIT);
+- **cărți și articole pe o temă**: tema scrisă în română se traduce automat în limbile alese (engleză, germană, franceză…) și se caută în cataloage și indexuri academice (Crossref, Google Books, Open Library, archive.org, OpenAlex, CORE, DOAJ);
+- **căutare avansată pe tot internetul**, ca ultimă soluție pentru un titlu negăsit: biblioteci, căutare în textul integral, DuckDuckGo, directoare de fișiere; se acceptă doar fișiere care sunt într-adevăr cărți (verificate după conținut, nu după extensie) și sunt scanate cu Microsoft Defender;
+- **articole științifice** după DOI, link doi.org, link de editură sau PMID, din surse cu acces liber sau prin oglinzile Sci-Hub; numele fișierului se ia de la Crossref;
+- **disponibilitatea unei cărți** în anticariatele, librăriile și editurile din România și în marile librării și anticariate din străinătate (aproximativ 85 de site-uri; lista se poate extinde), cu filtre pe oraș sau regiune, pe ediție (tipărită sau ebook) și pe modul de căutare (titlu și autor, doar titlu, doar autor, oriunde);
 - **starea oglinzilor** de pe [open-slum.org](https://open-slum.org/): aplicația folosește LibGen, Sci-Hub, Anna's Archive, Randombook (libgen.pw/.me/.xyz), Memory of the World și Welib, în ordinea stării, și trece pe următoarea oglindă dacă una nu răspunde.
 
 ## Instalare
@@ -15,14 +17,14 @@ Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Rele
 
 | Pagină | Ce face |
 | --- | --- |
-| Cărți (Ctrl+1) | Căutare cu filtre (câmp, colecție, format, număr de rezultate, surse); panou de detalii; dublu-clic sau „Descarcă”. Clic dreapta → „Verifică disponibilitatea în librării și anticariate”. |
-| Disponibilitate (Ctrl+2) | Caută titlul (și autorul) sau ISBN-ul în toate magazinele din categoriile bifate, în paralel. Fiecare magazin apare ca „disponibil”, „stoc epuizat”, „nu are”, „de verificat” sau „blocat”, cu titlul găsit și prețul. Dublu-clic deschide produsul. |
-| Articole (Ctrl+3) | Lipești unul sau mai mulți DOI (câte unul pe linie) și apeși „Descarcă PDF”. |
+| Cărți (Ctrl+1) | Trei moduri: **Căutare precisă** (titlu, autor, ISBN, în sursele bifate la „Surse”), **Căutare tematică** (o temă, tradusă automat în limbile alese; pentru cărțile din catalog aplicația verifică singură dacă există fișiere) și **Căutare avansată** (pe tot internetul, 1–5 minute). Coloana „Disponibilitate” arată dacă o carte e descărcabilă, liberă online, de împrumutat sau doar o fișă de catalog. Clic dreapta → „Verifică disponibilitatea în librării și anticariate”. |
+| Disponibilitate (Ctrl+2) | Caută titlul și autorul (sau ISBN-ul) în magazinele din categoriile și locațiile alese, în paralel. „Caută după”: titlu și autor, doar titlu, doar autor sau oriunde (căutare largă, pentru o temă). „Ediție”: tipărită, electronică sau ambele. „Locație”: orașe sau regiuni întregi, plus magazinele online. Fiecare magazin apare ca „disponibil”, „stoc epuizat”, „nu are”, „de verificat” sau „blocat”, cu ediția, titlul găsit și prețul. |
+| Articole (Ctrl+3) | **După DOI** (câte unul pe linie), **Căutare articole** (temă, titlu sau autor, în Crossref, OpenAlex, CORE, DOAJ; filtrul „Doar cu PDF liber”) și **Căutare avansată** pe tot internetul. Un articol se descarcă întâi din sursa cu acces liber, apoi prin DOI. |
 | Descărcări (Ctrl+4) | Coada de descărcări cu progres și viteză; jurnalul fiecărei descărcări (ce linkuri s-au încercat și de ce); descărcare manuală din browser dacă cea automată eșuează. |
 | Oglinzi (Ctrl+5) | Stările de pe open-slum.org, testul oglinzilor și vitezele învățate ale providerilor de descărcare. |
-| Setări (Ctrl+6) | Folderul de descărcare, descărcări simultane, tema, verificarea MD5, comutarea pe servere mai rapide, lista de magazine. |
+| Setări (Ctrl+6) | Folderul de descărcare, descărcări simultane, tema (și tema personalizată), verificarea MD5, comutarea pe servere mai rapide, lista de magazine, chei API opționale (Google Books, OpenAlex). |
 
-**Teme** (butonul din stânga jos sau Ctrl+T): *Neon* (albastru-noapte), *Terminal* (negru, verde de consolă, font monospace) și *Academic* (gri-maroniu cald, accent teracotă, titluri cu serife).
+**Teme** (butonul din stânga jos sau Ctrl+T): *Neon* (albastru-noapte), *Terminal* (negru, culori aprinse cu contrast mare, butoane plate), *Academic* (gri-maroniu cald, accent teracotă, titluri cu serife) și *Personalizată* (Setări → Aspect → „Personalizează…”: cinci culori, fontul textului și al titlurilor, mărimea textului, butoane plate, colțuri drepte; aplicația arată contrastul ales).
 
 ### Cum se asigură descărcarea
 
@@ -34,11 +36,13 @@ Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Rele
 
 ### Lista de magazine
 
-Lista e în `%APPDATA%\BookDownloader\stores.txt` (Setări → „Editează lista de librării și anticariate”). Fiecare rând arată așa:
+Lista e în `%APPDATA%\BookDownloader\stores.txt` (Setări → „Editează lista de magazine”). Fiecare rând arată așa:
 
 ```
-Categorie | Nume | URL de căutare cu {q} | opțiuni
+Categorie | Nume | URL de căutare cu {q} | opțiuni | Oraș
 ```
+
+Orașul (sau orașele, separate prin virgulă) e folosit de filtrul „Locație”; un magazin fără oraș e considerat online, cu livrare în toată țara. Orașul se poate seta și din aplicație: clic dreapta pe magazin → „Setează orașul magazinului…”.
 
 `{q}` e textul căutat (`{q+}` cu spații înlocuite de +, `{q-}` cu cratimă). Dacă pui doar adresa site-ului, aplicația îi găsește singură formularul de căutare. Opțiuni: `off` (dezactivat), `browser` (doar în browser), `shopify`.
 
@@ -46,9 +50,17 @@ Când un site cere o verificare anti-bot (Cloudflare, captcha, DDoS-Guard) sau s
 
 Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai dreptul să descarci.
 
+### Siguranța fișierelor
+
+Fișierele găsite pe site-uri necunoscute (căutarea avansată, linkuri cu acces liber) sunt acceptate doar dacă primii octeți arată că sunt PDF, EPUB, DjVu, MOBI, FB2 sau text; programele și scripturile sunt respinse oricum ar fi numite. Fișierul primit e scanat cu Microsoft Defender (o amenințare îl șterge și trece la altă sursă) și e marcat ca venit de pe internet, ca Windows să-l trateze cu aceeași prudență ca pe orice descărcare din browser.
+
+### Avertizarea Windows la prima instalare
+
+Installerul nu e semnat digital, așa că la prima rulare Windows SmartScreen poate afișa „Windows a protejat computerul”: apasă „Mai multe informații” → „Rulează oricum”. Actualizările făcute din aplicație nu mai afișează avertizarea. Avertizarea dispare doar cu un certificat de semnare a codului; `build.ps1` semnează automat executabilul și installerul dacă e setat `BD_SIGN_THUMBPRINT` (certificat instalat în Windows) sau `BD_SIGN_PFX` și `BD_SIGN_PASSWORD`.
+
 ### Actualizări
 
-La pornire, aplicația verifică pe GitHub Releases dacă există o versiune nouă (se poate opri din Setări → Actualizări). Dacă există, în stânga jos apare butonul „Update la vX.Y.Z”. La apăsare, aplicația descarcă installerul, îi verifică hash-ul SHA-256, îl rulează silențios și repornește. Setările, statisticile și lista de magazine rămân neschimbate.
+La pornire, aplicația verifică pe GitHub Releases dacă există o versiune nouă (se poate opri din Setări → Actualizări). Dacă există, în stânga jos apare butonul „Actualizează la vX.Y.Z”. La apăsare, aplicația descarcă installerul, îi verifică hash-ul SHA-256, îl rulează silențios și repornește. Setările, statisticile și lista de magazine rămân neschimbate.
 
 ## Build
 
@@ -89,6 +101,11 @@ Scriptul compilează, urcă codul pe GitHub și creează release-ul `vX.Y.Z` cu 
 | `src/Mirrors.cs` | Citirea open-slum.org și ordonarea oglinzilor pentru fiecare serviciu. |
 | `src/Downloader.cs` | Coada de descărcări: runde, comutare între linkuri și servere, reluare, verificare MD5, jurnal. |
 | `src/Updater.cs` | Actualizările: verificarea pe GitHub Releases, descărcarea și verificarea installerului. |
-| `src/Theme.cs` | Cele trei teme și controalele desenate manual. |
-| `src/MainForm.cs` | Interfața. |
+| `src/Discovery.cs` | Căutarea tematică: traducerea temei, cataloage de cărți (Crossref, Google Books, Open Library, archive.org), Gutenberg, Wikisource și indexuri de articole (Crossref, OpenAlex, CORE, DOAJ). |
+| `src/DeepSearch.cs` | Căutarea avansată pe internet și verificarea fișierelor găsite. |
+| `src/FileSafety.cs` | Recunoașterea tipului real al fișierelor, marcarea „venit de pe internet” și scanarea cu Microsoft Defender. |
+| `src/Locations.cs` | Regiunile și orașele pentru filtrul de locație. |
+| `src/Theme.cs` | Temele (inclusiv cea personalizată) și controalele desenate manual. |
+| `src/Controls.cs` | Controale noi: selectorul de mod și lista derulantă cu bife. |
+| `src/MainForm*.cs` | Interfața: `MainForm.cs` (cadrul și paginile de bază), `.Discover` (căutarea tematică și avansată de cărți), `.Stores` (Disponibilitate), `.Articles` (Articole), `.ThemeEditor` (tema personalizată, chei API). |
 | `installer/setup.iss` | Scriptul Inno Setup. |

@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace BookDownloader
 {
-    public class MainForm : Form
+    public partial class MainForm : Form
     {
         // glife Segoe Fluent Icons / MDL2
         const string GSearch = "", GDownload = "", GLibrary = "", GArticle = "", GGlobe = "",
@@ -40,7 +40,12 @@ namespace BookDownloader
 
         // Cărți
         InputBox txtQuery;
-        DarkCombo cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbSources;
+        DarkCombo cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbDeepDepth;
+        CheckDropDown ddSources, ddTopicSources, ddTopicLangs, ddDeepLangs;
+        Segmented segBooks;
+        Label lblModeHint;
+        Panel rowPrecise, rowTopic, rowDeep, authorGap;
+        InputBox txtAuthor;
         LinkLabel lnkSuggest;
         string suggestQuery;
         NeonButton btnSearch;
@@ -61,16 +66,6 @@ namespace BookDownloader
         // Descărcări
         DarkListView lvDownloads;
         Label downloadsEmpty;
-
-        // Disponibilitate (librării, anticariate)
-        InputBox txtStoreQuery;
-        NeonButton btnStoreSearch;
-        DarkListView lvStores;
-        Label lblStoresSummary, storesEmpty;
-        FlowLayoutPanel storeFilters;
-        readonly List<ToggleSwitch> storeCats = new List<ToggleSwitch>();
-        CancellationTokenSource storeCts;
-        List<Store> storeCatalog;
 
         // Oglinzi
         DarkListView lvMirrors, lvProviders;
@@ -128,6 +123,8 @@ namespace BookDownloader
 
             DownloadManager.MaxParallel = settings.MaxParallelDownloads;
             DownloadManager.VerifyMd5 = settings.VerifyMd5;
+            Discovery.GoogleBooksKey = settings.GoogleBooksKey ?? "";
+            Discovery.OpenAlexKey = settings.OpenAlexKey ?? "";
             DownloadManager.SwitchSlow = settings.SwitchSlowProviders;
             DownloadManager.Finished += item => BeginInvokeSafe(() => OnDownloadFinished(item));
             ProviderStats.Updated += () => BeginInvokeSafe(ScheduleProviderRefresh);
@@ -264,7 +261,7 @@ namespace BookDownloader
 
             // butonul de update: apare doar când pe GitHub există o versiune nouă
             updateRow = new Panel { Dock = DockStyle.Bottom, Height = S(48), BackColor = Theme.Sidebar, Padding = new Padding(S(14), S(6), S(14), S(6)), Visible = false };
-            btnUpdate = new NeonButton("Update disponibil", GDownload, ButtonKind.Primary) { Dock = DockStyle.Fill, Height = S(36) };
+            btnUpdate = new NeonButton("Actualizare disponibilă", GDownload, ButtonKind.Primary) { Dock = DockStyle.Fill, Height = S(36) };
             btnUpdate.Click += (s, e) => PromptUpdate();
             updateRow.Controls.Add(btnUpdate);
 
@@ -316,7 +313,7 @@ namespace BookDownloader
             foreach (var n in new[] { navBooks, navStores, navArticles, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
             if (page == pageBooks) txtQuery.Box.Focus();
             else if (page == pageStores) txtStoreQuery.Box.Focus();
-            else if (page == pageArticles) txtDois.Box.Focus();
+            else if (page == pageArticles) { if (artMode == 0) txtDois.Box.Focus(); else txtArtQuery.Box.Focus(); }
             else if (page == pageMirrors) FillProviderList();
         }
 
@@ -339,42 +336,90 @@ namespace BookDownloader
         }
 
         // ================================================================ pagina Cărți
+        static readonly string[] BookModeHints =
+        {
+            "Titlu, autor, ISBN, serie sau editură, în bibliotecile online alese la „Surse”.",
+            "Cărți despre o temă: căutarea se traduce automat în limbile alese și se verifică dacă există fișiere.",
+            "Ultima soluție pentru o carte negăsită: caută titlul pe tot internetul, în mai multe limbi (1–5 minute).",
+        };
+
         Panel BuildBooksPage()
         {
             Panel header;
-            var page = NewPage("Cărți", "Caută în Library Genesis, Memory of the World, Randombook, archive.org și Anna's Archive și descarcă de pe cel mai rapid server.", out header);
+            var page = NewPage("Cărți", "Caută și descarcă din bibliotecile online, descoperă cărți pe o temă sau caută pe tot internetul un titlu greu de găsit.", out header);
 
             // --- cardul de căutare
-            var search = new Card { Dock = DockStyle.Top, Height = S(124), Glow = true, Padding = new Padding(S(16), S(16), S(16), S(12)) };
+            var search = new Card { Dock = DockStyle.Top, Height = S(176), Glow = true, Padding = new Padding(S(16), S(14), S(16), S(10)) };
+            var row0 = new Panel { Dock = DockStyle.Top, Height = S(46), BackColor = Theme.Surface };
+            segBooks = new Segmented("Căutare precisă", "Căutare tematică", "Căutare avansată") { Location = new Point(0, 0) };
+            segBooks.Hints.AddRange(BookModeHints);
+            lblModeHint = Theme.MakeLabel(BookModeHints[0], Theme.Small, Theme.Muted);
+            lblModeHint.Location = new Point(segBooks.Width + S(14), S(9));
+            segBooks.Resize += (s, e) => lblModeHint.Left = segBooks.Width + S(14);
+            row0.Controls.Add(segBooks);
+            row0.Controls.Add(lblModeHint);
+
             var row1 = new Panel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Surface };
             txtQuery = new InputBox(GSearch, false) { Dock = DockStyle.Fill, Height = S(40) };
             txtQuery.Box.Font = Theme.Input;
-            Theme.Cue(txtQuery.Box, "Ex.: Dune, Frank Herbert sau 9780441013593 …");
             txtQuery.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
+            txtAuthor = new InputBox(null, false) { Dock = DockStyle.Right, Width = S(250), Height = S(40), Visible = false };
+            txtAuthor.Box.Font = Theme.Input;
+            Theme.Cue(txtAuthor.Box, "Autorul (opțional)");
+            txtAuthor.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
+            authorGap = Gap(DockStyle.Right, 10);
+            authorGap.Visible = false;
             btnSearch = new NeonButton("Caută", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnSearch.Fit();
             btnSearch.Click += (s, e) => DoSearch();
-            Stack(row1, btnSearch, Gap(DockStyle.Right, 10), txtQuery);
+            Stack(row1, btnSearch, Gap(DockStyle.Right, 10), txtAuthor, authorGap, txtQuery);
 
-            var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Surface, WrapContents = false, Padding = new Padding(0, S(8), 0, 0) };
+            // --- filtrele căutării precise
+            rowPrecise = FilterRow();
             cmbColumn = Combo(LibGen.Columns.Select(c => c[0]), 96);
-            cmbTopic = Combo(LibGen.Topics.Select(c => c[0]), 120);
-            cmbExt = Combo(new[] { "Orice format", "pdf", "epub", "mobi", "azw3", "djvu", "fb2", "txt", "doc", "rtf" }, 100);
+            cmbTopic = Combo(LibGen.Topics.Select(c => c[0]), 140);
+            cmbExt = Combo(new[] { "Orice format", "pdf", "epub", "mobi", "azw3", "djvu", "fb2", "txt", "doc", "rtf" }, 120);
             cmbExt.SelectedIndexChanged += (s, e) => ShowResults();
-            cmbLang = Combo(Languages.Options.Select(o => o[0]), 100);
+            cmbLang = Combo(Languages.Options.Select(o => o[0]), 120);
             // filtrul de limbă se aplică pe rezultate; o căutare nouă cere mai multe rezultate, ca să rămână destule după filtrare
             cmbLang.SelectedIndexChanged += (s, e) => ShowResults();
             cmbCount = Combo(new[] { "25", "50", "100" }, 58);
-            cmbSources = Combo(new[] { "doar LibGen", "+ MotW", "+ Randombook", "+ archive.org", "+ Anna's Archive" }, 122);
-            foreach (var c in new[] { cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbSources }) c.Margin = new Padding(0, 0, S(8), 0);
-            cmbSources.SelectedIndex = 3;
-            AddFilter(row2, "Câmp", cmbColumn);
-            AddFilter(row2, "Colecție", cmbTopic);
-            AddFilter(row2, "Format", cmbExt);
-            AddFilter(row2, "Limbă", cmbLang);
-            AddFilter(row2, "Nr.", cmbCount);
-            AddFilter(row2, "Surse", cmbSources);
-            Stack(search, row1, row2);
+            ddSources = new CheckDropDown("Surse", 132);
+            foreach (var src in BookSourceList) ddSources.Add(src[0], src[1], false, src[2]);
+            ddSources.SetChecked((settings.BookSources ?? "").Split(','));
+            ddSources.CheckedChanged += (s, e) => { settings.BookSources = string.Join(",", ddSources.CheckedKeys); settings.Save(); };
+            AddFilter(rowPrecise, "Surse", ddSources);
+            AddFilter(rowPrecise, "Câmp", cmbColumn);
+            AddFilter(rowPrecise, "Format", cmbExt);
+            AddFilter(rowPrecise, "Limbă", cmbLang);
+            AddFilter(rowPrecise, "Colecție LibGen", cmbTopic);
+            AddFilter(rowPrecise, "Rezultate", cmbCount);
+
+            // --- filtrele căutării tematice
+            rowTopic = FilterRow();
+            ddTopicLangs = LangDropDown();
+            ddTopicSources = new CheckDropDown("Cataloage", 150);
+            foreach (var src in TopicSourceList) ddTopicSources.Add(src[0], src[1], true, src[2]);
+            AddFilter(rowTopic, "Limbi", ddTopicLangs);
+            AddFilter(rowTopic, "Cataloage", ddTopicSources);
+            var topicNote = Theme.MakeLabel("Tema scrisă în română se caută și tradusă: în engleză, germană, franceză… după limbile bifate.", Theme.Small, Theme.Muted);
+            topicNote.Margin = new Padding(S(4), S(9), 0, 0);
+            rowTopic.Controls.Add(topicNote);
+
+            // --- filtrele căutării avansate
+            rowDeep = FilterRow();
+            ddDeepLangs = LangDropDown();
+            cmbDeepDepth = Combo(new[] { "Rapidă (1–2 min)", "Completă (până la 5 min)" }, 170);
+            var bBrowser = new NeonButton("Caută și în browser", GOpen, ButtonKind.Ghost) { Height = S(28), Margin = new Padding(S(4), 0, 0, 0) };
+            bBrowser.Click += (s, e) => OpenDeepInBrowser(false);
+            var bLog = new NeonButton("Jurnalul căutării", GLog, ButtonKind.Ghost) { Height = S(28), Margin = new Padding(0) };
+            bLog.Click += (s, e) => ShowTextDialog("Jurnalul căutării avansate", deepLog.Count == 0 ? "Nicio căutare avansată în această sesiune." : string.Join(Environment.NewLine, deepLog));
+            AddFilter(rowDeep, "Limbi", ddDeepLangs);
+            AddFilter(rowDeep, "Durată", cmbDeepDepth);
+            rowDeep.Controls.Add(bBrowser);
+            rowDeep.Controls.Add(bLog);
+            Stack(search, row0, row1, rowPrecise, rowTopic, rowDeep);
+            AutoHeight(search);
 
             // --- detalii (dreapta)
             var detail = new Card { Dock = DockStyle.Right, Width = S(320), Padding = new Padding(S(20), S(18), S(20), S(18)) };
@@ -384,26 +429,28 @@ namespace BookDownloader
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             var resBar = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
             lblResults = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, Text = "Rezultate", UseMnemonic = false, BackColor = Theme.Surface, AutoEllipsis = true };
-            // „Ai vrut să scrii…?” / „caută exact ce am scris”
+            // „Ai vrut să scrii…?” / „caută exact ce am scris” / „înapoi la rezultatele tematice”
             lnkSuggest = new LinkLabel { Dock = DockStyle.Right, AutoSize = true, Font = Theme.UI, TextAlign = ContentAlignment.MiddleRight, Visible = false, BackColor = Theme.Surface,
                                          LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent2, VisitedLinkColor = Theme.Accent, LinkBehavior = LinkBehavior.HoverUnderline, UseMnemonic = false,
                                          Padding = new Padding(0, S(7), 0, 0) };
             themeHooks.Add(() => { lnkSuggest.LinkColor = lnkSuggest.VisitedLinkColor = Theme.Accent; lnkSuggest.ActiveLinkColor = Theme.Accent2; lnkSuggest.BackColor = Theme.Surface; });
             lnkSuggest.LinkClicked += async (s, e) =>
             {
+                if (backResults != null) { GoBack(); return; }
                 if (suggestQuery == null) return;
                 txtQuery.Text = suggestQuery;
                 await DoSearchAsync(suggestQuery, false);
             };
             Stack(resBar, lnkSuggest, lblResults);
             lvBooks = new DarkListView { FillColumn = 0 };
-            foreach (var c in new object[] { "Titlu", 300, "Autor(i)", 160, "An", 56, "Limbă", 74, "Mărime", 76, "Format", 78, "Sursă", 118 })
+            foreach (var c in new object[] { "Titlu", 290, "Autor(i)", 150, "An", 52, "Limbă", 70, "Mărime", 72, "Format", 76, "Disponibilitate", 132, "Sursă", 112 })
                 if (c is string) lvBooks.Columns.Add((string)c); else lvBooks.Columns[lvBooks.Columns.Count - 1].Width = S((int)c);
             lvBooks.CustomCell = e =>
             {
                 if (string.IsNullOrEmpty(e.SubItem.Text)) return false;
                 if (e.ColumnIndex == 5) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text.ToUpperInvariant(), FormatColor(e.SubItem.Text)); return true; }
-                if (e.ColumnIndex == 6) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, SourceColor(e.SubItem.Text)); return true; }
+                if (e.ColumnIndex == 6) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, AccessColor((Book)e.Item.Tag)); return true; }
+                if (e.ColumnIndex == 7) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, SourceColor(((Book)e.Item.Tag).Source)); return true; }
                 return false;
             };
             lvBooks.DoubleClick += (s, e) => DownloadSelectedBooks();
@@ -411,12 +458,14 @@ namespace BookDownloader
             lvBooks.ColumnClick += (s, e) => SortBooks(e.Column);
             lvBooks.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) DownloadSelectedBooks(); };
             lvBooks.ContextMenuStrip = DarkMenu(
-                new object[] { "Descarcă", (Action)DownloadSelectedBooks },
+                new object[] { "Descarcă / caută fișierele", (Action)DownloadSelectedBooks },
                 new object[] { "Arată linkurile de descărcare", (Action)ShowLinks },
                 new object[] { "Deschide pagina de descărcare în browser", (Action)(() => OpenBookPage(true)) },
-                new object[] { "Deschide detaliile în browser", (Action)(() => OpenBookPage(false)) },
+                new object[] { "Deschide fișa cărții în browser", (Action)(() => OpenBookPage(false)) },
                 null,
                 new object[] { "Verifică disponibilitatea în librării și anticariate", (Action)CheckSelectedInStores },
+                new object[] { "Caută în bibliotecile publice (WorldCat)", (Action)SearchWorldCat },
+                new object[] { "Caută pe tot internetul (căutare avansată)", (Action)DeepSearchSelected },
                 null,
                 new object[] { "Copiază titlul", (Action)(() => CopyBook(b => b.Title)) },
                 new object[] { "Copiază MD5 / ID", (Action)(() => CopyBook(b => b.Id)) });
@@ -432,8 +481,136 @@ namespace BookDownloader
             Stack(body, detail, Gap(DockStyle.Right, 16), listCard);
 
             Stack(page, header, search, Gap(DockStyle.Top, 16), body);
+            SetBookMode(0);
             UpdateBookInfo();
             return page;
+        }
+
+        /// <summary>Rând de filtre: trece pe mai multe linii când nu încape (eticheta rămâne lângă controlul ei).</summary>
+        FlowLayoutPanel FilterRow()
+        {
+            return new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Surface,
+                WrapContents = true, Padding = new Padding(0, S(10), 0, 0), Visible = false
+            };
+        }
+
+        static void AddFilter(Panel row, string caption, Control c)
+        {
+            var pair = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0, 0, S(14), S(6)), Padding = new Padding(0) };
+            var l = Caption(caption);
+            l.Margin = new Padding(0, S(8), S(6), 0);
+            c.Margin = new Padding(0);
+            pair.Controls.Add(l);
+            pair.Controls.Add(c);
+            row.Controls.Add(pair);
+        }
+
+        /// <summary>Înălțimea cardului urmează rândurile vizibile (rândurile de filtre se pot rupe pe două linii).</summary>
+        static void AutoHeight(Control card)
+        {
+            bool busy = false;
+            card.Layout += (s, e) =>
+            {
+                if (busy || !card.Visible) return;
+                busy = true;
+                try
+                {
+                    int h = card.Padding.Vertical;
+                    foreach (Control c in card.Controls)
+                    {
+                        if (!c.Visible || c.Dock != DockStyle.Top) continue;
+                        var f = c as FlowLayoutPanel;
+                        if (f != null && f.WrapContents) f.Height = WrappedHeight(f, card.ClientSize.Width - card.Padding.Horizontal);
+                        h += c.Height;
+                    }
+                    if (h != card.Height) card.Height = h;
+                }
+                finally { busy = false; }
+            };
+            card.VisibleChanged += (s, e) => { if (card.Visible) card.PerformLayout(); };
+        }
+
+        /// <summary>Înălțimea unui rând care se rupe pe mai multe linii, la lățimea dată.</summary>
+        static int WrappedHeight(FlowLayoutPanel f, int width)
+        {
+            int avail = width - f.Padding.Horizontal, x = 0, line = 0, total = 0;
+            foreach (Control c in f.Controls)
+            {
+                if (!c.Visible) continue;
+                var sz = c.AutoSize ? c.GetPreferredSize(Size.Empty) : c.Size;
+                int w = sz.Width + c.Margin.Horizontal, h = sz.Height + c.Margin.Vertical;
+                if (x > 0 && x + w > avail) { total += line; x = 0; line = 0; }
+                x += w;
+                line = Math.Max(line, h);
+            }
+            return total + line + f.Padding.Vertical;
+        }
+
+        /// <summary>Sursele căutării precise: cheie, nume, explicație.</summary>
+        static readonly string[][] BookSourceList =
+        {
+            new[] { "LibGen", "Library Genesis", "Cea mai mare bibliotecă de cărți și articole" },
+            new[] { "MotW", "Memory of the World", "Bibliotecă publică digitală, fișiere directe" },
+            new[] { "Randombook", "Randombook", "Oglindă LibGen, cu linkuri proprii" },
+            new[] { "archive.org", "Internet Archive", "Cărți scanate, descărcabile liber" },
+            new[] { "Anna's", "Anna's Archive", "Cere adesea verificare anti-robot; atunci nu dă rezultate" },
+            new[] { "Gutenberg", "Project Gutenberg", "Cărți din domeniul public (EPUB, text)" },
+            new[] { "Open Library", "Open Library", "Cărți libere și cărți de împrumutat online" },
+            new[] { "Wikisource", "Wikisource", "Texte transcrise, fără paginația originală" },
+            new[] { "Google Books", "Google Books", "Fișe de carte; fișier doar pentru domeniul public" },
+        };
+
+        static readonly string[][] TopicSourceList =
+        {
+            new[] { "Crossref", "Crossref", "Cărți academice: monografii, volume colective" },
+            new[] { "Google Books", "Google Books", "Relevanță foarte bună pe teme (are o limită zilnică)" },
+            new[] { "Open Library", "Open Library", "Catalog mare, cu subiecte" },
+            new[] { "archive.org", "Internet Archive", "Cărți scanate pe temă, multe descărcabile" },
+            new[] { "LibGen", "Library Genesis", "Fișiere ale căror titluri conțin cuvintele temei" },
+            new[] { "Gutenberg", "Project Gutenberg", "Clasici din domeniul public" },
+        };
+
+        CheckDropDown LangDropDown()
+        {
+            var dd = new CheckDropDown("Limbi", 150);
+            var on = (settings.TopicLangs ?? "ro,en").Split(',');
+            foreach (var l in Lang.All) dd.Add(l.Code, l.Name, on.Contains(l.Code));
+            dd.Summary = d =>
+            {
+                var k = d.CheckedKeys;
+                return k.Count == 0 ? "doar originalul" : k.Count > 5 ? k.Count + " limbi" : string.Join(", ", k.Select(x => x.ToUpperInvariant()));
+            };
+            dd.CheckedChanged += (s, e) =>
+            {
+                settings.TopicLangs = string.Join(",", dd.CheckedKeys);
+                settings.Save();
+                foreach (var other in new[] { ddTopicLangs, ddDeepLangs, ddArtLangs, ddArtDeepLangs }) if (other != null && other != dd) other.SetChecked(dd.CheckedKeys);
+            };
+            return dd;
+        }
+
+        int bookMode;
+
+        void SetBookMode(int m)
+        {
+            bookMode = m;
+            rowPrecise.Visible = m == 0;
+            rowTopic.Visible = m == 1;
+            rowDeep.Visible = m == 2;
+            txtAuthor.Visible = authorGap.Visible = m == 2;
+            lblModeHint.Text = BookModeHints[m];
+            string cue = m == 0 ? "Titlu, autor sau ISBN (ex.: Dune Frank Herbert, 9780441013593)"
+                       : m == 1 ? "Tema, în orice limbă (ex.: filosofia limbajului, istoria Bizanțului)"
+                       : "Titlul cărții, cât mai exact (ex.: Monadologia)";
+            Theme.Cue(txtQuery.Box, cue);
+            if (txtQuery.Box.IsHandleCreated) Theme.SendMessage(txtQuery.Box.Handle, 0x1501, (IntPtr)1, cue);
+            if (!lvBooks.Visible)
+                booksEmpty.Text = m == 0 ? "Rezultatele apar aici.\nScrie un titlu, un autor sau un ISBN și apasă Enter."
+                                : m == 1 ? "Scrie o temă (ex.: „etica virtuții”) și apasă Enter.\nAplicația o traduce în limbile bifate, caută în cataloage și verifică ce cărți au fișiere."
+                                : "Scrie titlul (și, opțional, autorul) unei cărți pe care n-ai găsit-o altundeva.\nAplicația caută în toate bibliotecile, apoi pe internet, în limbile bifate,\nși arată doar fișierele verificate (PDF, EPUB, DjVu, MOBI, FB2, TXT).";
+            if (m == 0) ShowResults();
         }
 
         static DarkCombo Combo(IEnumerable<string> items, int width)
@@ -445,14 +622,6 @@ namespace BookDownloader
             return c;
         }
 
-        static void AddFilter(FlowLayoutPanel row, string caption, Control c)
-        {
-            var l = Caption(caption);
-            l.Margin = new Padding(0, S(8), S(6), 0);
-            row.Controls.Add(l);
-            row.Controls.Add(c);
-        }
-
         static Color SourceColor(string source)
         {
             switch (source)
@@ -462,6 +631,11 @@ namespace BookDownloader
                 case "Randombook": return Theme.Warning;
                 case "Anna's Archive": return Theme.Hex(0xFB7185);
                 case "archive.org": case "Internet Archive": return Theme.Hex(0x60A5FA);
+                case "Gutenberg": case "Wikisource": return Theme.Hex(0x4ADE80);
+                case "Open Library": case "Google Books": case "Crossref": return Theme.Hex(0xC084FC);
+                case "Europeana": return Theme.Hex(0xFACC15);
+                case "Web": return Theme.Hex(0xFB923C);
+                case "CORE": case "DOAJ": case "OpenAlex": return Theme.Success;
                 default: return Theme.Accent;
             }
         }
@@ -558,8 +732,14 @@ namespace BookDownloader
             FitHeight(dMd5, 4);
         }
 
+        bool booksSearched;   // până la prima căutare rămâne textul de bun venit
+
         async void DoSearch()
         {
+            if (txtQuery.Text.Trim().Length > 0) booksSearched = true;
+            if (bookMode == 1) { await DoTopicSearch(txtQuery.Text.Trim()); return; }
+            if (bookMode == 2) { DoDeepSearch(); return; }
+            backResults = null;
             await DoSearchAsync(txtQuery.Text.Trim(), true);
         }
 
@@ -576,43 +756,51 @@ namespace BookDownloader
         /// încă în așteptare, după fiecare sursă care termină: LibGen răspunde uneori în 20–30 s la căutări noi,
         /// iar rezultatele celorlalte surse nu trebuie să-l aștepte.
         /// </summary>
-        async Task<SearchRun> SearchAllSources(string q, string columns, string topics, int count, int level, CancellationToken ct,
+        async Task<SearchRun> SearchAllSources(string q, string columns, string topics, int count, ICollection<string> srcs, CancellationToken ct,
                                                Action<SearchRun, List<string>> onProgress)
         {
+            string mirror = null;
+            string field = columns.Contains(",") ? "q" : columns;
+            var jobs = new List<KeyValuePair<string, Task<List<Book>>>>();
+            Action<string, Func<Task<List<Book>>>, int> add = (name, f, secs) =>
+            {
+                Task<List<Book>> t;
+                try { t = Capped(f(), secs, ct); }
+                catch (Exception ex) { var tcs = new TaskCompletionSource<List<Book>>(); tcs.SetException(ex); t = tcs.Task; }
+                jobs.Add(new KeyValuePair<string, Task<List<Book>>>(name, t));
+            };
             // o sursă care nu răspunde nu ține căutarea pe loc: după limita ei e trecută la erori
-            var lgTask = Capped(LibGen.Search(q, columns, topics, count, ct), 45, ct);
-            var extra = new List<KeyValuePair<string, Task<List<Book>>>>();
-            if (level >= 1) extra.Add(new KeyValuePair<string, Task<List<Book>>>("MotW", Capped(Sources.SearchMotw(q, columns, ct), 25, ct)));
-            if (level >= 2) extra.Add(new KeyValuePair<string, Task<List<Book>>>("Randombook", Capped(Sources.SearchRandombook(q, topics, ct), 25, ct)));
-            if (level >= 3) extra.Add(new KeyValuePair<string, Task<List<Book>>>("archive.org", Capped(Sources.SearchArchive(q, columns, count, ct), 25, ct)));
-            if (level >= 4) extra.Add(new KeyValuePair<string, Task<List<Book>>>("Anna's", Capped(Sources.SearchAnna(q, ct), 30, ct)));
+            if (srcs.Contains("LibGen")) add("LibGen", async () => { var o = await LibGen.Search(q, columns, topics, count, ct); mirror = o.Mirror; return o.Books; }, 45);
+            if (srcs.Contains("MotW")) add("MotW", () => Sources.SearchMotw(q, columns, ct), 25);
+            if (srcs.Contains("Randombook")) add("Randombook", () => Sources.SearchRandombook(q, topics, ct), 25);
+            if (srcs.Contains("archive.org")) add("archive.org", () => Sources.SearchArchive(q, columns, count, ct), 25);
+            if (srcs.Contains("Anna's")) add("Anna's", () => Sources.SearchAnna(q, ct), 30);
+            if (srcs.Contains("Gutenberg")) add("Gutenberg", () => Discovery.Gutenberg(q, field, ct), 20);
+            if (srcs.Contains("Open Library")) add("Open Library", () => Discovery.OpenLibrary(q, field, null, Math.Min(count, 40), ct), 20);
+            if (srcs.Contains("Wikisource") && (field == "t" || field == "q")) add("Wikisource", () => WikisourceAll(q, field == "t", ct), 20);
+            if (srcs.Contains("Google Books"))
+            {
+                string gq = field == "t" ? "intitle:" + q : field == "a" ? "inauthor:" + q : field == "i" ? "isbn:" + q : field == "p" ? "inpublisher:" + q : q;
+                add("Google Books", () => Discovery.GoogleBooks(gq, null, Math.Min(count, 40), ct), 15);
+            }
+            if (jobs.Count == 0) throw new Exception("Nicio sursă bifată. Alege cel puțin o sursă din lista „Surse”.");
 
-            var names = new Dictionary<Task, string> { { lgTask, "LibGen" } };
-            foreach (var kv in extra) names[kv.Value] = kv.Key;
+            var names = new Dictionary<Task, string>();
+            foreach (var kv in jobs) names[kv.Value] = kv.Key;
             var pending = names.Keys.ToList();
 
-            // rezultatele surselor terminate; LibGen primele, apoi celelalte în ordinea fixă
+            // rezultatele surselor terminate, în ordinea fixă a surselor
             Func<SearchRun> build = () =>
             {
-                var run = new SearchRun();
+                var run = new SearchRun { Mirror = mirror };
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (lgTask.IsCompleted)
-                {
-                    if (lgTask.Status == TaskStatus.RanToCompletion)
-                    {
-                        run.Mirror = lgTask.Result.Mirror;
-                        foreach (var b in lgTask.Result.Books) if (seen.Add(b.Id)) run.Books.Add(b);
-                        run.Parts.Add("LibGen " + lgTask.Result.Books.Count);
-                    }
-                    else run.Errors.Add("LibGen: " + TaskError(lgTask));
-                }
-                foreach (var kv in extra)
+                foreach (var kv in jobs)
                 {
                     if (!kv.Value.IsCompleted) continue;
                     if (kv.Value.Status != TaskStatus.RanToCompletion) { run.Errors.Add(kv.Key + ": " + TaskError(kv.Value)); continue; }
                     if (kv.Value.Result == null) continue;
                     int added = 0;
-                    foreach (var b in kv.Value.Result.Take(count)) if (seen.Add(b.Id)) { run.Books.Add(b); added++; }
+                    foreach (var b in kv.Value.Result.Take(kv.Key == "Gutenberg" ? count * 2 : count)) if (seen.Add(b.Source + "|" + b.Id)) { run.Books.Add(b); added++; }
                     run.Parts.Add(kv.Key + " " + added);
                 }
                 return run;
@@ -629,6 +817,19 @@ namespace BookDownloader
             if (final.Books.Count == 0 && final.Parts.Count == 0)
                 throw new Exception(string.Join("\n", final.Errors));
             return final;
+        }
+
+        /// <summary>Wikisource în limbile alese (cel mult trei), plus engleza.</summary>
+        async Task<List<Book>> WikisourceAll(string q, bool titleOnly, CancellationToken ct)
+        {
+            var langs = (settings.TopicLangs ?? "ro,en").Split(',').Where(x => x.Length == 2 && x != "la").Take(3).ToList();
+            if (!langs.Contains("en")) langs.Add("en");
+            var tasks = langs.Select(l => Discovery.Wikisource(q, l, titleOnly, 6, ct)).ToList();
+            try { await Task.WhenAll(tasks); } catch { }
+            var ok = tasks.Where(t => t.Status == TaskStatus.RanToCompletion).ToList();
+            if (ok.Count == 0) throw new Exception("Wikisource nu răspunde");
+            var tok = StoreSearch.Tokens(q);
+            return ok.SelectMany(t => t.Result).Where(b => tok.Count == 0 || tok.All(x => StoreSearch.Fold(b.Title).Contains(x))).ToList();
         }
 
         static async Task<T> Capped<T>(Task<T> task, int seconds, CancellationToken ct)
@@ -668,7 +869,7 @@ namespace BookDownloader
             string topics = LibGen.Topics[cmbTopic.SelectedIndex][1];
             int count = new[] { 25, 50, 100 }[cmbCount.SelectedIndex];
             if (cmbLang.SelectedIndex > 0) count = 100;   // filtrul de limbă elimină o parte din rezultate
-            int level = cmbSources.SelectedIndex;   // 0 LibGen, 1 +MotW, 2 +Randombook, 3 +archive.org, 4 +Anna's Archive
+            var srcs = ddSources.CheckedKeys;
 
             btnSearch.Enabled = false;
             btnSearch.Text = "Caut…";
@@ -676,12 +877,12 @@ namespace BookDownloader
             lnkSuggest.Visible = false;
             suggestQuery = null;
             lblResults.Text = "Se caută „" + q + "” …";
-            if (!lvBooks.Visible) booksEmpty.Text = level == 0 ? "Se caută pe oglinzile LibGen…" : "Se caută pe LibGen și pe celelalte surse…";
+            if (!lvBooks.Visible) booksEmpty.Text = "Se caută în " + srcs.Count + (srcs.Count == 1 ? " sursă…" : " surse…");
             SetStatus("Caut „" + q + "”…");
             var sw = Stopwatch.StartNew();
             try
             {
-                var run = await SearchAllSources(q, columns, topics, count, level, ct, (part, waiting) => ShowPartial(q, part, waiting));
+                var run = await SearchAllSources(q, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(q, part, waiting));
                 string shown = q, suggestion = null;
                 if (run.Books.Count == 0 && allowCorrection)
                 {
@@ -692,7 +893,7 @@ namespace BookDownloader
                     {
                         SetStatus("Caut „" + suggestion + "”…");
                         var sugg = suggestion;
-                        var second = await SearchAllSources(suggestion, columns, topics, count, level, ct, (part, waiting) => ShowPartial(sugg, part, waiting));
+                        var second = await SearchAllSources(suggestion, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(sugg, part, waiting));
                         if (second.Books.Count > 0) { run = second; shown = suggestion; }
                     }
                 }
@@ -728,7 +929,7 @@ namespace BookDownloader
             {
                 lblResults.Text = "Căutarea a eșuat";
                 SetStatus("Căutarea a eșuat.");
-                MessageBox.Show(this, ex.Message + "\n\nÎncearcă „Actualizează” în pagina Oglinzi.", "Căutare eșuată",
+                MessageBox.Show(this, ex.Message + "\n\nVerifică conexiunea sau apasă „Actualizează” în pagina Oglinzi.", "Căutare eșuată",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
@@ -744,10 +945,10 @@ namespace BookDownloader
 
         void ShowResults()
         {
-            string ext = cmbExt.SelectedIndex <= 0 ? null : (string)cmbExt.SelectedItem;
+            string ext = cmbExt.SelectedIndex <= 0 || bookMode != 0 ? null : (string)cmbExt.SelectedItem;
             lvBooks.BeginUpdate();
             lvBooks.Items.Clear();
-            int lang = cmbLang.SelectedIndex;
+            int lang = bookMode != 0 ? 0 : cmbLang.SelectedIndex;
             foreach (var b in lastResults)
             {
                 if (ext != null && !string.Equals(b.FileType, ext, StringComparison.OrdinalIgnoreCase)) continue;
@@ -755,7 +956,7 @@ namespace BookDownloader
                 var it = new ListViewItem(new[]
                 {
                     b.Title, b.AuthorsText, b.Year.HasValue ? b.Year.Value.ToString() : "", b.Language,
-                    b.FileSize, b.FileType, ShortSource(b.Source)
+                    b.FileSize, b.FileType, AccessText(b), b.Source == "Web" ? b.Mirror : ShortSource(b.Source)
                 });
                 it.Tag = b;
                 lvBooks.Items.Add(it);
@@ -763,7 +964,7 @@ namespace BookDownloader
             lvBooks.EndUpdate();
             lvBooks.Visible = lvBooks.Items.Count > 0;
             booksEmpty.Visible = !lvBooks.Visible;
-            if (!lvBooks.Visible)
+            if (!lvBooks.Visible && booksSearched)
                 booksEmpty.Text = lastResults.Count == 0 ? "Niciun rezultat.\nÎncearcă alt termen sau altă colecție."
                                 : "Niciun rezultat în formatul sau limba aleasă.\nAlege „Orice format” / „Orice limbă”.";
             lvBooks.FitColumn();
@@ -784,7 +985,8 @@ namespace BookDownloader
                 case 3: key = b => b.Language; break;
                 case 4: key = b => ParseSize(b.FileSize); break;
                 case 5: key = b => b.FileType; break;
-                case 6: key = b => b.Source; break;
+                case 6: key = b => AccessText(b); break;
+                case 7: key = b => b.Source; break;
                 default: key = b => b.Title; break;
             }
             lastResults = (sortAsc ? lastResults.OrderBy(key) : lastResults.OrderByDescending(key)).ToList();
@@ -823,10 +1025,15 @@ namespace BookDownloader
                 dFormat.ForeColor = FormatColor(b.FileType);
                 dSize.Text = string.IsNullOrEmpty(b.FileSize) ? "—" : b.FileSize;
                 dPublisher.Text = string.IsNullOrEmpty(b.Publisher) ? "—" : b.Publisher;
-                dMd5.Text = (b.HasMd5 ? "MD5  " + b.Id : ShortSource(b.Source) + "  ·  ID " + b.Id) + "\nSursă: " + b.Source;
+                bool file = b.Access == BookAccess.File;
+                dMd5.Text = (b.HasMd5 ? "MD5  " + b.Id : "Sursă: " + (b.Source == "Web" ? b.Mirror : b.Source)) +
+                            (b.Note.Length > 0 ? "\n" + b.Note : "") +
+                            (!file ? "\nDisponibilitate: " + AccessText(b) : "") +
+                            (b.StrictWeb ? "\nFișier de pe un site necunoscut: se acceptă doar dacă e o carte și e scanat cu Microsoft Defender." : "");
                 dMetaRows.Visible = true;
-                dDownload.Text = "Descarcă";
-                dLinks.Enabled = dOpen.Enabled = dCopy.Enabled = true;
+                dDownload.Text = file ? "Descarcă" : b.Access == BookAccess.Page ? "Deschide pagina" : b.Files != null && b.Files.Count > 0 ? "Arată fișierele (" + b.Files.Count + ")" : "Caută fișierele";
+                dLinks.Enabled = file;
+                dOpen.Enabled = dCopy.Enabled = true;
             }
             else
             {
@@ -861,6 +1068,8 @@ namespace BookDownloader
 
         static string BookPage(Book b, bool downloadPage)
         {
+            if (b.Source == "Web" || b.Access != BookAccess.File || b.Source == "Gutenberg" || b.Source == "Wikisource" || b.Source == "Google Books" || b.Source == "Europeana")
+                return downloadPage && b.Access == BookAccess.File && b.DirectUrls.Count > 0 && b.Source != "Web" ? b.DirectUrls[0] : (b.InfoUrl ?? (b.DirectUrls.Count > 0 ? b.DirectUrls[0] : null));
             if (b.Source == "LibGen" || (b.HasMd5 && b.Source != "Anna's Archive" && b.Source != "Randombook"))
             {
                 string mirror = b.Source == "LibGen" && b.Mirror != null ? b.Mirror : Mirrors.OrderedLibGen().First();
@@ -904,9 +1113,11 @@ namespace BookDownloader
 
         void DownloadSelectedBooks()
         {
-            var sel = SelectedBooks();
-            if (sel.Count == 0) return;
-            var pool = lastResults.ToList();
+            var all = SelectedBooks();
+            if (all.Count == 0) return;
+            var sel = all.Where(b => b.Access == BookAccess.File).ToList();
+            if (sel.Count == 0) { ActOnCatalogBook(all[0]); return; }
+            var pool = lastResults.Where(b => b.Access == BookAccess.File).ToList();
             foreach (var b in sel)
             {
                 var book = b;
@@ -917,10 +1128,11 @@ namespace BookDownloader
                     Folder = settings.DownloadFolder,
                     ExpectedMd5 = book.HasMd5 ? book.Id.ToLowerInvariant() : null,
                     BrowserFallback = BookPage(book, true),
+                    StrictBook = book.StrictWeb,
                 };
                 item.Sources.Add(MakeSource(book, false));
                 // dacă fișierul cerut nu se poate lua de nicăieri, aplicația încearcă alte fișiere ale aceleiași cărți
-                foreach (var alt in Sources.Equivalents(book, pool)) item.Sources.Add(MakeSource(alt, true));
+                if (!book.StrictWeb) foreach (var alt in Sources.Equivalents(book, pool).Where(x => !x.StrictWeb)) item.Sources.Add(MakeSource(alt, true));
                 AddDownload(item);
             }
             ShowToast(GDownload, Theme.Accent, sel.Count == 1 ? "Descărcare pornită" : sel.Count + " descărcări pornite",
@@ -989,390 +1201,6 @@ namespace BookDownloader
             }
         }
 
-        // ================================================================ pagina Disponibilitate (librării, anticariate)
-        static readonly Dictionary<string, string> CatShort = new Dictionary<string, string>
-        {
-            { StoreCatalog.AntRo, "Anticariate RO" }, { StoreCatalog.LibRo, "Librării RO" }, { StoreCatalog.EdRo, "Edituri RO" },
-            { StoreCatalog.NewWorld, "Carte nouă (străinătate)" }, { StoreCatalog.UsedWorld, "Anticariate (străinătate)" },
-            { StoreCatalog.Digital, "Biblioteci digitale" },
-        };
-
-        static string CatName(string cat)
-        {
-            string s;
-            return CatShort.TryGetValue(cat ?? "", out s) ? s : cat;
-        }
-
-        string storeQuery = "", storeLoadError;
-        int storeSortCol = -1;
-        bool storeSortAsc = true;
-
-        Panel BuildStoresPage()
-        {
-            Panel header;
-            var page = NewPage("Disponibilitate", "Verifică dacă o carte se găsește în anticariatele și librăriile din România, în marile librării din străinătate și în biblioteci digitale.", out header);
-
-            var search = new Card { Dock = DockStyle.Top, Height = S(146), Glow = true, Padding = new Padding(S(16), S(16), S(16), S(8)) };
-            var row1 = new Panel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Surface };
-            txtStoreQuery = new InputBox(GShop, false) { Dock = DockStyle.Fill, Height = S(40) };
-            txtStoreQuery.Box.Font = Theme.Input;
-            Theme.Cue(txtStoreQuery.Box, "Titlu și autor (ex.: Enigma Otiliei Călinescu) sau ISBN …");
-            txtStoreQuery.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoStoreSearch(true); } };
-            btnStoreSearch = new NeonButton("Verifică", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
-            btnStoreSearch.Fit();
-            btnStoreSearch.Click += (s, e) => DoStoreSearch(false);
-            Stack(row1, btnStoreSearch, Gap(DockStyle.Right, 10), txtStoreQuery);
-
-            storeFilters = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(78), BackColor = Theme.Surface, WrapContents = true, Padding = new Padding(0, S(8), 0, 0) };
-            var off = new HashSet<string>((settings.StoreCategories ?? "").Split(';').Where(x => x.Length > 0));
-            foreach (var cat in StoreCatalog.Categories)
-            {
-                var t = new ToggleSwitch(CatName(cat)) { Checked = !off.Contains(cat), Tag = cat, Margin = new Padding(0, S(2), S(18), S(2)) };
-                t.CheckedChanged += (s, e) => SaveStoreCategories();
-                storeCats.Add(t);
-                storeFilters.Controls.Add(t);
-            }
-            Stack(search, row1, storeFilters);
-
-            var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Bg, WrapContents = false };
-            var bEdit = new NeonButton("Editează lista de magazine", GStore, ButtonKind.Secondary);
-            bEdit.Click += (s, e) => EditStoreList();
-            var bReload = new NeonButton("Reîncarcă lista", GRefresh, ButtonKind.Ghost);
-            bReload.Click += (s, e) =>
-            {
-                storeCatalog = null;
-                UpdateStoreCount();
-                SetStatus(storeLoadError ?? "Lista de magazine reîncărcată: " + Catalog().Count + " magazine.");
-            };
-            var bBlocked = new NeonButton("Deschide în browser magazinele blocate", GOpen, ButtonKind.Ghost);
-            bBlocked.Click += (s, e) => OpenStoreResults(NeedsBrowser);
-            tools.Controls.AddRange(new Control[] { bEdit, bReload, bBlocked });
-
-            var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
-            var resBar = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
-            lblStoresSummary = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, BackColor = Theme.Surface, AutoEllipsis = true };
-            resBar.Controls.Add(lblStoresSummary);
-            lvStores = new DarkListView { FillColumn = 3 };
-            foreach (var c in new object[] { "Magazin", 175, "Categorie", 170, "Stare", 150, "Rezultat", 300, "Preț", 110, "Potriviri", 82 })
-                if (c is string) lvStores.Columns.Add((string)c); else lvStores.Columns[lvStores.Columns.Count - 1].Width = S((int)c);
-            lvStores.CustomCell = e =>
-            {
-                var r = e.Item.Tag as StoreResult;
-                if (r == null || e.ColumnIndex != 2) return false;
-                Color col;
-                string t = StoreStatusText(r, out col);
-                DarkListView.Pill(e.Graphics, e.Bounds, t, col);
-                return true;
-            };
-            lvStores.DoubleClick += (s, e) => OpenSelectedStore(false);
-            lvStores.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) OpenSelectedStore(false); };
-            lvStores.ColumnClick += (s, e) => SortStores(e.Column);
-            lvStores.ContextMenuStrip = DarkMenu(
-                new object[] { "Deschide rezultatul găsit", (Action)(() => OpenSelectedStore(false)) },
-                new object[] { "Deschide pagina de căutare a magazinului", (Action)(() => OpenSelectedStore(true)) },
-                new object[] { "Arată toate potrivirile", (Action)ShowStoreHits },
-                null,
-                new object[] { "Deschide în browser magazinele blocate și cele de verificat", (Action)(() => OpenStoreResults(NeedsBrowser)) },
-                new object[] { "Deschide toate rezultatele disponibile", (Action)(() => OpenStoreResults(r => r.Available)) },
-                new object[] { "Copiază lista (pentru Excel)", (Action)CopyStoreResults });
-            storesEmpty = new Label
-            {
-                Dock = DockStyle.Fill, BackColor = Theme.Surface, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
-                Text = "Scrie titlul și autorul (sau ISBN-ul) și apasă Verifică.\nAplicația caută în paralel în toate magazinele din categoriile bifate.\n\n" +
-                       "Site-urile cu verificare anti-bot apar ca „blocat” și se pot deschide în browser cu un clic."
-            };
-            Stack(listCard, resBar, storesEmpty, lvStores);
-            lvStores.Visible = false;
-
-            Stack(page, header, search, Gap(DockStyle.Top, 12), tools, Gap(DockStyle.Top, 10), listCard);
-            UpdateStoreCount();
-            return page;
-        }
-
-        List<Store> Catalog()
-        {
-            if (storeCatalog == null)
-            {
-                storeLoadError = null;
-                try { storeCatalog = StoreCatalog.Load(); }
-                catch (Exception ex) { storeCatalog = new List<Store>(); storeLoadError = "Nu am putut citi lista de magazine: " + ex.Message; }
-            }
-            return storeCatalog;
-        }
-
-        List<Store> ActiveStores()
-        {
-            var on = new HashSet<string>(storeCats.Where(t => t.Checked).Select(t => (string)t.Tag));
-            return Catalog().Where(s => s.Enabled && (on.Contains(s.Category) || !StoreCatalog.Categories.Contains(s.Category))).ToList();
-        }
-
-        void SaveStoreCategories()
-        {
-            settings.StoreCategories = string.Join(";", storeCats.Where(t => !t.Checked).Select(t => (string)t.Tag));
-            settings.Save();
-            UpdateStoreCount();
-        }
-
-        void UpdateStoreCount()
-        {
-            if (storeCts != null) return;
-            if (lvStores.Items.Count > 0 && storeQuery.Length > 0) return;   // rămâne rezumatul ultimei căutări
-            lblStoresSummary.Text = storeLoadError ?? (ActiveStores().Count + " magazine în categoriile bifate  ·  " + Catalog().Count(s => s.Enabled) + " în listă");
-        }
-
-        static bool NeedsBrowser(StoreResult r)
-        {
-            return r.Status == StoreStatus.Blocked || r.Status == StoreStatus.BrowserOnly || r.Status == StoreStatus.Unverifiable;
-        }
-
-        static int StatusRank(StoreResult r)
-        {
-            if (r == null) return 9;
-            switch (r.Status)
-            {
-                case StoreStatus.Found: return r.Available ? 0 : 1;
-                case StoreStatus.Unverifiable: return 2;
-                case StoreStatus.BrowserOnly: return 3;
-                case StoreStatus.Blocked: return 4;
-                case StoreStatus.NotFound: return 5;
-                case StoreStatus.Error: return 6;
-                default: return 7;
-            }
-        }
-
-        static string StoreStatusText(StoreResult r, out Color c)
-        {
-            switch (r.Status)
-            {
-                case StoreStatus.Found:
-                    if (r.Available) { c = Theme.Success; return "DISPONIBIL"; }
-                    c = Theme.Warning; return "STOC EPUIZAT";
-                case StoreStatus.NotFound: c = Theme.Muted; return "NU ARE";
-                case StoreStatus.Blocked: c = Theme.Hex(0xFB923C); return "BLOCAT → BROWSER";
-                case StoreStatus.Unverifiable: c = Theme.Accent2; return "DE VERIFICAT";
-                case StoreStatus.BrowserOnly: c = Theme.Accent2; return "DOAR ÎN BROWSER";
-                case StoreStatus.Error: c = Theme.Danger; return "EROARE";
-                default: c = Theme.Accent; return "SE CAUTĂ…";
-            }
-        }
-
-        async void DoStoreSearch(bool restart)
-        {
-            if (storeCts != null)
-            {
-                storeCts.Cancel();
-                if (!restart) return;   // butonul „Oprește”
-            }
-            string q = txtStoreQuery.Text.Trim();
-            if (q.Length == 0) { txtStoreQuery.Box.Focus(); return; }
-            var stores = ActiveStores();
-            if (stores.Count == 0) { SetStatus(storeLoadError ?? "Nicio categorie de magazine bifată."); return; }
-
-            var cts = new CancellationTokenSource();
-            storeCts = cts;
-            storeQuery = q;
-            btnStoreSearch.Text = "Oprește";
-            btnStoreSearch.Glyph = GCancel;
-            var rows = new Dictionary<Store, ListViewItem>();
-            lvStores.BeginUpdate();
-            lvStores.Items.Clear();
-            foreach (var s in stores)
-            {
-                var it = new ListViewItem(new[] { s.Name, CatName(s.Category), "", "se caută…", "", "" }) { Tag = new StoreResult { Store = s } };
-                it.ForeColor = Theme.Muted;
-                rows[s] = it;
-                lvStores.Items.Add(it);
-            }
-            lvStores.EndUpdate();
-            lvStores.Visible = true;
-            storesEmpty.Visible = false;
-            lvStores.FitColumn();
-            var sw = Stopwatch.StartNew();
-            int done = 0;
-            UpdateStoreSummary(stores.Count, done, sw, false);
-            SetStatus("Verific „" + q + "” în " + stores.Count + " magazine…");
-            try
-            {
-                await StoreSearch.SearchAll(q, stores, res => BeginInvokeSafe(() =>
-                {
-                    if (storeCts != cts) return;
-                    ListViewItem it;
-                    if (!rows.TryGetValue(res.Store, out it) || it.ListView == null) return;
-                    it.Tag = res;
-                    FillStoreRow(it, res);
-                    done++;
-                    UpdateStoreSummary(stores.Count, done, sw, false);
-                }), cts.Token);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { SetStatus("Verificarea a eșuat: " + ex.Message); }
-            finally
-            {
-                // rezultatele încă în coadă se aplică înaintea acestui pas (aceeași coadă de mesaje)
-                BeginInvokeSafe(() =>
-                {
-                    if (storeCts != cts) return;
-                    storeCts = null;
-                    btnStoreSearch.Text = "Verifică";
-                    btnStoreSearch.Glyph = GSearch;
-                    foreach (ListViewItem it in lvStores.Items)
-                    {
-                        var r = it.Tag as StoreResult;
-                        if (r != null && r.Status == StoreStatus.Pending) { r.Message = "oprit"; it.SubItems[3].Text = "oprit"; }
-                    }
-                    storeSortCol = 2; storeSortAsc = false;
-                    SortStores(2);
-                    UpdateStoreSummary(stores.Count, done, sw, true);
-                    var avail = lvStores.Items.Cast<ListViewItem>().Count(i => { var r = i.Tag as StoreResult; return r != null && r.Available; });
-                    SetStatus(avail > 0 ? "„" + q + "” e disponibilă în " + avail + " magazine." : "Nu am găsit „" + q + "” în stoc în magazinele care se pot verifica automat.");
-                });
-            }
-        }
-
-        void FillStoreRow(ListViewItem it, StoreResult r)
-        {
-            var best = r.Best;
-            Color c;
-            it.SubItems[2].Text = StoreStatusText(r, out c);
-            it.SubItems[3].Text = best != null ? best.Title + (r.Hits.Count > 1 ? "   (+" + (r.Hits.Count - 1) + ")" : "") : r.Message;
-            it.SubItems[4].Text = best != null ? best.Price : "";
-            it.SubItems[5].Text = r.Hits.Count > 0 ? r.Hits.Count.ToString() : "";
-            it.ForeColor = r.Status == StoreStatus.Found ? Theme.Text : r.Status == StoreStatus.NotFound || r.Status == StoreStatus.Error ? Theme.Muted : Theme.TextSoft;
-            if (it.ListView != null) lvStores.Invalidate(it.Bounds);
-        }
-
-        void UpdateStoreSummary(int total, int done, Stopwatch sw, bool finished)
-        {
-            var res = lvStores.Items.Cast<ListViewItem>().Select(i => i.Tag as StoreResult).Where(r => r != null).ToList();
-            int avail = res.Count(r => r.Available), found = res.Count(r => r.Status == StoreStatus.Found);
-            int manual = res.Count(r => r.Status == StoreStatus.Unverifiable || r.Status == StoreStatus.BrowserOnly);
-            int blocked = res.Count(r => r.Status == StoreStatus.Blocked);
-            string t = (finished ? "" : "Verific " + done + " / " + total + " …   ·   ") +
-                       "Disponibilă în " + avail + (avail == 1 ? " magazin" : " magazine") +
-                       (found > avail ? "  ·  " + (found - avail) + " fără stoc" : "") +
-                       "  ·  " + manual + " de verificat manual  ·  " + blocked + " blocate (anti-bot)" +
-                       (finished ? "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s" : "");
-            lblStoresSummary.Text = t;
-            lblStoresSummary.ForeColor = finished && avail > 0 ? Theme.Success : Theme.TextSoft;
-        }
-
-        void SortStores(int col)
-        {
-            if (col != storeSortCol || lvStores.Items.Count == 0) { storeSortCol = col; storeSortAsc = true; }
-            else storeSortAsc = !storeSortAsc;
-            var items = lvStores.Items.Cast<ListViewItem>().ToList();
-            Func<ListViewItem, IComparable> key;
-            switch (col)
-            {
-                case 2: key = i => StatusRank(i.Tag as StoreResult); break;
-                case 4: key = i => PriceValue(i.SubItems[4].Text); break;
-                case 5: key = i => { var r = i.Tag as StoreResult; return r == null ? 0 : r.Hits.Count; }; break;
-                case 1: key = i => Array.IndexOf(StoreCatalog.Categories, ((StoreResult)i.Tag).Store.Category); break;
-                default: key = i => i.SubItems[col].Text; break;
-            }
-            items = (storeSortAsc ? items.OrderBy(key) : items.OrderByDescending(key))
-                    .ThenBy(i => { var r = i.Tag as StoreResult; return r == null ? 99 : Array.IndexOf(StoreCatalog.Categories, r.Store.Category); })
-                    .ThenBy(i => i.SubItems[0].Text).ToList();
-            lvStores.BeginUpdate();
-            lvStores.Items.Clear();
-            lvStores.Items.AddRange(items.ToArray());
-            lvStores.EndUpdate();
-        }
-
-        static double PriceValue(string s)
-        {
-            var m = System.Text.RegularExpressions.Regex.Match(s ?? "", @"\d+(?:[.,]\d{1,2})?");
-            double v;
-            return m.Success && double.TryParse(m.Value.Replace(',', '.'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : double.MaxValue;
-        }
-
-        List<StoreResult> SelectedStoreResults()
-        {
-            return lvStores.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as StoreResult).Where(r => r != null).ToList();
-        }
-
-        string StoreSearchPage(StoreResult r)
-        {
-            if (!string.IsNullOrEmpty(r.SearchUrl)) return r.SearchUrl;
-            return r.Store.HasTemplate ? r.Store.Build(storeQuery) : r.Store.SearchUrl;
-        }
-
-        void OpenSelectedStore(bool searchPage)
-        {
-            foreach (var r in SelectedStoreResults().Take(8))
-                OpenUrl(!searchPage && r.Best != null ? r.Best.Url : StoreSearchPage(r));
-        }
-
-        void OpenStoreResults(Func<StoreResult, bool> which)
-        {
-            var list = lvStores.Items.Cast<ListViewItem>().Select(i => i.Tag as StoreResult).Where(r => r != null && which(r)).ToList();
-            if (list.Count == 0) { SetStatus(storeQuery.Length == 0 ? "Fă întâi o verificare." : "Niciun magazin de deschis."); return; }
-            if (list.Count > 6 && MessageBox.Show(this, "Deschid " + Math.Min(list.Count, 25) + " file în browser?", "Disponibilitate",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            foreach (var r in list.Take(25)) OpenUrl(r.Available && r.Best != null ? r.Best.Url : StoreSearchPage(r));
-        }
-
-        void ShowStoreHits()
-        {
-            var r = SelectedStoreResults().FirstOrDefault();
-            if (r == null) return;
-            var lines = new List<string>();
-            lines.Add(r.Store.Name + "  (" + CatName(r.Store.Category) + ")  —  căutare: „" + storeQuery + "”");
-            lines.Add("Pagina de căutare: " + StoreSearchPage(r));
-            if (r.Message.Length > 0) lines.Add("Notă: " + r.Message);
-            lines.Add("");
-            if (r.Hits.Count == 0) lines.Add("Nicio potrivire găsită automat.");
-            foreach (var h in r.Hits)
-            {
-                lines.Add("• " + h.Title + (h.Price.Length > 0 ? "  —  " + h.Price : "") +
-                          (h.InStock == true ? "  —  în stoc" : h.InStock == false ? "  —  stoc epuizat" : "") +
-                          (h.Detail.Length > 0 ? "  —  " + h.Detail : ""));
-                lines.Add("   " + h.Url);
-            }
-            ShowTextDialog("Potriviri — " + r.Store.Name, string.Join(Environment.NewLine, lines));
-        }
-
-        void CopyStoreResults()
-        {
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine("Magazin\tCategorie\tStare\tRezultat\tPreț\tLink");
-            foreach (ListViewItem it in lvStores.Items)
-            {
-                var r = it.Tag as StoreResult;
-                if (r == null) continue;
-                sb.AppendLine(string.Join("\t", it.SubItems[0].Text, it.SubItems[1].Text, it.SubItems[2].Text, it.SubItems[3].Text, it.SubItems[4].Text,
-                    r.Best != null ? r.Best.Url : StoreSearchPage(r)));
-            }
-            if (sb.Length > 0) { Clipboard.SetText(sb.ToString()); SetStatus("Lista a fost copiată în clipboard."); }
-        }
-
-        void CheckSelectedInStores()
-        {
-            var b = SelectedBooks().FirstOrDefault();
-            if (b == null) return;
-            // titlul fără subtitlu + numele de familie al autorului dau cele mai multe potriviri în magazine
-            string title = System.Text.RegularExpressions.Regex.Replace(b.Title ?? "", @"\s*[:(\[].*$", "").Trim();
-            if (title.Length < 3) title = b.Title ?? "";
-            string author = b.Authors.Count > 0 ? b.Authors[0] : "";
-            string surname = author.Contains(",") ? author.Split(',')[0].Trim()
-                : author.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-            txtStoreQuery.Text = (title + " " + surname).Trim();
-            ShowPage(pageStores, navStores);
-            DoStoreSearch(true);
-        }
-
-        void EditStoreList()
-        {
-            try
-            {
-                Catalog();
-                if (!File.Exists(StoreCatalog.FilePath)) StoreCatalog.Write(Catalog());
-                Process.Start("notepad.exe", "\"" + StoreCatalog.FilePath + "\"");
-                SetStatus("Format: Categorie | Nume | URL de căutare cu {q} (sau doar adresa site-ului) | opțiuni. După salvare apasă „Reîncarcă lista”.");
-            }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lista de magazine"); }
-        }
-
         // ================================================================ teme
         bool syncingTheme;
 
@@ -1410,11 +1238,9 @@ namespace BookDownloader
             }
             foreach (var h in themeHooks) { try { h(); } catch { } }
             btnTheme.Text = "Temă: " + Theme.Current.Name;
-            syncingTheme = true;
-            try { cmbTheme.SelectedIndex = Array.IndexOf(Theme.Palettes, Theme.Current); }
-            finally { syncingTheme = false; }
+            FillThemeCombo();
             ResumeLayout(true);
-            foreach (var lv in new[] { lvBooks, lvStores, lvDownloads, lvMirrors, lvProviders }) lv.FitColumn();
+            foreach (var lv in new[] { lvBooks, lvStores, lvArticles, lvDownloads, lvMirrors, lvProviders }) lv.FitColumn();
             Theme.DarkTitleBar(this);
             Invalidate(true);
             settings.Theme = Theme.Current.Key;
@@ -1468,48 +1294,7 @@ namespace BookDownloader
             c.Invalidate();
         }
 
-        // ================================================================ pagina Articole
-        Panel BuildArticlesPage()
-        {
-            Panel header;
-            var page = NewPage("Articole științifice", "Descarcă PDF-ul unui articol după DOI, prin oglinzile Sci-Hub.", out header);
-
-            var input = new Card { Dock = DockStyle.Top, Height = S(262), Glow = true, Padding = new Padding(S(16), S(14), S(16), S(14)) };
-            var hint = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
-            var hl = Caption("Identificatori — câte unul pe linie: DOI, link doi.org, link de editură sau PMID");
-            hint.Controls.Add(hl);
-            txtDois = new InputBox(GArticle, true) { Dock = DockStyle.Top, Height = S(138) };
-            txtDois.Box.Font = Theme.Mono;
-            txtDois.Box.AcceptsReturn = true;
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(50), BackColor = Theme.Surface, Padding = new Padding(0, S(14), 0, 0), WrapContents = false };
-            btnSciDownload = new NeonButton("Descarcă PDF", GDownload, ButtonKind.Primary);
-            btnSciDownload.Click += (s, e) => SciDownload();
-            btnSciInfo = new NeonButton("Info articol (Crossref)", GInfo, ButtonKind.Secondary);
-            btnSciInfo.Click += (s, e) => SciInfo();
-            btnSciBrowser = new NeonButton("Deschide în browser", GOpen, ButtonKind.Secondary);
-            btnSciBrowser.Click += (s, e) => SciBrowser();
-            var exampleBtn = new NeonButton("Exemplu", null, ButtonKind.Ghost);
-            exampleBtn.Click += (s, e) => { txtDois.Text = "10.1038/nature12373"; txtDois.Box.Focus(); };
-            buttons.Controls.AddRange(new Control[] { btnSciDownload, btnSciInfo, btnSciBrowser, exampleBtn });
-            Stack(input, hint, txtDois, buttons);
-
-            var logCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(16), S(14), S(16), S(16)) };
-            var logHead = new Panel { Dock = DockStyle.Top, Height = S(30), BackColor = Theme.Surface };
-            var ll = Caption("Jurnal");
-            logHead.Controls.Add(ll);
-            var clear = new NeonButton("Golește", GClear, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(28) };
-            clear.Click += (s, e) => txtSciLog.Text = "";
-            logHead.Controls.Add(clear);
-            txtSciLog = new InputBox(null, true) { Dock = DockStyle.Fill };
-            txtSciLog.Box.ReadOnly = true;
-            txtSciLog.Box.Font = Theme.Mono;
-            txtSciLog.Box.ForeColor = Theme.TextSoft;
-            Stack(logCard, logHead, Gap(DockStyle.Top, 6), txtSciLog);
-
-            Stack(page, header, input, Gap(DockStyle.Top, 16), logCard);
-            return page;
-        }
-
+        // ================================================================ pagina Articole (după DOI; restul în MainForm.Articles.cs)
         List<string> SciIds()
         {
             return txtDois.Box.Lines.Select(SciHub.NormalizeId).Where(s => s.Length > 0).Distinct().ToList();
@@ -1595,7 +1380,7 @@ namespace BookDownloader
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Bg, WrapContents = false };
             var bOpen = new NeonButton("Deschide fișierul", GFile, ButtonKind.Primary);
             bOpen.Click += (s, e) => OpenSelectedFile();
-            var bFolder = new NeonButton("Folderul", GFolder, ButtonKind.Secondary);
+            var bFolder = new NeonButton("Deschide folderul", GFolder, ButtonKind.Secondary);
             bFolder.Click += (s, e) => OpenFolder();
             var bManual = new NeonButton("Descarcă manual din browser", GOpen, ButtonKind.Secondary);
             bManual.Click += (s, e) => { foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5)) OpenUrl(d.BrowserFallback); };
@@ -1787,10 +1572,10 @@ namespace BookDownloader
         Panel BuildMirrorsPage()
         {
             Panel header;
-            var page = NewPage("Oglinzi și provideri", "Starea bibliotecilor de pe open-slum.org și vitezele de descărcare învățate de aplicație.", out header);
+            var page = NewPage("Oglinzi și servere", "Starea bibliotecilor online (după open-slum.org) și viteza fiecărui server de descărcare, măsurată de aplicație.", out header);
 
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Bg, WrapContents = false };
-            btnRefreshMirrors = new NeonButton("Actualizează de pe open-slum", GRefresh, ButtonKind.Primary);
+            btnRefreshMirrors = new NeonButton("Actualizează stările", GRefresh, ButtonKind.Primary);
             btnRefreshMirrors.Click += async (s, e) => await RefreshMirrors(true);
             btnProbeMirrors = new NeonButton("Testează toate oglinzile folosite", GPulse, ButtonKind.Secondary);
             btnProbeMirrors.Click += async (s, e) => await ProbeMirrors();
@@ -1844,12 +1629,12 @@ namespace BookDownloader
             var provTitle = new Label
             {
                 Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, BackColor = Theme.Surface, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false,
-                Text = "Provideri de descărcare — vitezele învățate (cei mai rapizi și siguri sunt încercați primii)"
+                Text = "Servere de descărcare — viteze măsurate (cele mai rapide și mai sigure sunt încercate primele)"
             };
-            var provReset = new NeonButton("Uită statisticile", GClear, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(30) };
+            var provReset = new NeonButton("Șterge statisticile", GClear, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(30) };
             provReset.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, "Șterg vitezele și reușitele memorate pentru toți providerii?", "Provideri", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (MessageBox.Show(this, "Șterg vitezele și reușitele memorate pentru toate serverele?", "Servere de descărcare", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     ProviderStats.Reset();
             };
             Stack(provHead, provReset, provTitle);
@@ -2019,7 +1804,7 @@ namespace BookDownloader
         Panel BuildSettingsPage()
         {
             Panel header;
-            var page = NewPage("Setări", "Unde se salvează fișierele și cum se comportă aplicația.", out header);
+            var page = NewPage("Setări", "Descărcări, aspect, comportament, chei API și actualizări.", out header);
 
             // --- descărcări
             var cDl = new Card { Dock = DockStyle.Top, Height = S(170), Padding = new Padding(S(20), S(16), S(20), S(16)) };
@@ -2056,9 +1841,11 @@ namespace BookDownloader
             cmbTheme = Combo(Theme.Palettes.Select(p => p.Name + "  —  " + p.Description), 360);
             cmbTheme.SelectedIndex = Math.Max(0, Array.IndexOf(Theme.Palettes, Theme.Current));
             cmbTheme.SelectedIndexChanged += (s, e) => { if (!syncingTheme && cmbTheme.SelectedIndex >= 0) ApplyTheme(Theme.Palettes[cmbTheme.SelectedIndex].Key); };
-            var tk = Theme.MakeLabel("sau butonul din stânga jos  ·  Ctrl+T", Theme.Small, Theme.Muted);
+            var bCustom = new NeonButton("Personalizează…", GPalette, ButtonKind.Secondary) { Height = S(30), Margin = new Padding(0, 0, S(12), 0) };
+            bCustom.Click += (s, e) => EditCustomTheme();
+            var tk = Theme.MakeLabel("Ctrl+T schimbă tema", Theme.Small, Theme.Muted);
             tk.Margin = new Padding(S(4), S(9), 0, 0);
-            lookRow.Controls.AddRange(new Control[] { tl, cmbTheme, tk });
+            lookRow.Controls.AddRange(new Control[] { tl, cmbTheme, bCustom, tk });
             Stack(cLook, tLook, lookRow);
 
             // --- comportament
@@ -2073,7 +1860,7 @@ namespace BookDownloader
             chkSwitchSlow = new ToggleSwitch("Trece pe un server mai rapid dacă cel curent e mult mai lent decât cele cunoscute (continuă de unde a rămas)") { Dock = DockStyle.Top, Checked = settings.SwitchSlowProviders };
             chkSwitchSlow.CheckedChanged += (s, e) => { settings.SwitchSlowProviders = DownloadManager.SwitchSlow = chkSwitchSlow.Checked; settings.Save(); };
             var storesRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(44), BackColor = Theme.Surface, WrapContents = false, Padding = new Padding(0, S(8), 0, 0) };
-            var bStores = new NeonButton("Editează lista de librării și anticariate", GStore, ButtonKind.Secondary);
+            var bStores = new NeonButton("Editează lista de magazine", GStore, ButtonKind.Secondary);
             bStores.Click += (s, e) => EditStoreList();
             var bData = new NeonButton("Folderul cu setări și statistici", GFolder, ButtonKind.Ghost);
             bData.Click += (s, e) => { Directory.CreateDirectory(AppSettings.Dir); OpenUrl(AppSettings.Dir); };
@@ -2101,11 +1888,12 @@ namespace BookDownloader
             string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
             var about = new Label
             {
-                Dock = DockStyle.Top, Height = S(170), ForeColor = Theme.TextSoft, BackColor = Theme.Surface, UseMnemonic = false,
+                Dock = DockStyle.Top, Height = S(210), ForeColor = Theme.TextSoft, BackColor = Theme.Surface, UseMnemonic = false,
                 Text = "Book Downloader " + version + "\n\n" +
-                       "Caută cărți pe Library Genesis, Memory of the World, Randombook și Anna's Archive și le descarcă de pe cel mai rapid server cunoscut, " +
-                       "trecând automat la alt link dacă unul cade. Verifică disponibilitatea în librăriile și anticariatele din România și străinătate. " +
-                       "Descarcă articole după DOI prin Sci-Hub. Oglinzile se aleg după stările de pe open-slum.org.\n\n" +
+                       "Caută cărți în bibliotecile online (Library Genesis, Memory of the World, Internet Archive, Project Gutenberg, Open Library, Wikisource și altele) " +
+                       "și le descarcă de pe cel mai rapid server cunoscut, trecând automat la alt link dacă unul cade. Caută cărți și articole pe o temă, în mai multe limbi, " +
+                       "iar la nevoie caută un titlu pe tot internetul; fișierele de pe site-uri necunoscute sunt acceptate doar dacă sunt cărți și sunt scanate cu Microsoft Defender. " +
+                       "Verifică disponibilitatea în librăriile și anticariatele din România și din străinătate.\n\n" +
                        "Bazat pe ideea și logica proiectului open-source totallynotdavid/books (licență MIT). " +
                        "Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai dreptul să descarci.\n" +
                        "Setările sunt salvate în %APPDATA%\\BookDownloader."
@@ -2116,9 +1904,9 @@ namespace BookDownloader
 
             // pagina de setări e mai înaltă decât fereastra minimă: o fac derulabilă
             var scroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, AutoScroll = true };
-            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 112 + 14 + 236 + 14 + 150 + 14 + 250) };
+            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 112 + 14 + 236 + 14 + 214 + 14 + 150 + 14 + 290) };
             cAbout.Dock = DockStyle.Fill;
-            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
+            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), BuildApiKeysCard(), Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
             scroll.Controls.Add(inner);
             Theme.DarkScrollbars(scroll);
             Stack(page, header, scroll);
@@ -2177,7 +1965,7 @@ namespace BookDownloader
                     return;
                 }
                 pendingUpdate = info;
-                btnUpdate.Text = "Update la v" + info.Version.ToString(3);
+                btnUpdate.Text = "Actualizează la v" + info.Version.ToString(3);
                 updateRow.Visible = true;
                 SetUpdateStatus("Versiune nouă disponibilă: v" + info.Version.ToString(3) + " (ai v" + Updater.CurrentVersion.ToString(3) + ").");
                 SetStatus("Versiune nouă disponibilă: v" + info.Version.ToString(3) + ". Apasă „Update” din stânga jos.");
@@ -2235,10 +2023,10 @@ namespace BookDownloader
                 updating = false;
                 btnUpdate.Enabled = true;
                 btnCheckUpdate.Enabled = true;
-                btnUpdate.Text = "Update la v" + info.Version.ToString(3);
-                SetUpdateStatus("Update-ul nu a reușit.");
-                SetStatus("Update-ul nu a reușit: " + Http.Inner(ex).Message);
-                if (MessageBox.Show(this, "Update-ul nu a reușit:\n" + Http.Inner(ex).Message +
+                btnUpdate.Text = "Actualizează la v" + info.Version.ToString(3);
+                SetUpdateStatus("Actualizarea nu a reușit.");
+                SetStatus("Actualizarea nu a reușit: " + Http.Inner(ex).Message);
+                if (MessageBox.Show(this, "Actualizarea nu a reușit:\n" + Http.Inner(ex).Message +
                         "\n\nDeschid pagina versiunii, ca să descarci installerul manual?", "Book Downloader – update",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     OpenUrl(string.IsNullOrEmpty(info.PageUrl) ? Updater.ReleasesPage : info.PageUrl);

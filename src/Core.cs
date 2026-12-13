@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -23,6 +23,15 @@ namespace BookDownloader
         public bool SwitchSlowProviders = true;
         public string StoreCategories = "";   // categoriile debifate în pagina Disponibilitate, separate prin „;”
         public bool AutoCheckUpdates = true;  // verifică pe GitHub, la pornire, dacă există o versiune nouă
+        public string BookSources = "LibGen,MotW,Randombook,archive.org,Gutenberg,Open Library,Wikisource";   // sursele bifate în pagina Cărți
+        public string TopicLangs = "ro,en";   // limbile în care se traduce o căutare tematică sau avansată
+        public string StoreCities = "";       // orașele alese în Disponibilitate (gol = toate)
+        public bool StoreIncludeOnline = true; // cu orașe alese: include și magazinele fără oraș (online, toată țara)
+        public int StoreMode;                  // 0 titlu+autor, 1 doar titlu, 2 doar autor, 3 oriunde
+        public int StoreKind;                  // 0 fizic+ebook, 1 doar fizic, 2 doar ebook
+        public string CustomTheme = "";       // tema personalizată (vezi Theme.CustomSpec)
+        public string OpenAlexKey = "";       // opțional: cheie gratuită OpenAlex (articole)
+        public string GoogleBooksKey = "";    // opțional: cheie Google Books API
 
         public static string Dir
         {
@@ -59,6 +68,15 @@ namespace BookDownloader
                         else if (k == "SwitchSlowProviders") s.SwitchSlowProviders = v == "1";
                         else if (k == "StoreCategoriesOff") s.StoreCategories = v;
                         else if (k == "AutoCheckUpdates") s.AutoCheckUpdates = v == "1";
+                        else if (k == "BookSources") s.BookSources = v;
+                        else if (k == "TopicLangs" && v.Length > 0) s.TopicLangs = v;
+                        else if (k == "StoreCities") s.StoreCities = v;
+                        else if (k == "StoreIncludeOnline") s.StoreIncludeOnline = v == "1";
+                        else if (k == "StoreMode") int.TryParse(v, out s.StoreMode);
+                        else if (k == "StoreKind") int.TryParse(v, out s.StoreKind);
+                        else if (k == "CustomTheme") s.CustomTheme = v;
+                        else if (k == "OpenAlexKey") s.OpenAlexKey = v;
+                        else if (k == "GoogleBooksKey") s.GoogleBooksKey = v;
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -86,6 +104,15 @@ namespace BookDownloader
                 sb.AppendLine("SwitchSlowProviders=" + (SwitchSlowProviders ? "1" : "0"));
                 sb.AppendLine("StoreCategoriesOff=" + StoreCategories);
                 sb.AppendLine("AutoCheckUpdates=" + (AutoCheckUpdates ? "1" : "0"));
+                sb.AppendLine("BookSources=" + BookSources);
+                sb.AppendLine("TopicLangs=" + TopicLangs);
+                sb.AppendLine("StoreCities=" + StoreCities);
+                sb.AppendLine("StoreIncludeOnline=" + (StoreIncludeOnline ? "1" : "0"));
+                sb.AppendLine("StoreMode=" + StoreMode);
+                sb.AppendLine("StoreKind=" + StoreKind);
+                sb.AppendLine("CustomTheme=" + CustomTheme);
+                sb.AppendLine("OpenAlexKey=" + OpenAlexKey);
+                sb.AppendLine("GoogleBooksKey=" + GoogleBooksKey);
                 File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
             }
             catch { }

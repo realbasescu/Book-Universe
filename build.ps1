@@ -12,6 +12,23 @@ if ($programCs -notmatch 'AssemblyVersion\("(\d+)\.(\d+)\.(\d+)') { throw "Nu g�
 $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 Write-Host "Versiune: $version"
 
+# Semnătura digitală (opțională). Fără ea, Windows SmartScreen avertizează la prima instalare („Windows a protejat computerul”).
+# Cu un certificat de semnare a codului instalat în Windows, setează amprenta lui (thumbprint) înainte de build:
+#     $env:BD_SIGN_THUMBPRINT = "ABCDEF0123..."
+# sau, pentru un fișier .pfx:   $env:BD_SIGN_PFX = "C:\cale\cert.pfx";  $env:BD_SIGN_PASSWORD = "..."
+function Sign-File([string]$path) {
+    if (-not $env:BD_SIGN_THUMBPRINT -and -not $env:BD_SIGN_PFX) { return }
+    $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1
+    if (-not $signtool) { Write-Warning "signtool.exe lipsește (Windows SDK): fișierul rămâne nesemnat."; return }
+    $sargs = @("sign", "/fd", "sha256", "/tr", "http://timestamp.digicert.com", "/td", "sha256", "/d", "Book Downloader")
+    if ($env:BD_SIGN_THUMBPRINT) { $sargs += @("/sha1", $env:BD_SIGN_THUMBPRINT) }
+    else { $sargs += @("/f", $env:BD_SIGN_PFX); if ($env:BD_SIGN_PASSWORD) { $sargs += @("/p", $env:BD_SIGN_PASSWORD) } }
+    & $signtool.FullName @sargs $path
+    if ($LASTEXITCODE -ne 0) { throw "Semnarea a eșuat: $path" }
+    Write-Host "Semnat: $path"
+}
+
 # 1. iconița
 $ico = Join-Path $root "assets\app.ico"
 if (-not (Test-Path $ico) -or -not (Test-Path (Join-Path $root "assets\wizard-small.png"))) { & (Join-Path $root "tools\make-icon.ps1") -Out $ico }
@@ -31,6 +48,7 @@ $cscArgs = @(
 ) + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "Compilarea a eșuat." }
+Sign-File $exe
 Copy-Item (Join-Path $root "assets\app.config") (Join-Path $app "BookDownloader.exe.config") -Force
 Copy-Item (Join-Path $root "LICENSE.txt") $app -Force
 Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.txt") $app -Force
@@ -48,4 +66,5 @@ if (-not $iscc) {
 }
 & $iscc /Q "/DAppVersion=$version" (Join-Path $root "installer\setup.iss")
 if ($LASTEXITCODE -ne 0) { throw "Crearea installerului a eșuat." }
+Sign-File (Join-Path $dist "BookDownloader-Setup-$version.exe")
 Write-Host "INSTALLER: $(Join-Path $dist "BookDownloader-Setup-$version.exe")"

@@ -348,7 +348,8 @@ namespace BookDownloader
                     if (rb != null) res.Urls.AddRange(rb);
                     res.BrowserPages.Add("https://" + Mirrors.OrderedRandombook().First() + "/book/" + book.Id);
                 }
-                res.BrowserPages.AddRange(BrowserPagesFor(book));
+                if (book.InfoUrl != null) res.BrowserPages.Add(book.InfoUrl);
+                if (book.Source != "Web") res.BrowserPages.AddRange(BrowserPagesFor(book));
                 return res;
             }
 

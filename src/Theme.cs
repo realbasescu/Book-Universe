@@ -18,6 +18,69 @@ namespace BookDownloader
         public float Radius = 1f;          // factor pentru colțuri (1 = rotunjit, 0.3 = aproape drept)
         public float UiSize = 9.75f;
         public string Tagline;             // textul mic de sub numele aplicației
+        public bool Flat;                  // butoane și accente cu culoare plină, fără gradient
+        public bool SerifHeads;            // titluri cu serife, nu îngroșate
+    }
+
+    /// <summary>
+    /// Tema personalizată: cinci culori, fontul, mărimea, gradient sau culoare plină, colțuri.
+    /// Restul culorilor (margini, suprafețe, text estompat, selecție) se calculează din ele.
+    /// Se salvează ca „cheie:valoare;…” în settings.ini.
+    /// </summary>
+    public class CustomSpec
+    {
+        public string Base = "neon";
+        public int Bg = 0x0A0E1A, Surface = 0x111829, Text = 0xE6EAF5, Accent = 0x22D3EE, Accent2 = 0xA855F7;
+        public string Font = "Segoe UI", HeadFont = "";
+        public float Size = 9.75f;
+        public bool Flat, Square;
+
+        public static CustomSpec FromPalette(Palette p)
+        {
+            return new CustomSpec
+            {
+                Base = p.Key, Bg = p.Bg, Surface = p.Surface, Text = p.Text, Accent = p.Accent, Accent2 = p.Accent2,
+                Font = p.UiFonts[0], HeadFont = p.SerifHeads ? p.HeadFonts[0] : "", Size = p.UiSize, Flat = p.Flat, Square = p.Radius < 0.5f
+            };
+        }
+
+        public override string ToString()
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            return "base:" + Base + ";bg:" + Bg.ToString("X6") + ";surface:" + Surface.ToString("X6") + ";text:" + Text.ToString("X6") +
+                   ";accent:" + Accent.ToString("X6") + ";accent2:" + Accent2.ToString("X6") + ";font:" + Font + ";head:" + HeadFont +
+                   ";size:" + Size.ToString(ci) + ";flat:" + (Flat ? 1 : 0) + ";square:" + (Square ? 1 : 0);
+        }
+
+        public static CustomSpec Parse(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return null;
+            var c = new CustomSpec();
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var part in s.Split(';'))
+            {
+                int i = part.IndexOf(':');
+                if (i <= 0) continue;
+                string k = part.Substring(0, i).Trim(), v = part.Substring(i + 1).Trim();
+                int hex;
+                bool isHex = int.TryParse(v, System.Globalization.NumberStyles.HexNumber, ci, out hex);
+                switch (k)
+                {
+                    case "base": c.Base = v; break;
+                    case "bg": if (isHex) c.Bg = hex; break;
+                    case "surface": if (isHex) c.Surface = hex; break;
+                    case "text": if (isHex) c.Text = hex; break;
+                    case "accent": if (isHex) c.Accent = hex; break;
+                    case "accent2": if (isHex) c.Accent2 = hex; break;
+                    case "font": if (v.Length > 0) c.Font = v; break;
+                    case "head": c.HeadFont = v; break;
+                    case "size": float f; if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 8 && f <= 14) c.Size = f; break;
+                    case "flat": c.Flat = v == "1"; break;
+                    case "square": c.Square = v == "1"; break;
+                }
+            }
+            return c;
+        }
     }
 
     /// <summary>Paleta curentă, fonturile și utilitarele de desen. Culorile se schimbă la schimbarea temei.</summary>
@@ -29,7 +92,9 @@ namespace BookDownloader
         public static Palette Current;
         public static event Action Changed;
 
-        public static readonly Palette[] Palettes =
+        public const string CustomKey = "custom";
+
+        public static Palette[] Palettes =
         {
             new Palette
             {
@@ -44,22 +109,22 @@ namespace BookDownloader
             },
             new Palette
             {
-                Key = "terminal", Name = "Terminal", Description = "negru, verde de consolă, font monospace",
-                Bg = 0x050505, Sidebar = 0x0A0A0A, Surface = 0x0F0F0F, SurfaceAlt = 0x131313, Surface2 = 0x181818,
-                Hover = 0x242424, Border = 0x2B2B2B, Text = 0xE4E4E4, TextSoft = 0xBDBDBD, Muted = 0x7C7C7C,
-                Accent = 0x3FB950, Accent2 = 0x2DD4BF, Selection = 0x0E2A16, Success = 0x3FB950, Warning = 0xD29922,
-                Danger = 0xF85149, OnAccent = 0x000000,
+                Key = "terminal", Name = "Terminal", Description = "negru, culori de editor de cod, contrast mare, fără gradient",
+                Bg = 0x0C0C0C, Sidebar = 0x050505, Surface = 0x141414, SurfaceAlt = 0x191919, Surface2 = 0x202020,
+                Hover = 0x2C2C2C, Border = 0x3A3A3A, Text = 0xF8F8F2, TextSoft = 0xD6D6CE, Muted = 0x9A9A92,
+                Accent = 0x66D9EF, Accent2 = 0xF92672, Selection = 0x16343C, Success = 0xA6E22E, Warning = 0xE6DB74,
+                Danger = 0xFF5C57, OnAccent = 0x0C0C0C, Flat = true,
                 UiFonts = new[] { "Cascadia Mono", "Consolas" }, UiBoldFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" },
                 HeadFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
-                HeadStyle = FontStyle.Regular, Radius = 0.3f, UiSize = 9.25f, Tagline = "$ libgen --verify"
+                HeadStyle = FontStyle.Regular, Radius = 0.25f, UiSize = 9.25f, Tagline = "$ libgen --verify"
             },
             new Palette
             {
                 Key = "academic", Name = "Academic", Description = "gri-maroniu cald, accent teracotă, titluri cu serife",
                 Bg = 0x262624, Sidebar = 0x1F1E1D, Surface = 0x2B2A27, SurfaceAlt = 0x2F2E2B, Surface2 = 0x353430,
                 Hover = 0x3F3D38, Border = 0x47453F, Text = 0xF0EEE6, TextSoft = 0xD3CFC4, Muted = 0x9E998D,
-                Accent = 0xD97757, Accent2 = 0xC2603F, Selection = 0x4A372D, Success = 0x8FB573, Warning = 0xE2A857,
-                Danger = 0xE0705B, OnAccent = 0xFFFFFF,
+                Accent = 0xD97757, Accent2 = 0xC2603F, Selection = 0x4A372D, Success = 0x6FCF4F, Warning = 0xF2B33D,
+                Danger = 0xF2493B, OnAccent = 0xFFFFFF, SerifHeads = true,
                 UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
                 HeadFonts = new[] { "Georgia", "Cambria", "Times New Roman" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
                 HeadStyle = FontStyle.Regular, Radius = 0.75f, Tagline = "BIBLIOTECĂ  ·  ANTICARIAT"
@@ -81,6 +146,54 @@ namespace BookDownloader
             IconsHuge = Pick(28f, FontStyle.Regular, "Segoe Fluent Icons", "Segoe MDL2 Assets");
             Apply(Palettes[0].Key, false);
         }
+
+        /// <summary>Construiește paleta personalizată din cele cinci culori alese; restul se derivă.</summary>
+        public static Palette BuildCustom(CustomSpec c)
+        {
+            Color bg = Hex(c.Bg), surf = Hex(c.Surface), text = Hex(c.Text), acc = Hex(c.Accent);
+            bool dark = Luma(bg) < 0.5;
+            Func<Color, int> I = x => (x.R << 16) | (x.G << 8) | x.B;
+            var p = new Palette
+            {
+                Key = CustomKey, Name = "Personalizată", Description = "culorile și fontul alese de tine",
+                Bg = c.Bg, Surface = c.Surface, Text = c.Text, Accent = c.Accent, Accent2 = c.Flat ? c.Accent : c.Accent2,
+                Sidebar = I(Mix(bg, dark ? Color.Black : Color.FromArgb(255, 0, 0, 0), dark ? 0.25f : 0.035f)),
+                SurfaceAlt = I(Mix(surf, text, 0.025f)),
+                Surface2 = I(Mix(surf, text, dark ? 0.06f : 0.045f)),
+                Hover = I(Mix(surf, text, 0.12f)),
+                Border = I(Mix(surf, text, 0.2f)),
+                TextSoft = I(Mix(text, surf, 0.18f)),
+                Muted = I(Mix(text, surf, 0.42f)),
+                Selection = I(Mix(surf, acc, dark ? 0.28f : 0.2f)),
+                Success = dark ? 0x4ADE80 : 0x15803D,
+                Warning = dark ? 0xFACC15 : 0xB45309,
+                Danger = dark ? 0xF87171 : 0xDC2626,
+                OnAccent = Luma(acc) > 0.55 ? I(Mix(bg, Color.Black, dark ? 0.5f : 0.85f)) : 0xFFFFFF,
+                UiFonts = new[] { c.Font, "Segoe UI" },
+                UiBoldFonts = new[] { c.Font + " Semibold", c.Font + " SemiBold", c.Font },
+                HeadFonts = c.HeadFont.Length > 0 ? new[] { c.HeadFont, "Georgia" } : new[] { c.Font + " Semibold", c.Font + " SemiBold", c.Font },
+                MonoFonts = new[] { "Cascadia Mono", "Consolas" },
+                SerifHeads = c.HeadFont.Length > 0, UiSize = c.Size, Radius = c.Square ? 0.2f : 1f, Flat = c.Flat,
+                Tagline = "T E M A   T A"
+            };
+            return p;
+        }
+
+        /// <summary>Pune paleta personalizată în listă (a patra temă), înlocuind-o pe cea veche.</summary>
+        public static Palette SetCustom(CustomSpec c)
+        {
+            var p = BuildCustom(c);
+            var list = new System.Collections.Generic.List<Palette>(Palettes);
+            int i = list.FindIndex(x => x.Key == CustomKey);
+            if (i >= 0) list[i] = p; else list.Add(p);
+            Palettes = list.ToArray();
+            return p;
+        }
+
+        public static double Luma(Color c) { return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0; }
+        public static bool IsDark { get { return Luma(Bg) < 0.5; } }
+        /// <summary>A doua culoare a gradientului (aceeași cu Accent în temele „plate”).</summary>
+        public static Color GradEnd { get { return Current != null && Current.Flat ? Accent : Accent2; } }
 
         public static Palette Find(string key)
         {
@@ -104,9 +217,9 @@ namespace BookDownloader
             UIBold = PickBold(u, p.UiBoldFonts);
             Small = Pick(u - 1.25f, FontStyle.Regular, p.UiFonts);
             SmallBold = PickBold(u - 1.75f, p.UiBoldFonts);
-            H1 = p.Key == "academic" ? Pick(20f, p.HeadStyle, p.HeadFonts) : PickBold(18f, p.HeadFonts);
-            H2 = p.Key == "academic" ? Pick(12.5f, p.HeadStyle, p.HeadFonts) : PickBold(11.5f, p.HeadFonts);
-            Title = p.Key == "academic" ? Pick(14f, p.HeadStyle, p.HeadFonts) : PickBold(13f, p.HeadFonts);
+            H1 = p.SerifHeads ? Pick(20f, p.HeadStyle, p.HeadFonts) : PickBold(18f, p.HeadFonts);
+            H2 = p.SerifHeads ? Pick(12.5f, p.HeadStyle, p.HeadFonts) : PickBold(11.5f, p.HeadFonts);
+            Title = p.SerifHeads ? Pick(14f, p.HeadStyle, p.HeadFonts) : PickBold(13f, p.HeadFonts);
             Input = Pick(u + 1.25f, FontStyle.Regular, p.UiFonts);
             Mono = Pick(9f, FontStyle.Regular, p.MonoFonts);
             if (notify)
@@ -175,7 +288,7 @@ namespace BookDownloader
         {
             int a = (int)(255 * alpha);
             return new LinearGradientBrush(new RectangleF(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2),
-                Color.FromArgb(a, Accent), Color.FromArgb(a, Accent2), LinearGradientMode.Horizontal);
+                Color.FromArgb(a, Accent), Color.FromArgb(a, GradEnd), LinearGradientMode.Horizontal);
         }
 
         // ---------------------------------------------------------------- Windows: bară de titlu și scrollbar-uri întunecate
@@ -189,7 +302,7 @@ namespace BookDownloader
         {
             try
             {
-                int on = 1;
+                int on = IsDark ? 1 : 0;
                 if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
                 int caption = ColorRef(Sidebar); DwmSetWindowAttribute(f.Handle, 35, ref caption, 4);
                 int text = ColorRef(Text); DwmSetWindowAttribute(f.Handle, 36, ref text, 4);
@@ -200,7 +313,7 @@ namespace BookDownloader
 
         public static void DarkScrollbars(Control c)
         {
-            EventHandler apply = (s, e) => { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+            EventHandler apply = (s, e) => { try { SetWindowTheme(c.Handle, IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } };
             if (c.IsHandleCreated) apply(c, EventArgs.Empty);
             c.HandleCreated += apply;
         }
@@ -710,7 +823,7 @@ namespace BookDownloader
                 {
                     using (var b = new SolidBrush(active ? Theme.Surface2 : Theme.Mix(Theme.Sidebar, Theme.Surface2, 0.6f))) g.FillPath(b, path);
                     if (active)
-                        using (var b = new LinearGradientBrush(r, Color.FromArgb(55, Theme.Accent), Color.FromArgb(0, Theme.Accent2), LinearGradientMode.Horizontal))
+                        using (var b = new LinearGradientBrush(r, Color.FromArgb(55, Theme.Accent), Color.FromArgb(0, Theme.GradEnd), LinearGradientMode.Horizontal))
                             g.FillPath(b, path);
                 }
             }
@@ -718,7 +831,7 @@ namespace BookDownloader
             {
                 var bar = new RectangleF(Theme.Sf(10), r.Y + Theme.Sf(9), Theme.Sf(3), r.Height - Theme.Sf(18));
                 using (var path = Theme.Round(bar, Theme.Sf(1.5f)))
-                using (var b = new LinearGradientBrush(new RectangleF(bar.X, bar.Y - 1, bar.Width, bar.Height + 2), Theme.Accent, Theme.Accent2, LinearGradientMode.Vertical))
+                using (var b = new LinearGradientBrush(new RectangleF(bar.X, bar.Y - 1, bar.Width, bar.Height + 2), Theme.Accent, Theme.GradEnd, LinearGradientMode.Vertical))
                     g.FillPath(b, path);
             }
             Color fg = active ? Theme.Text : hover ? Theme.TextSoft : Theme.Muted;
