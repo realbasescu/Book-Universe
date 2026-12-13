@@ -44,6 +44,14 @@ namespace BookDownloader
 
         public void Fit() { Width = Enumerable.Range(0, Items.Count).Sum(i => SegWidth(i)) + Theme.S(6); }
 
+        /// <summary>La schimbarea temei se schimbă fontul: lățimea segmentelor se recalculează.</summary>
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            Fit();
+            Invalidate();
+        }
+
         Rectangle SegRect(int i)
         {
             int x = Theme.S(3);

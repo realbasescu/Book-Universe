@@ -98,6 +98,8 @@ namespace BookDownloader
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(S(1280), S(800));
             MinimumSize = new Size(S(1020), S(640));
+            RestoreWindowPlacement();
+            Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) wasMaximized = WindowState == FormWindowState.Maximized; };
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             HandleCreated += (s, e) => Theme.DarkTitleBar(this);
@@ -613,13 +615,26 @@ namespace BookDownloader
             if (m == 0) ShowResults();
         }
 
+        static readonly Dictionary<DarkCombo, int> comboMinWidth = new Dictionary<DarkCombo, int>();
+
         static DarkCombo Combo(IEnumerable<string> items, int width)
         {
             var c = new DarkCombo { Width = S(width), Margin = new Padding(0, 0, S(16), 0) };
             c.Items.AddRange(items.Cast<object>().ToArray());
             c.SelectedIndex = 0;
-            c.DropDownWidth = Math.Max(c.Width, S(200));
+            comboMinWidth[c] = width;
+            FitCombo(c);
             return c;
+        }
+
+        /// <summary>Lățimea listei: destul pentru textul ales (cu fontul temei curente), fără să depășească 240 px.</summary>
+        static void FitCombo(DarkCombo c)
+        {
+            int min;
+            if (!comboMinWidth.TryGetValue(c, out min)) return;
+            int text = c.Items.Count == 0 ? 0 : c.Items.Cast<object>().Max(o => TextRenderer.MeasureText(Convert.ToString(o), c.Font).Width);
+            c.Width = Math.Max(S(min), Math.Min(S(240), text + S(40)));
+            c.DropDownWidth = Math.Max(c.Width, Math.Min(S(420), text + S(30)));
         }
 
         static Color SourceColor(string source)
@@ -1289,6 +1304,8 @@ namespace BookDownloader
             if (btn != null && (btn.Dock == DockStyle.None || btn.Dock == DockStyle.Left || btn.Dock == DockStyle.Right)) btn.Fit();
             var tg = c as ToggleSwitch;
             if (tg != null && tg.Dock == DockStyle.None) tg.Fit();
+            var dc = c as DarkCombo;
+            if (dc != null) FitCombo(dc);
 
             foreach (Control ch in c.Controls) Retheme(ch, cm, oldFonts, newFonts);
             c.Invalidate();
@@ -2043,8 +2060,35 @@ namespace BookDownloader
                 return;
             }
             foreach (ListViewItem i in lvDownloads.Items) ((DownloadItem)i.Tag).Cts.Cancel();
+            SaveWindowPlacement();
             settings.Save();
             base.OnFormClosing(e);
+        }
+
+        // ================================================================ poziția și mărimea ferestrei
+        bool wasMaximized;
+
+        /// <summary>Redeschide fereastra unde și cât de mare a fost la ultima închidere, dacă locul acela e încă pe un ecran.</summary>
+        void RestoreWindowPlacement()
+        {
+            var p = (settings.WindowBounds ?? "").Split(',');
+            int x, y, w, h;
+            if (p.Length != 4 || !int.TryParse(p[0], out x) || !int.TryParse(p[1], out y) || !int.TryParse(p[2], out w) || !int.TryParse(p[3], out h)) return;
+            var r = new Rectangle(x, y, Math.Max(w, MinimumSize.Width), Math.Max(h, MinimumSize.Height));
+            // bara de titlu trebuie să fie pe un ecran conectat acum (un monitor scos nu lasă fereastra în afara ecranului)
+            var titleBar = new Rectangle(r.X + S(40), r.Y, Math.Max(1, r.Width - S(80)), S(30));
+            if (!Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(titleBar))) return;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = r;
+            if (settings.WindowMaximized) { WindowState = FormWindowState.Maximized; wasMaximized = true; }
+        }
+
+        void SaveWindowPlacement()
+        {
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            if (b.Width <= 0 || b.Height <= 0) return;
+            settings.WindowBounds = b.X + "," + b.Y + "," + b.Width + "," + b.Height;
+            settings.WindowMaximized = WindowState == FormWindowState.Maximized || (WindowState == FormWindowState.Minimized && wasMaximized);
         }
     }
 

@@ -32,6 +32,8 @@ namespace BookDownloader
         public string CustomTheme = "";       // tema personalizată (vezi Theme.CustomSpec)
         public string OpenAlexKey = "";       // opțional: cheie gratuită OpenAlex (articole)
         public string GoogleBooksKey = "";    // opțional: cheie Google Books API
+        public string WindowBounds = "";      // poziția și mărimea ferestrei la ultima închidere: x,y,lățime,înălțime
+        public bool WindowMaximized;          // fereastra era maximizată
 
         public static string Dir
         {
@@ -77,6 +79,8 @@ namespace BookDownloader
                         else if (k == "CustomTheme") s.CustomTheme = v;
                         else if (k == "OpenAlexKey") s.OpenAlexKey = v;
                         else if (k == "GoogleBooksKey") s.GoogleBooksKey = v;
+                        else if (k == "WindowBounds") s.WindowBounds = v;
+                        else if (k == "WindowMaximized") s.WindowMaximized = v == "1";
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -113,6 +117,8 @@ namespace BookDownloader
                 sb.AppendLine("CustomTheme=" + CustomTheme);
                 sb.AppendLine("OpenAlexKey=" + OpenAlexKey);
                 sb.AppendLine("GoogleBooksKey=" + GoogleBooksKey);
+                sb.AppendLine("WindowBounds=" + WindowBounds);
+                sb.AppendLine("WindowMaximized=" + (WindowMaximized ? "1" : "0"));
                 File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
             }
             catch { }

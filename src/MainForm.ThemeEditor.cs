@@ -20,10 +20,10 @@ namespace BookDownloader
             var spec = Theme.Current.Key == Theme.CustomKey && prevCustom != null ? prevCustom : CustomSpec.FromPalette(Theme.Current);
             bool previewed = false;
 
-            using (var f = new Form { Text = "Personalizează tema", Size = new Size(S(560), S(560)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(18)) })
+            using (var f = new Form { Text = "Personalizează tema", Size = new Size(S(620), S(610)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(18)) })
             {
                 f.HandleCreated += (s, e) => Theme.DarkTitleBar(f);
-                var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(390), ColumnCount = 2, BackColor = Theme.Bg };
+                var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(440), ColumnCount = 2, BackColor = Theme.Bg };
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(170)));
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 Action<string, Control> row = (cap, c) =>
@@ -83,8 +83,9 @@ namespace BookDownloader
 
                 var tFlat = new ToggleSwitch("Butoane plate, fără gradient");
                 var tSquare = new ToggleSwitch("Colțuri drepte");
-                var toggles = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Bg, WrapContents = false };
-                tFlat.Margin = new Padding(0, 0, S(18), 0);
+                // unul sub altul: cu un font lat (ex. tema Terminal) nu încap pe același rând
+                var toggles = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Bg, WrapContents = false, FlowDirection = FlowDirection.TopDown };
+                tFlat.Margin = new Padding(0, 0, 0, S(8));
                 toggles.Controls.Add(tFlat);
                 toggles.Controls.Add(tSquare);
                 row("Stil", toggles);
