@@ -76,7 +76,9 @@ namespace BookDownloader
             btnStoreSearch = new NeonButton("Verifică", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnStoreSearch.Fit();
             btnStoreSearch.Click += (s, e) => DoStoreSearch(false);
-            Stack(row1, btnStoreSearch, Gap(DockStyle.Right, 10), txtStoreAuthor, Gap(DockStyle.Right, 10), txtStoreQuery);
+            EscClears(txtStoreQuery, ClearStoresPage);
+            EscClears(txtStoreAuthor, ClearStoresPage);
+            Stack(row1, btnStoreSearch, Gap(DockStyle.Right, 8), ClearButton(ClearStoresPage), Gap(DockStyle.Right, 10), txtStoreAuthor, Gap(DockStyle.Right, 10), txtStoreQuery);
 
             var row2 = FilterRow();
             row2.Visible = true;
@@ -181,6 +183,7 @@ namespace BookDownloader
             };
             Stack(listCard, resBar, storesEmpty, lvStores);
             lvStores.Visible = false;
+            storesEmptyDefault = storesEmpty.Text;
 
             Stack(page, header, search, Gap(DockStyle.Top, 12), tools, Gap(DockStyle.Top, 10), listCard);
             UpdateStoreCount();

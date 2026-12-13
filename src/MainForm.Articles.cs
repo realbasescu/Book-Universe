@@ -88,13 +88,15 @@ namespace BookDownloader
             btnSciBrowser.Click += (s, e) => SciBrowser();
             var exampleBtn = new NeonButton("Exemplu", null, ButtonKind.Ghost);
             exampleBtn.Click += (s, e) => { txtDois.Text = "10.1038/nature12373"; txtDois.Box.Focus(); };
-            buttons.Controls.AddRange(new Control[] { btnSciDownload, btnSciInfo, btnSciBrowser, exampleBtn });
+            var clearDois = ClearButton(ClearArticlesPage);
+            clearDois.Dock = DockStyle.None;
+            buttons.Controls.AddRange(new Control[] { btnSciDownload, btnSciInfo, btnSciBrowser, clearDois, exampleBtn });
             Stack(input, hint, txtDois, buttons);
 
             var logCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(16), S(14), S(16), S(16)) };
             var logHead = new Panel { Dock = DockStyle.Top, Height = S(30), BackColor = Theme.Surface };
             logHead.Controls.Add(Caption("Jurnal"));
-            var clear = new NeonButton("Golește", GClear, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(28) };
+            var clear = new NeonButton("Șterge jurnalul", GClear, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(28) };
             clear.Click += (s, e) => txtSciLog.Text = "";
             logHead.Controls.Add(clear);
             txtSciLog = new InputBox(null, true) { Dock = DockStyle.Fill };
@@ -123,7 +125,9 @@ namespace BookDownloader
             btnArtSearch = new NeonButton("Caută", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnArtSearch.Fit();
             btnArtSearch.Click += (s, e) => DoArticleSearch();
-            Stack(row1, btnArtSearch, Gap(DockStyle.Right, 10), txtArtAuthor, artAuthorGap, txtArtQuery);
+            EscClears(txtArtQuery, ClearArticlesPage);
+            EscClears(txtArtAuthor, ClearArticlesPage);
+            Stack(row1, btnArtSearch, Gap(DockStyle.Right, 8), ClearButton(ClearArticlesPage), Gap(DockStyle.Right, 10), txtArtAuthor, artAuthorGap, txtArtQuery);
 
             rowArtSearch = FilterRow();
             cmbArtField = Combo(new[] { "Temă", "Titlu", "Autor" }, 90);
@@ -190,6 +194,8 @@ namespace BookDownloader
             };
             Stack(listCard, resBar, infoBar, artEmpty, lvArticles);
             lvArticles.Visible = false;
+            artEmptyDefault = artEmpty.Text;
+            artInfoDefault = lblArtInfo.Text;
             Stack(view, search, Gap(DockStyle.Top, 12), listCard);
             UpdateArticleCue();
             return view;

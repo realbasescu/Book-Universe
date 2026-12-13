@@ -375,7 +375,9 @@ namespace BookDownloader
             btnSearch = new NeonButton("Caută", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnSearch.Fit();
             btnSearch.Click += (s, e) => DoSearch();
-            Stack(row1, btnSearch, Gap(DockStyle.Right, 10), txtAuthor, authorGap, txtQuery);
+            EscClears(txtQuery, ClearBooksPage);
+            EscClears(txtAuthor, ClearBooksPage);
+            Stack(row1, btnSearch, Gap(DockStyle.Right, 8), ClearButton(ClearBooksPage), Gap(DockStyle.Right, 10), txtAuthor, authorGap, txtQuery);
 
             // --- filtrele căutării precise
             rowPrecise = FilterRow();

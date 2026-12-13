@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -20,6 +21,7 @@ namespace BookDownloader
         public string Tagline;             // textul mic de sub numele aplicației
         public bool Flat;                  // butoane și accente cu culoare plină, fără gradient
         public bool SerifHeads;            // titluri cu serife, nu îngroșate
+        public float HeadScale = 1f;       // mărimea titlurilor (1 = normală)
     }
 
     /// <summary>
@@ -33,14 +35,22 @@ namespace BookDownloader
         public int Bg = 0x0A0E1A, Surface = 0x111829, Text = 0xE6EAF5, Accent = 0x22D3EE, Accent2 = 0xA855F7;
         public string Font = "Segoe UI", HeadFont = "";
         public float Size = 9.75f;
-        public bool Flat, Square;
+        public bool Flat;
+        public int Sidebar = -1;          // culoarea barei laterale; -1 = automată (din fundal)
+        public float Radius = 1f;         // colțuri: 0.2 drepte … 1.6 foarte rotunjite
+        public int Border = 1;            // margini: 0 subtile, 1 normale, 2 pronunțate
+        public float HeadScale = 1f;      // mărimea titlurilor
+        public string Tagline = "";       // textul mic de sub numele aplicației
+
+        public CustomSpec Clone() { return (CustomSpec)MemberwiseClone(); }
 
         public static CustomSpec FromPalette(Palette p)
         {
             return new CustomSpec
             {
                 Base = p.Key, Bg = p.Bg, Surface = p.Surface, Text = p.Text, Accent = p.Accent, Accent2 = p.Accent2,
-                Font = p.UiFonts[0], HeadFont = p.SerifHeads ? p.HeadFonts[0] : "", Size = p.UiSize, Flat = p.Flat, Square = p.Radius < 0.5f
+                Font = p.UiFonts[0], HeadFont = p.SerifHeads ? p.HeadFonts[0] : "", Size = p.UiSize, Flat = p.Flat,
+                Sidebar = p.Sidebar, Radius = p.Radius, HeadScale = p.HeadScale, Tagline = p.Key == Theme.CustomKey ? "" : (p.Tagline ?? "")
             };
         }
 
@@ -49,7 +59,9 @@ namespace BookDownloader
             var ci = System.Globalization.CultureInfo.InvariantCulture;
             return "base:" + Base + ";bg:" + Bg.ToString("X6") + ";surface:" + Surface.ToString("X6") + ";text:" + Text.ToString("X6") +
                    ";accent:" + Accent.ToString("X6") + ";accent2:" + Accent2.ToString("X6") + ";font:" + Font + ";head:" + HeadFont +
-                   ";size:" + Size.ToString(ci) + ";flat:" + (Flat ? 1 : 0) + ";square:" + (Square ? 1 : 0);
+                   ";size:" + Size.ToString(ci) + ";flat:" + (Flat ? 1 : 0) + ";square:" + (Radius < 0.5f ? 1 : 0) +
+                   ";sidebar:" + (Sidebar < 0 ? "auto" : Sidebar.ToString("X6")) + ";radius:" + Radius.ToString(ci) + ";border:" + Border +
+                   ";heads:" + HeadScale.ToString(ci) + ";tagline:" + (Tagline ?? "").Replace(";", ",").Replace("\r", "").Replace("\n", " ");
         }
 
         public static CustomSpec Parse(string s)
@@ -57,6 +69,7 @@ namespace BookDownloader
             if (string.IsNullOrWhiteSpace(s)) return null;
             var c = new CustomSpec();
             var ci = System.Globalization.CultureInfo.InvariantCulture;
+            float f;
             foreach (var part in s.Split(';'))
             {
                 int i = part.IndexOf(':');
@@ -74,9 +87,14 @@ namespace BookDownloader
                     case "accent2": if (isHex) c.Accent2 = hex; break;
                     case "font": if (v.Length > 0) c.Font = v; break;
                     case "head": c.HeadFont = v; break;
-                    case "size": float f; if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 8 && f <= 14) c.Size = f; break;
+                    case "size": if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 8 && f <= 14) c.Size = f; break;
                     case "flat": c.Flat = v == "1"; break;
-                    case "square": c.Square = v == "1"; break;
+                    case "square": if (v == "1") c.Radius = 0.2f; break;   // versiunile vechi: doar „colțuri drepte”
+                    case "radius": if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 0 && f <= 2) c.Radius = f; break;
+                    case "sidebar": c.Sidebar = isHex && v != "auto" ? hex : -1; break;
+                    case "border": int bl; if (int.TryParse(v, out bl) && bl >= 0 && bl <= 2) c.Border = bl; break;
+                    case "heads": if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 0.7f && f <= 1.5f) c.HeadScale = f; break;
+                    case "tagline": c.Tagline = v; break;
                 }
             }
             return c;
@@ -157,11 +175,11 @@ namespace BookDownloader
             {
                 Key = CustomKey, Name = "Personalizată", Description = "culorile și fontul alese de tine",
                 Bg = c.Bg, Surface = c.Surface, Text = c.Text, Accent = c.Accent, Accent2 = c.Flat ? c.Accent : c.Accent2,
-                Sidebar = I(Mix(bg, dark ? Color.Black : Color.FromArgb(255, 0, 0, 0), dark ? 0.25f : 0.035f)),
+                Sidebar = c.Sidebar >= 0 ? c.Sidebar : I(Mix(bg, Color.Black, dark ? 0.25f : 0.035f)),
                 SurfaceAlt = I(Mix(surf, text, 0.025f)),
                 Surface2 = I(Mix(surf, text, dark ? 0.06f : 0.045f)),
                 Hover = I(Mix(surf, text, 0.12f)),
-                Border = I(Mix(surf, text, 0.2f)),
+                Border = I(Mix(surf, text, new[] { 0.11f, 0.2f, 0.34f }[Math.Max(0, Math.Min(2, c.Border))])),
                 TextSoft = I(Mix(text, surf, 0.18f)),
                 Muted = I(Mix(text, surf, 0.42f)),
                 Selection = I(Mix(surf, acc, dark ? 0.28f : 0.2f)),
@@ -173,8 +191,8 @@ namespace BookDownloader
                 UiBoldFonts = new[] { c.Font + " Semibold", c.Font + " SemiBold", c.Font },
                 HeadFonts = c.HeadFont.Length > 0 ? new[] { c.HeadFont, "Georgia" } : new[] { c.Font + " Semibold", c.Font + " SemiBold", c.Font },
                 MonoFonts = new[] { "Cascadia Mono", "Consolas" },
-                SerifHeads = c.HeadFont.Length > 0, UiSize = c.Size, Radius = c.Square ? 0.2f : 1f, Flat = c.Flat,
-                Tagline = "T E M A   T A"
+                SerifHeads = c.HeadFont.Length > 0, UiSize = c.Size, Radius = c.Radius, Flat = c.Flat, HeadScale = c.HeadScale,
+                Tagline = string.IsNullOrWhiteSpace(c.Tagline) ? "T E M A   T A" : c.Tagline
             };
             return p;
         }
@@ -188,6 +206,12 @@ namespace BookDownloader
             if (i >= 0) list[i] = p; else list.Add(p);
             Palettes = list.ToArray();
             return p;
+        }
+
+        /// <summary>Scoate tema personalizată din listă (după o previzualizare anulată, când nu exista dinainte).</summary>
+        public static void RemoveCustom()
+        {
+            Palettes = Palettes.Where(x => x.Key != CustomKey).ToArray();
         }
 
         public static double Luma(Color c) { return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0; }
@@ -217,9 +241,10 @@ namespace BookDownloader
             UIBold = PickBold(u, p.UiBoldFonts);
             Small = Pick(u - 1.25f, FontStyle.Regular, p.UiFonts);
             SmallBold = PickBold(u - 1.75f, p.UiBoldFonts);
-            H1 = p.SerifHeads ? Pick(20f, p.HeadStyle, p.HeadFonts) : PickBold(18f, p.HeadFonts);
-            H2 = p.SerifHeads ? Pick(12.5f, p.HeadStyle, p.HeadFonts) : PickBold(11.5f, p.HeadFonts);
-            Title = p.SerifHeads ? Pick(14f, p.HeadStyle, p.HeadFonts) : PickBold(13f, p.HeadFonts);
+            float hs = p.HeadScale <= 0 ? 1f : p.HeadScale;
+            H1 = p.SerifHeads ? Pick(20f * hs, p.HeadStyle, p.HeadFonts) : PickBold(18f * hs, p.HeadFonts);
+            H2 = p.SerifHeads ? Pick(12.5f * hs, p.HeadStyle, p.HeadFonts) : PickBold(11.5f * hs, p.HeadFonts);
+            Title = p.SerifHeads ? Pick(14f * hs, p.HeadStyle, p.HeadFonts) : PickBold(13f * hs, p.HeadFonts);
             Input = Pick(u + 1.25f, FontStyle.Regular, p.UiFonts);
             Mono = Pick(9f, FontStyle.Regular, p.MonoFonts);
             if (notify)
