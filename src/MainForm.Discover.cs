@@ -290,6 +290,7 @@ namespace BookDownloader
             var tok = StoreSearch.Tokens(title);
             Func<List<Book>, List<Book>> relevant = list => list.Where(x =>
             {
+                if (x.Access != BookAccess.File) return false;   // doar rezultate cu fișier, nu alte fișe de catalog
                 string f = StoreSearch.Fold(x.Title);
                 return tok.Count(t => f.Contains(t)) >= Math.Max(1, (int)Math.Ceiling(tok.Count * 0.7));
             }).ToList();
@@ -304,6 +305,15 @@ namespace BookDownloader
                 });
                 ct.ThrowIfCancellationRequested();
                 var files = relevant(run.Books);
+                if (files.Count == 0)
+                {
+                    // nu golim lista: revenim la rezultatele de dinainte și spunem ce s-a întâmplat
+                    GoBack();
+                    foreach (ListViewItem it in lvBooks.Items) if (((Book)it.Tag).Id == b.Id) { it.Selected = true; it.EnsureVisible(); break; }
+                    SetStatus("Niciun fișier pentru „" + title + "” în bibliotecile online. Încearcă „Caută pe tot internetul” (clic-dreapta) sau pagina Disponibilitate.");
+                    ShowToast(GSearch, Theme.Warning, "Niciun fișier în bibliotecile online", "„" + title + "”: încearcă „Caută pe tot internetul” din meniul clic-dreapta.", null);
+                    return;
+                }
                 lastResults = files;
                 ShowResults();
                 lblResults.Text = files.Count == 0 ? "Niciun fișier pentru „" + title + "” în bibliotecile online"

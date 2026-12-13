@@ -358,6 +358,7 @@ namespace BookDownloader
             lblModeHint = Theme.MakeLabel(BookModeHints[0], Theme.Small, Theme.Muted);
             lblModeHint.Location = new Point(segBooks.Width + S(14), S(9));
             segBooks.Resize += (s, e) => lblModeHint.Left = segBooks.Width + S(14);
+            segBooks.SelectedChanged += (s, e) => SetBookMode(segBooks.SelectedIndex);
             row0.Controls.Add(segBooks);
             row0.Controls.Add(lblModeHint);
 
@@ -455,7 +456,19 @@ namespace BookDownloader
                 if (e.ColumnIndex == 7) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, SourceColor(((Book)e.Item.Tag).Source)); return true; }
                 return false;
             };
-            lvBooks.DoubleClick += (s, e) => DownloadSelectedBooks();
+            // dublu-clic pe format: descarcă fișierul; în altă parte a rândului: deschide cartea în browser
+            lvBooks.MouseDoubleClick += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                var hit = lvBooks.HitTest(e.Location);
+                if (hit.Item == null) return;
+                var b = (Book)hit.Item.Tag;
+                int col = hit.SubItem == null ? -1 : hit.Item.SubItems.IndexOf(hit.SubItem);
+                if (col == 5 && b.Access == BookAccess.File && !string.IsNullOrEmpty(hit.SubItem.Text)) { DownloadSelectedBooks(); return; }
+                string url = BookPage(b, false);
+                if (url != null) { OpenUrl(url); SetStatus("Deschis în browser: " + b.Title + "   (dublu-clic pe format pornește descărcarea)"); }
+                else SetStatus("Cartea nu are o pagină web. Folosește „Caută fișierele” din dreapta.");
+            };
             lvBooks.SelectedIndexChanged += (s, e) => UpdateBookInfo();
             lvBooks.ColumnClick += (s, e) => SortBooks(e.Column);
             lvBooks.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) DownloadSelectedBooks(); };

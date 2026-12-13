@@ -9,17 +9,22 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Book Downloader")]
 [assembly: AssemblyCopyright("MIT")]
 // Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyFileVersion("1.4.3.0")]
 [assembly: ComVisible(false)]
 
 namespace BookDownloader
 {
     static class Program
     {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            // text clar pe ecrane cu scalare (125%, 150%): fără asta Windows mărește imaginea și textul devine neclar.
+            // Manifestul cere deja același lucru; apelul de aici e o siguranță în plus.
+            try { if (Environment.OSVersion.Version.Major >= 6) SetProcessDPIAware(); } catch { }
             bool createdNew;
             using (var mutex = new Mutex(true, "BookDownloader.SingleInstance", out createdNew))
             {

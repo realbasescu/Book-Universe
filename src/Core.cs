@@ -37,7 +37,13 @@ namespace BookDownloader
 
         public static string Dir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BookDownloader"); }
+            get
+            {
+                // BOOKDOWNLOADER_DATA: alt folder de date (pentru teste, ca setările reale să nu fie atinse)
+                string custom = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_DATA");
+                if (!string.IsNullOrEmpty(custom)) return custom;
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BookDownloader");
+            }
         }
 
         static string FilePath { get { return Path.Combine(Dir, "settings.ini"); } }
@@ -90,7 +96,24 @@ namespace BookDownloader
                 }
             }
             catch { }
+            s.loadedOpenAlexKey = s.OpenAlexKey;
+            s.loadedGoogleBooksKey = s.GoogleBooksKey;
             return s;
+        }
+
+        // cheile API așa cum erau la pornire: dacă altă fereastră a aplicației le-a salvat între timp, nu le ștergem
+        string loadedOpenAlexKey = "", loadedGoogleBooksKey = "";
+
+        static string ReadSaved(string key)
+        {
+            try
+            {
+                if (!File.Exists(FilePath)) return null;
+                foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                    if (line.StartsWith(key + "=", StringComparison.Ordinal)) return line.Substring(key.Length + 1).Trim();
+            }
+            catch { }
+            return null;
         }
 
         public void Save()
@@ -98,6 +121,11 @@ namespace BookDownloader
             try
             {
                 Directory.CreateDirectory(Dir);
+                // o cheie neschimbată aici, dar salvată între timp de altă instanță, se păstrează
+                string saved = ReadSaved("OpenAlexKey");
+                if (OpenAlexKey == loadedOpenAlexKey && !string.IsNullOrEmpty(saved)) OpenAlexKey = saved;
+                saved = ReadSaved("GoogleBooksKey");
+                if (GoogleBooksKey == loadedGoogleBooksKey && !string.IsNullOrEmpty(saved)) GoogleBooksKey = saved;
                 var sb = new StringBuilder();
                 sb.AppendLine("DownloadFolder=" + DownloadFolder);
                 sb.AppendLine("AutoUpdateMirrors=" + (AutoUpdateMirrors ? "1" : "0"));
@@ -119,7 +147,12 @@ namespace BookDownloader
                 sb.AppendLine("GoogleBooksKey=" + GoogleBooksKey);
                 sb.AppendLine("WindowBounds=" + WindowBounds);
                 sb.AppendLine("WindowMaximized=" + (WindowMaximized ? "1" : "0"));
-                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+                // scriere sigură: întâi într-un fișier temporar, apoi înlocuire (o întrerupere nu lasă setările pe jumătate)
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+                loadedOpenAlexKey = OpenAlexKey;
+                loadedGoogleBooksKey = GoogleBooksKey;
             }
             catch { }
         }

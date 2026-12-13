@@ -206,7 +206,8 @@ namespace BookDownloader
                 box.Text = value ?? "";
                 box.Box.UseSystemPasswordChar = true;
                 Theme.Cue(box.Box, "lipește cheia aici");
-                box.Box.Leave += (s, e) => save(box.Text.Trim());
+                // se salvează imediat ce cheia e lipită sau scrisă, nu doar la ieșirea din câmp
+                box.Box.TextChanged += (s, e) => save(box.Text.Trim());
                 var get = new NeonButton("Obține o cheie", GOpen, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(34) };
                 get.Click += (s, e) => OpenUrl(url);
                 Stack(r, l, get, Gap(DockStyle.Right, 8), box);
