@@ -439,27 +439,63 @@ namespace BookDownloader
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
+        bool hover;
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnDropDownClosed(EventArgs e) { Invalidate(); base.OnDropDownClosed(e); }
+        protected override void OnSelectedIndexChanged(EventArgs e) { Invalidate(); base.OnSelectedIndexChanged(e); }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PAINTSTRUCT
+        {
+            public IntPtr hdc; public bool fErase; public int left, top, right, bottom;
+            public bool fRestore, fIncUpdate;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] rgbReserved;
+        }
+        [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+        [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+
         protected override void WndProc(ref Message m)
         {
-            base.WndProc(ref m);
-            if (m.Msg != 0x000F && m.Msg != 0x0133) return; // WM_PAINT
+            const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014;
+            // Controlul e desenat în întregime aici: desenul nativ (cu animația de hover a săgeții, câteva cadre
+            // pe secundă) urmat de al nostru peste el făcea săgeata să pâlpâie alb-albastru.
+            if (m.Msg == WM_ERASEBKGND) { m.Result = (IntPtr)1; return; }
+            if (m.Msg != WM_PAINT) { base.WndProc(ref m); return; }
+            var ps = new PAINTSTRUCT();
+            IntPtr hdc = BeginPaint(Handle, ref ps);
             try
             {
-                using (var g = Graphics.FromHwnd(Handle))
+                using (var buf = BufferedGraphicsManager.Current.Allocate(hdc, ClientRectangle))
                 {
-                    var r = ClientRectangle;
-                    int aw = SystemInformation.VerticalScrollBarWidth + Theme.S(4);
-                    var arrow = new Rectangle(r.Width - aw - 1, 1, aw, r.Height - 2);
-                    using (var b = new SolidBrush(Theme.Surface2)) g.FillRectangle(b, arrow);
-                    TextRenderer.DrawText(g, "", Theme.IconsSmall, arrow,
-                        Focused || DroppedDown ? Theme.Accent : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                    using (var p = new Pen(Focused || DroppedDown ? Theme.Accent : Theme.Border))
-                        g.DrawRectangle(p, 0, 0, r.Width - 1, r.Height - 1);
-                    using (var p = new Pen(Theme.Surface2))
-                        g.DrawRectangle(p, 1, 1, r.Width - 3, r.Height - 3);
+                    PaintControl(buf.Graphics);
+                    buf.Render();
                 }
             }
             catch { }
+            finally { EndPaint(Handle, ref ps); }
+            m.Result = IntPtr.Zero;
+        }
+
+        void PaintControl(Graphics g)
+        {
+            var r = ClientRectangle;
+            bool active = Focused || DroppedDown;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            using (var b = new SolidBrush(hover && Enabled && !active ? Theme.Mix(Theme.Surface2, Theme.Hover, 0.6f) : Theme.Surface2))
+                g.FillRectangle(b, r);
+            int aw = SystemInformation.VerticalScrollBarWidth + Theme.S(4);
+            var text = new Rectangle(Theme.S(8), 0, r.Width - aw - Theme.S(10), r.Height);
+            if (SelectedIndex >= 0)
+                TextRenderer.DrawText(g, GetItemText(SelectedItem), Font, text, Enabled ? Theme.Text : Theme.Muted,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            var arrow = new Rectangle(r.Width - aw - 1, 1, aw, r.Height - 2);
+            TextRenderer.DrawText(g, "", Theme.IconsSmall, arrow,
+                active || hover ? Theme.Accent : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var p = new Pen(active ? Theme.Accent : hover ? Theme.Mix(Theme.Border, Theme.Accent, 0.5f) : Theme.Border))
+                g.DrawRectangle(p, 0, 0, r.Width - 1, r.Height - 1);
         }
     }
 

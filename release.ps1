@@ -27,8 +27,11 @@ $tag = "v$version"
 $installer = Join-Path $root "dist\BookDownloader-Setup-$version.exe"
 if (-not (Test-Path $installer)) { throw "Lipsește installerul $installer (e instalat Inno Setup?)." }
 
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & $gh release view $tag *> $null
-if ($LASTEXITCODE -eq 0) { throw "Release-ul $tag există deja. Mărește versiunea în src\Program.cs." }
+$exists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+if ($exists) { throw "Release-ul $tag există deja. Mărește versiunea în src\Program.cs." }
 
 $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
 

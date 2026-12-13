@@ -40,6 +40,7 @@ namespace BookDownloader
         public string Title = "", Url = "", Price = "", Detail = "";
         public bool? InStock;
         public double Score;
+        public bool TitleMatch = true;   // termenul căutat e în titlul produsului (nu doar în textul din jur)
     }
 
     public class StoreResult
@@ -314,6 +315,17 @@ namespace BookDownloader
 
         static bool ContainsWord(string folded, string token)
         {
+            return ContainsWord(folded, token, false);
+        }
+
+        // cuvinte după care termenul căutat e doar repetat de pagină („Rezultate pentru: X”, „Search instead for X”)
+        static readonly Regex EchoBefore = new Regex(
+            @"(?<![a-z0-9])(?:rezultat\w*|cautat\w*|cautare\w*|cauta|cautati|search\w*|results?|showing|suche\w*|gesucht|ergebnis\w*|treffer|recherche\w*|resultat\w*|ricerca|risultat\w*|busqueda|resultados?|zoek\w*|keywords?|termen\w*|pentru|dupa|for|nach|pour|per|para|instead|vrut|mean|meinten|vouliez|intendevi|quisiste)" +
+            @"[^a-z0-9]{0,6}(?:[a-z0-9]+[^a-z0-9]{1,3})?$");
+
+        /// <summary>Caută cuvântul ca întreg (cu sufixe scurte); noEcho = ignoră aparițiile care sunt doar ecoul căutării.</summary>
+        static bool ContainsWord(string folded, string token, bool noEcho)
+        {
             int i = 0;
             while ((i = folded.IndexOf(token, i, StringComparison.Ordinal)) >= 0)
             {
@@ -322,7 +334,12 @@ namespace BookDownloader
                 int end = i + token.Length;
                 int extra = 0;
                 while (end + extra < folded.Length && char.IsLetter(folded[end + extra])) extra++;
-                if (startOk && extra <= 2) return true;
+                if (startOk && extra <= 2)
+                {
+                    if (!noEcho) return true;
+                    int from = Math.Max(0, i - 40);
+                    if (!EchoBefore.IsMatch(folded.Substring(from, i - from))) return true;
+                }
                 i = end;
             }
             return false;
@@ -433,6 +450,9 @@ namespace BookDownloader
             }
             catch (Exception ex) { res.Status = StoreStatus.Error; res.Message = "nu am putut citi răspunsul: " + ex.Message; return res; }
 
+            // pagina spune explicit că nu a găsit nimic: rămân doar produsele cu termenul în titlu
+            // (unele site-uri propun totuși cărți asemănătoare), nu cele potrivite doar după textul din jur
+            if (res.Hits.Count > 0 && store.Kind.Length == 0 && NoResults(r.Body)) res.Hits = res.Hits.Where(h => h.TitleMatch).ToList();
             res.Hits = res.Hits.OrderByDescending(h => h.Score).Take(15).ToList();
             if (res.Hits.Count > 0)
             {
@@ -466,7 +486,8 @@ namespace BookDownloader
         {
             // fără „0 produse” / „niciun produs” / „no products”: apar și în coșul de cumpărături gol
             "nu am gasit", "nu a fost gasit", "nu au fost gasite", "nu s-au gasit", "nu s-a gasit", "niciun rezultat", "nici un rezultat",
-            "am gasit 0 rezultate", "nu exista produse", "nu exista rezultate", "cautarea nu a returnat",
+            "am gasit 0 rezultate", "nu exista produse", "nu exista rezultate", "nu exista carti", "nu exista nicio carte", "cautarea nu a returnat",
+            "nu corespunde niciun", "nu a returnat niciun", "0 rezultate pentru", "your search returned no", "no products were found",
             "nu am putut gasi", "no results", "nothing found", "did not match any", "no matches", "we couldn't find",
             "we could not find", "keine ergebnisse", "keine treffer", "nichts gefunden", "aucun resultat", "aucun produit", "nessun risultato",
             "sin resultados", "no se han encontrado", "geen resultaten", "nothing matches"
@@ -602,11 +623,14 @@ namespace BookDownloader
             @"|(?:(?<c>€|£|\$|US\$|EUR|USD|GBP|RON|CHF)\s?(?<n>\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2})?))" +
             @"|(?:(?<n2>\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s?(?<c2>lei|ron|€|eur|£|\$|usd|gbp|chf|zł|kč)(?![a-z]))",
             RegexOptions.IgnoreCase);
-        static readonly Regex OutRx = new Regex(@"stoc epuizat|epuizat|lips[aă] (din )?stoc|indisponibil|nu (mai )?este (in|în) stoc|nu e in stoc|out of stock|sold out|currently unavailable|nicht (mehr )?verfügbar|ausverkauft|vergriffen|indisponible|épuisé|esaurito|non disponibile|agotado|no disponible",
+        static readonly Regex OutRx = new Regex(@"stoc epuizat|epuizat|lips[aă] (din )?stoc|indisponibil|nu (mai )?este (in|în) stoc|nu e in stoc|nu (mai )?este disponibil|nu mai avem|\bv[aâ]ndut[aă]?\b|" +
+                                                @"\bsto[ck]\s*:?\s*0(?![\d.,])|\b0\s*(?:buc\b|bucăți|bucati|exemplare|ex\.)|cantitate\s*(?:disponibil[aă]\s*)?:?\s*0(?![\d.,])|\b0 (?:in|în|on) (?:stoc|stock)|" +
+                                                @"out of stock|sold out|currently unavailable|nicht (mehr )?verfügbar|ausverkauft|vergriffen|indisponible|épuisé|esaurito|non disponibile|agotado|no disponible",
                                                 RegexOptions.IgnoreCase);
-        static readonly Regex InRx = new Regex(@"in stoc|în stoc|stoc limitat|disponibil|livrare in|livrare în|in stock|add to cart|adauga in cos|adaugă în coș|adauga in co|auf lager|sofort lieferbar|en stock|disponibile|en stock|disponible", RegexOptions.IgnoreCase);
+        // „disponibil” doar ca întreg („Disponibilitate” din filtrele paginii nu înseamnă că produsul e în stoc)
+        static readonly Regex InRx = new Regex(@"\b(?:in stoc|în stoc|stoc limitat|stoc furnizor|disponibil[aă]?|livrare in|livrare în|in stock|add to cart|adauga in cos|adaugă în coș|adauga in co|auf lager|sofort lieferbar|en stock|disponibile|disponible)\b", RegexOptions.IgnoreCase);
 
-        class Anchor { public int Start, End; public string Href, Text, Extra = "", Before = ""; public double Score; public string Window; }
+        class Anchor { public int Start, End; public string Href, Text, Extra = "", Before = ""; public double Score; public string Window; public bool InAnchor; }
 
         // texte de interfață care apar lipite de titluri: insigne, butoane
         static readonly Regex Badge = new Regex(@"^(?:-?\d{1,2}\s?%|sponsored ad\s?–|sponsored|sponsorizat|vezi detalii|detalii|nou|new|reducere|xmas deals|black friday|lips[aă] stoc|stoc epuizat|epuizat|top|bestseller|promo(?:tie)?|ofert[aă])(?=\s|$)\s*", RegexOptions.IgnoreCase);
@@ -627,6 +651,10 @@ namespace BookDownloader
             var hits = new List<StoreHit>();
             if (tokens.Count == 0) return hits;
             hits.AddRange(ParseJsonLd(html, baseUrl, tokens));
+            // titluri care doar repetă căutarea (<h1>Liebniz</h1>, <strong>„Liebniz”</strong>): le golesc,
+            // ca să nu se lipească de linkurile din jur
+            string echo = string.Join(@"[\s\-,.]+", tokens.Select(Regex.Escape));
+            html = Regex.Replace(html, @"(<(h[1-6]|strong|b|em|mark|title)\b[^>]*>)(?:\s*<[^>/][^>]*>)*\s*[""„“”'«»]?\s*" + echo + @"\s*[""„“”'«»]?\s*(?:</[^>]+>\s*)*?(</\2>)", "$1$3", RegexOptions.IgnoreCase);
 
             string baseHost = RootDomain(Http.HostOf(baseUrl));
             string searchPath = "";
@@ -668,8 +696,9 @@ namespace BookDownloader
             for (int i = 0; i < anchors.Count; i++)
             {
                 var an = anchors[i];
+                if (EchoText.IsMatch(Fold(an.Text).Trim())) continue;   // „Search instead for X”, „Ai vrut să scrii…”
                 string ft = Fold(an.Text + " " + an.Extra);
-                int hasInAnchor = tokens.Count(t => ContainsWord(ft, t));
+                int hasInAnchor = tokens.Count(t => ContainsWord(ft, t, true));
                 if (hasInAnchor == 0 && tokens.Count > 1 && !isbn) continue;   // cel puțin un cuvânt căutat trebuie să fie în link
                 bool generic = GenericText.IsMatch(Fold(an.Text).Trim());
                 if (generic) continue;
@@ -678,16 +707,32 @@ namespace BookDownloader
                 string winHtml = html.Substring(lookStart, end - lookStart);
                 string after = Html.Text(Regex.Replace(winHtml, @"<(script|style)\b[\s\S]*?</\1>", " ", RegexOptions.IgnoreCase));
                 if (after.Length > 600) after = after.Substring(0, 600);
-                int beforeStart = Math.Max(0, an.Start - 700);
-                string before = Html.Text(html.Substring(beforeStart, an.Start - beforeStart));
-                if (before.Length > 200) before = before.Substring(before.Length - 200);
-                double score = MatchScore(tokens, Fold(an.Text + " " + an.Extra + " " + before + " " + after.Substring(0, Math.Min(after.Length, 250))));
+                // textul „propriu” al linkului: doar până la linkurile vecine. Într-un meniu, între linkuri nu e nimic,
+                // așa că un titlu repetat de pagină („Rezultate pentru X”) nu se lipește de „Contact” sau „Shop”.
+                int prevEnd = i > 0 ? anchors[i - 1].End : Math.Max(0, an.Start - 700);
+                int nextStart = i + 1 < anchors.Count ? anchors[i + 1].Start : end;
+                string ownBefore = BlockText(html, Math.Max(prevEnd, an.Start - 700), an.Start);
+                string ownAfter = BlockText(html, an.End, Math.Min(Math.Max(nextStart, an.End), an.End + 3000));
+                if (ownBefore.Length > 200) ownBefore = ownBefore.Substring(ownBefore.Length - 200);
+                if (ownAfter.Length > 300) ownAfter = ownAfter.Substring(0, 300);
+                string own = Fold(an.Text + " " + an.Extra + " " + ownBefore + " " + ownAfter);
+                double score = tokens.Count(t => ContainsWord(own, t, true)) / (double)tokens.Count;
+                // fără cuvântul căutat în link, potrivirea vine din text (de ex. autorul scris sub titlu):
+                // o acceptăm doar dacă lângă link e un preț sau o mențiune de stoc, adică arată ca un produs
+                // prețul poate veni după linkuri scurte (editură, autor, „Adaugă în coș”): caut până la următorul produs
+                int nextProduct = end;
+                for (int j = i + 1; j < anchors.Count; j++)
+                    if (anchors[j].Href != an.Href && anchors[j].Text.Length >= 15) { nextProduct = anchors[j].Start; break; }
+                string productWin = BlockText(html, an.End, Math.Min(Math.Max(nextProduct, an.End), an.End + 3000));
+                if (productWin.Length > 400) productWin = productWin.Substring(0, 400);
+                bool productLike = PriceRx.IsMatch(productWin) || InRx.IsMatch(productWin) || OutRx.IsMatch(productWin);
                 bool ok;
-                if (isbn) ok = Fold(before + " " + an.Text + " " + after).Replace("-", "").Contains(tokens[0]) && an.Text.Length >= 3;
-                else if (tokens.Count == 1) ok = hasInAnchor == 1 || (score >= 1 && an.Text.Length >= 3 && an.Text.Length <= 150);
-                else ok = hasInAnchor >= 1 && score >= (tokens.Count <= 2 ? 0.99 : 0.66);
+                if (isbn) ok = own.Replace("-", "").Contains(tokens[0]) && an.Text.Length >= 3 && (hasInAnchor > 0 || productLike);
+                else if (tokens.Count == 1) ok = hasInAnchor == 1 || (score >= 1 && productLike && an.Text.Length >= 3 && an.Text.Length <= 150);
+                else ok = hasInAnchor >= 1 && score >= (tokens.Count <= 2 ? 0.99 : 0.66) && (hasInAnchor >= tokens.Count || productLike);
                 if (!ok) continue;
                 an.Score = score + (hasInAnchor > 0 ? 0.2 * hasInAnchor / tokens.Count : 0);
+                an.InAnchor = hasInAnchor > 0;
                 an.Window = after;
                 candidates.Add(an);
             }
@@ -698,7 +743,7 @@ namespace BookDownloader
                 string title = group.Select(c => TitleOf(c.Text)).Where(t => t.Length > 0 && t.Length <= 220)
                                     .OrderByDescending(t => tokens.Count(tok => ContainsWord(Fold(t), tok)))
                                     .ThenByDescending(t => t.Length).FirstOrDefault() ?? TitleOf(best.Text);
-                var hit = new StoreHit { Title = Clean(title), Url = best.Href, Score = best.Score };
+                var hit = new StoreHit { Title = Clean(title), Url = best.Href, Score = best.Score, TitleMatch = group.Any(c => c.InAnchor) };
                 // prețul: în textul de după link (până la următorul produs)
                 var nextStart = anchors.Where(x => x.Start > best.End && candidates.Contains(x) && x.Href != best.Href).Select(x => x.Start).DefaultIfEmpty(-1).First();
                 string localWin = best.Window;
@@ -720,6 +765,15 @@ namespace BookDownloader
                 }
             }
             return hits;
+        }
+
+        // linkuri care doar repetă căutarea sau propun alt termen
+        static readonly Regex EchoText = new Regex(@"^(search instead for|did you mean|showing results for|ai vrut sa|cauta in schimb|cautati in schimb|meinten sie|stattdessen suchen|vouliez-vous|rechercher plutot|forse cercavi|quisiste decir|buscar en su lugar)\b");
+
+        static string BlockText(string html, int start, int end)
+        {
+            if (end <= start) return "";
+            return Html.Text(Regex.Replace(html.Substring(start, end - start), @"<(script|style)\b[\s\S]*?</\1>", " ", RegexOptions.IgnoreCase));
         }
 
         static string NormPath(string path)

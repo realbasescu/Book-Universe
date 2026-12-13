@@ -21,7 +21,7 @@ namespace BookDownloader
     /// </summary>
     public static class Sources
     {
-        public static readonly string[] SearchSources = { "LibGen", "Memory of the World", "Randombook", "Anna's Archive" };
+        public static readonly string[] SearchSources = { "LibGen", "Memory of the World", "Randombook", "Anna's Archive", "Internet Archive" };
 
         static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(20);
 
@@ -251,6 +251,73 @@ namespace BookDownloader
             return new List<string>();
         }
 
+        // ------------------------------------------------------------------ Internet Archive (archive.org)
+        public const string ArchiveSource = "Internet Archive";
+
+        /// <summary>
+        /// Cărți de pe archive.org care se pot descărca liber (fără cele „de împrumutat”, care cer cont).
+        /// Fișierul exact (PDF/EPUB/DjVu) se alege la descărcare, din lista fișierelor documentului.
+        /// </summary>
+        public static async Task<List<Book>> SearchArchive(string query, string column, int rows, CancellationToken ct)
+        {
+            string q = Regex.Replace(query.Trim(), @"[^\p{L}\p{N}\s'\-]", " ").Trim();
+            if (q.Length == 0) return new List<Book>();
+            string terms = "(" + q + ")";
+            string field = column == "t" || column == "s" ? "title:" + terms : column == "a" ? "creator:" + terms
+                         : column == "i" ? "isbn:" + terms : column == "p" ? "publisher:" + terms : terms;
+            string lucene = field + " AND mediatype:texts AND NOT access-restricted-item:true";
+            string url = "https://archive.org/advancedsearch.php?q=" + Uri.EscapeDataString(lucene) +
+                         "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=year&fl%5B%5D=language&fl%5B%5D=format&fl%5B%5D=publisher" +
+                         "&rows=" + rows + "&output=json";
+            var r = await Http.GetText(url, ct, ApiTimeout).ConfigureAwait(false);
+            if (!r.Ok) throw new Exception("archive.org nu răspunde (" + (r.Error ?? "HTTP " + r.Status) + ")");
+            var root = Json().DeserializeObject(r.Body) as Dictionary<string, object>;
+            var resp = root != null && root.ContainsKey("response") ? root["response"] as Dictionary<string, object> : null;
+            var books = new List<Book>();
+            foreach (var o in Arr(resp, "docs"))
+            {
+                var d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                var formats = Arr(d, "format").Select(x => Convert.ToString(x)).ToList();
+                string type = formats.Any(f => f == "Text PDF" || f == "PDF") ? "pdf" : formats.Contains("EPUB") ? "epub"
+                            : formats.Any(f => f == "DjVu") ? "djvu" : null;
+                if (type == null) continue;   // fără fișier de carte (doar scanări brute / metadate)
+                var b = new Book
+                {
+                    Id = "ia:" + Str(d, "identifier"), Title = Html.Text(string.Join(" ", Arr(d, "title").Select(Convert.ToString))),
+                    FileType = type, Source = ArchiveSource, Mirror = "archive.org",
+                    Language = string.Join(", ", Arr(d, "language").Select(Convert.ToString)),
+                    Publisher = string.Join(", ", Arr(d, "publisher").Select(Convert.ToString)),
+                };
+                // fără datele de viață („Leibniz, Gottfried Wilhelm, Freiherr von, 1646-1716”) și doar primii trei
+                foreach (var a in Arr(d, "creator").Take(3))
+                    b.Authors.Add(Regex.Replace(Convert.ToString(a), @",?\s*\d{4}\s*-\s*(\d{4})?\.?\s*$", "").Trim());
+                var y = Regex.Match(Str(d, "year"), @"\d{4}");
+                if (y.Success) b.Year = int.Parse(y.Value);
+                if (b.Title.Length > 0) books.Add(b);
+            }
+            return books;
+        }
+
+        /// <summary>Linkul direct al fișierului (PDF/EPUB/DjVu) dintr-un document archive.org.</summary>
+        public static async Task<List<string>> ArchiveLinks(Book book, CancellationToken ct)
+        {
+            string id = book.Id.Substring(3);
+            var r = await Http.GetText("https://archive.org/metadata/" + Uri.EscapeDataString(id) + "/files", ct, ApiTimeout).ConfigureAwait(false);
+            if (!r.Ok) return new List<string>();
+            var root = Json().DeserializeObject(r.Body) as Dictionary<string, object>;
+            string ext = "." + (book.FileType ?? "pdf");
+            var files = Arr(root, "result").OfType<Dictionary<string, object>>()
+                .Where(f => Str(f, "name").EndsWith(ext, StringComparison.OrdinalIgnoreCase) && Str(f, "private") != "true")
+                // „Text PDF” e scanarea cu text recunoscut; restul (ex. *_bw.pdf) sunt variante
+                .OrderBy(f => Str(f, "format") == "Text PDF" || Str(f, "format") == "EPUB" || Str(f, "format") == "DjVu" ? 0 : 1)
+                .ThenBy(f => Str(f, "source") == "original" ? 0 : 1)
+                .Select(f => "https://archive.org/download/" + Uri.EscapeDataString(id) + "/" +
+                             string.Join("/", Str(f, "name").Split('/').Select(Uri.EscapeDataString)))
+                .ToList();
+            return files;
+        }
+
         // ------------------------------------------------------------------ toate linkurile pentru o carte
         public class BookLinks
         {
@@ -269,6 +336,12 @@ namespace BookDownloader
             res.Urls.AddRange(book.DirectUrls);
             if (!book.HasMd5)
             {
+                if (book.Source == ArchiveSource)
+                {
+                    var ia = await SafeRun(() => ArchiveLinks(book, ct)).ConfigureAwait(false);
+                    if (ia != null) res.Urls.AddRange(ia);
+                    res.Notes.Add("archive.org: " + (ia == null ? "eroare" : ia.Count + " fișiere"));
+                }
                 if (book.Source == "Randombook")
                 {
                     var rb = await SafeRun(() => RandombookLinks(book.Id, ct)).ConfigureAwait(false);
@@ -304,6 +377,7 @@ namespace BookDownloader
         public static List<string> BrowserPagesFor(Book book)
         {
             var pages = new List<string>();
+            if (book.Source == ArchiveSource && book.Id.StartsWith("ia:")) pages.Add("https://archive.org/details/" + book.Id.Substring(3));
             if (book.HasMd5)
             {
                 pages.Add("https://" + (book.Source == "LibGen" && book.Mirror != null ? book.Mirror : Mirrors.OrderedLibGen().First()) + "/ads.php?md5=" + book.Id);

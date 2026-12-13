@@ -40,7 +40,9 @@ namespace BookDownloader
 
         // Cărți
         InputBox txtQuery;
-        DarkCombo cmbColumn, cmbTopic, cmbExt, cmbCount, cmbSources;
+        DarkCombo cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbSources;
+        LinkLabel lnkSuggest;
+        string suggestQuery;
         NeonButton btnSearch;
         DarkListView lvBooks;
         Label lblResults, booksEmpty;
@@ -340,7 +342,7 @@ namespace BookDownloader
         Panel BuildBooksPage()
         {
             Panel header;
-            var page = NewPage("Cărți", "Caută în Library Genesis, Memory of the World, Randombook și Anna's Archive și descarcă de pe cel mai rapid server.", out header);
+            var page = NewPage("Cărți", "Caută în Library Genesis, Memory of the World, Randombook, archive.org și Anna's Archive și descarcă de pe cel mai rapid server.", out header);
 
             // --- cardul de căutare
             var search = new Card { Dock = DockStyle.Top, Height = S(124), Glow = true, Padding = new Padding(S(16), S(16), S(16), S(12)) };
@@ -355,18 +357,22 @@ namespace BookDownloader
             Stack(row1, btnSearch, Gap(DockStyle.Right, 10), txtQuery);
 
             var row2 = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Surface, WrapContents = false, Padding = new Padding(0, S(8), 0, 0) };
-            cmbColumn = Combo(LibGen.Columns.Select(c => c[0]), 105);
-            cmbTopic = Combo(LibGen.Topics.Select(c => c[0]), 160);
-            cmbExt = Combo(new[] { "Orice format", "pdf", "epub", "mobi", "azw3", "djvu", "fb2", "txt", "doc", "rtf" }, 112);
+            cmbColumn = Combo(LibGen.Columns.Select(c => c[0]), 96);
+            cmbTopic = Combo(LibGen.Topics.Select(c => c[0]), 120);
+            cmbExt = Combo(new[] { "Orice format", "pdf", "epub", "mobi", "azw3", "djvu", "fb2", "txt", "doc", "rtf" }, 100);
             cmbExt.SelectedIndexChanged += (s, e) => ShowResults();
-            cmbCount = Combo(new[] { "25", "50", "100" }, 62);
-            cmbSources = Combo(new[] { "doar LibGen", "+ MotW", "+ Randombook", "+ Anna's Archive" }, 132);
-            foreach (var c in new[] { cmbColumn, cmbTopic, cmbExt, cmbCount, cmbSources }) c.Margin = new Padding(0, 0, S(12), 0);
-            cmbSources.SelectedIndex = 2;
-            AddFilter(row2, "Caută în", cmbColumn);
+            cmbLang = Combo(Languages.Options.Select(o => o[0]), 100);
+            // filtrul de limbă se aplică pe rezultate; o căutare nouă cere mai multe rezultate, ca să rămână destule după filtrare
+            cmbLang.SelectedIndexChanged += (s, e) => ShowResults();
+            cmbCount = Combo(new[] { "25", "50", "100" }, 58);
+            cmbSources = Combo(new[] { "doar LibGen", "+ MotW", "+ Randombook", "+ archive.org", "+ Anna's Archive" }, 122);
+            foreach (var c in new[] { cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbSources }) c.Margin = new Padding(0, 0, S(8), 0);
+            cmbSources.SelectedIndex = 3;
+            AddFilter(row2, "Câmp", cmbColumn);
             AddFilter(row2, "Colecție", cmbTopic);
             AddFilter(row2, "Format", cmbExt);
-            AddFilter(row2, "Rezultate", cmbCount);
+            AddFilter(row2, "Limbă", cmbLang);
+            AddFilter(row2, "Nr.", cmbCount);
             AddFilter(row2, "Surse", cmbSources);
             Stack(search, row1, row2);
 
@@ -377,8 +383,19 @@ namespace BookDownloader
             // --- rezultate
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             var resBar = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
-            lblResults = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, Text = "Rezultate", UseMnemonic = false, BackColor = Theme.Surface };
-            resBar.Controls.Add(lblResults);
+            lblResults = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, Text = "Rezultate", UseMnemonic = false, BackColor = Theme.Surface, AutoEllipsis = true };
+            // „Ai vrut să scrii…?” / „caută exact ce am scris”
+            lnkSuggest = new LinkLabel { Dock = DockStyle.Right, AutoSize = true, Font = Theme.UI, TextAlign = ContentAlignment.MiddleRight, Visible = false, BackColor = Theme.Surface,
+                                         LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent2, VisitedLinkColor = Theme.Accent, LinkBehavior = LinkBehavior.HoverUnderline, UseMnemonic = false,
+                                         Padding = new Padding(0, S(7), 0, 0) };
+            themeHooks.Add(() => { lnkSuggest.LinkColor = lnkSuggest.VisitedLinkColor = Theme.Accent; lnkSuggest.ActiveLinkColor = Theme.Accent2; lnkSuggest.BackColor = Theme.Surface; });
+            lnkSuggest.LinkClicked += async (s, e) =>
+            {
+                if (suggestQuery == null) return;
+                txtQuery.Text = suggestQuery;
+                await DoSearchAsync(suggestQuery, false);
+            };
+            Stack(resBar, lnkSuggest, lblResults);
             lvBooks = new DarkListView { FillColumn = 0 };
             foreach (var c in new object[] { "Titlu", 300, "Autor(i)", 160, "An", 56, "Limbă", 74, "Mărime", 76, "Format", 78, "Sursă", 118 })
                 if (c is string) lvBooks.Columns.Add((string)c); else lvBooks.Columns[lvBooks.Columns.Count - 1].Width = S((int)c);
@@ -431,7 +448,7 @@ namespace BookDownloader
         static void AddFilter(FlowLayoutPanel row, string caption, Control c)
         {
             var l = Caption(caption);
-            l.Margin = new Padding(0, S(8), S(8), 0);
+            l.Margin = new Padding(0, S(8), S(6), 0);
             row.Controls.Add(l);
             row.Controls.Add(c);
         }
@@ -444,6 +461,7 @@ namespace BookDownloader
                 case "MotW": case "Memory of the World": return Theme.Success;
                 case "Randombook": return Theme.Warning;
                 case "Anna's Archive": return Theme.Hex(0xFB7185);
+                case "archive.org": case "Internet Archive": return Theme.Hex(0x60A5FA);
                 default: return Theme.Accent;
             }
         }
@@ -542,7 +560,105 @@ namespace BookDownloader
 
         async void DoSearch()
         {
-            string q = txtQuery.Text.Trim();
+            await DoSearchAsync(txtQuery.Text.Trim(), true);
+        }
+
+        /// <summary>Rezultatele unei căutări în toate sursele alese.</summary>
+        class SearchRun
+        {
+            public List<Book> Books = new List<Book>();
+            public List<string> Parts = new List<string>(), Errors = new List<string>();
+            public string Mirror;
+        }
+
+        /// <summary>
+        /// Caută în toate sursele alese, în paralel. onProgress primește rezultatele adunate până acum și sursele
+        /// încă în așteptare, după fiecare sursă care termină: LibGen răspunde uneori în 20–30 s la căutări noi,
+        /// iar rezultatele celorlalte surse nu trebuie să-l aștepte.
+        /// </summary>
+        async Task<SearchRun> SearchAllSources(string q, string columns, string topics, int count, int level, CancellationToken ct,
+                                               Action<SearchRun, List<string>> onProgress)
+        {
+            // o sursă care nu răspunde nu ține căutarea pe loc: după limita ei e trecută la erori
+            var lgTask = Capped(LibGen.Search(q, columns, topics, count, ct), 45, ct);
+            var extra = new List<KeyValuePair<string, Task<List<Book>>>>();
+            if (level >= 1) extra.Add(new KeyValuePair<string, Task<List<Book>>>("MotW", Capped(Sources.SearchMotw(q, columns, ct), 25, ct)));
+            if (level >= 2) extra.Add(new KeyValuePair<string, Task<List<Book>>>("Randombook", Capped(Sources.SearchRandombook(q, topics, ct), 25, ct)));
+            if (level >= 3) extra.Add(new KeyValuePair<string, Task<List<Book>>>("archive.org", Capped(Sources.SearchArchive(q, columns, count, ct), 25, ct)));
+            if (level >= 4) extra.Add(new KeyValuePair<string, Task<List<Book>>>("Anna's", Capped(Sources.SearchAnna(q, ct), 30, ct)));
+
+            var names = new Dictionary<Task, string> { { lgTask, "LibGen" } };
+            foreach (var kv in extra) names[kv.Value] = kv.Key;
+            var pending = names.Keys.ToList();
+
+            // rezultatele surselor terminate; LibGen primele, apoi celelalte în ordinea fixă
+            Func<SearchRun> build = () =>
+            {
+                var run = new SearchRun();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (lgTask.IsCompleted)
+                {
+                    if (lgTask.Status == TaskStatus.RanToCompletion)
+                    {
+                        run.Mirror = lgTask.Result.Mirror;
+                        foreach (var b in lgTask.Result.Books) if (seen.Add(b.Id)) run.Books.Add(b);
+                        run.Parts.Add("LibGen " + lgTask.Result.Books.Count);
+                    }
+                    else run.Errors.Add("LibGen: " + TaskError(lgTask));
+                }
+                foreach (var kv in extra)
+                {
+                    if (!kv.Value.IsCompleted) continue;
+                    if (kv.Value.Status != TaskStatus.RanToCompletion) { run.Errors.Add(kv.Key + ": " + TaskError(kv.Value)); continue; }
+                    if (kv.Value.Result == null) continue;
+                    int added = 0;
+                    foreach (var b in kv.Value.Result.Take(count)) if (seen.Add(b.Id)) { run.Books.Add(b); added++; }
+                    run.Parts.Add(kv.Key + " " + added);
+                }
+                return run;
+            };
+
+            while (pending.Count > 0)
+            {
+                var done = await Task.WhenAny(pending);
+                pending.Remove(done);
+                ct.ThrowIfCancellationRequested();
+                if (pending.Count > 0 && onProgress != null) onProgress(build(), pending.Select(p => names[p]).ToList());
+            }
+            var final = build();
+            if (final.Books.Count == 0 && final.Parts.Count == 0)
+                throw new Exception(string.Join("\n", final.Errors));
+            return final;
+        }
+
+        static async Task<T> Capped<T>(Task<T> task, int seconds, CancellationToken ct)
+        {
+            if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(seconds), ct)) == task) return await task;
+            ct.ThrowIfCancellationRequested();
+            var ignore = task.ContinueWith(t => { var e = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+            throw new TimeoutException("nu a răspuns în " + seconds + " s");
+        }
+
+        /// <summary>Afișează rezultatele parțiale fără să piardă cartea selectată de utilizator.</summary>
+        void ShowPartial(string q, SearchRun run, List<string> waiting)
+        {
+            if (run.Books.Count == 0)
+            {
+                lblResults.Text = "Se caută „" + q + "”  ·  se așteaptă " + string.Join(", ", waiting) + "…";
+                return;
+            }
+            var selected = new HashSet<string>(SelectedBooks().Select(b => b.Id));
+            lastResults = run.Books;
+            ShowResults();
+            if (selected.Count > 0)
+                foreach (ListViewItem it in lvBooks.Items) it.Selected = selected.Contains(((Book)it.Tag).Id);
+            lblResults.Text = (run.Books.Count > 0 ? run.Books.Count + " rezultate până acum pentru „" + q + "”" : "Se caută „" + q + "”") +
+                              "  ·  se așteaptă " + string.Join(", ", waiting) + "…";
+        }
+
+        /// <param name="allowCorrection">Dacă nu e niciun rezultat, caută o variantă corectată („Liebniz” → „Leibniz”).</param>
+        async Task DoSearchAsync(string q, bool allowCorrection)
+        {
             if (q.Length == 0) { txtQuery.Box.Focus(); return; }
             if (searchCts != null) searchCts.Cancel();
             searchCts = new CancellationTokenSource();
@@ -551,59 +667,61 @@ namespace BookDownloader
             string columns = LibGen.Columns[cmbColumn.SelectedIndex][1];
             string topics = LibGen.Topics[cmbTopic.SelectedIndex][1];
             int count = new[] { 25, 50, 100 }[cmbCount.SelectedIndex];
-
-            int level = cmbSources.SelectedIndex;   // 0 LibGen, 1 +MotW, 2 +Randombook, 3 +Anna's Archive
+            if (cmbLang.SelectedIndex > 0) count = 100;   // filtrul de limbă elimină o parte din rezultate
+            int level = cmbSources.SelectedIndex;   // 0 LibGen, 1 +MotW, 2 +Randombook, 3 +archive.org, 4 +Anna's Archive
 
             btnSearch.Enabled = false;
             btnSearch.Text = "Caut…";
             UseWaitCursor = true;
+            lnkSuggest.Visible = false;
+            suggestQuery = null;
             lblResults.Text = "Se caută „" + q + "” …";
             if (!lvBooks.Visible) booksEmpty.Text = level == 0 ? "Se caută pe oglinzile LibGen…" : "Se caută pe LibGen și pe celelalte surse…";
             SetStatus("Caut „" + q + "”…");
             var sw = Stopwatch.StartNew();
             try
             {
-                // toate sursele în paralel; o sursă căzută nu oprește căutarea
-                var lgTask = LibGen.Search(q, columns, topics, count, ct);
-                Task<List<Book>> motwTask = level >= 1 ? Sources.SearchMotw(q, columns, ct) : Task.FromResult<List<Book>>(null);
-                Task<List<Book>> rbTask = level >= 2 ? Sources.SearchRandombook(q, topics, ct) : Task.FromResult<List<Book>>(null);
-                Task<List<Book>> aaTask = level >= 3 ? Sources.SearchAnna(q, ct) : Task.FromResult<List<Book>>(null);
-                try { await Task.WhenAll(lgTask, motwTask, rbTask, aaTask); } catch { }
+                var run = await SearchAllSources(q, columns, topics, count, level, ct, (part, waiting) => ShowPartial(q, part, waiting));
+                string shown = q, suggestion = null;
+                if (run.Books.Count == 0 && allowCorrection)
+                {
+                    // niciun rezultat: poate termenul e scris greșit
+                    lblResults.Text = "Niciun rezultat pentru „" + q + "”; caut o variantă corectată…";
+                    suggestion = await Spelling.SuggestAsync(q, ct);
+                    if (suggestion != null)
+                    {
+                        SetStatus("Caut „" + suggestion + "”…");
+                        var sugg = suggestion;
+                        var second = await SearchAllSources(suggestion, columns, topics, count, level, ct, (part, waiting) => ShowPartial(sugg, part, waiting));
+                        if (second.Books.Count > 0) { run = second; shown = suggestion; }
+                    }
+                }
                 if (ct.IsCancellationRequested) return;
 
-                var merged = new List<Book>();
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var parts = new List<string>();
-                var errors = new List<string>();
-                string lgMirror = null;
-                if (lgTask.Status == TaskStatus.RanToCompletion)
-                {
-                    lgMirror = lgTask.Result.Mirror;
-                    foreach (var b in lgTask.Result.Books) if (seen.Add(b.Id)) merged.Add(b);
-                    parts.Add("LibGen " + lgTask.Result.Books.Count);
-                }
-                else errors.Add("LibGen: " + TaskError(lgTask));
-                var extra = new[] { new KeyValuePair<string, Task<List<Book>>>("MotW", motwTask), new KeyValuePair<string, Task<List<Book>>>("Randombook", rbTask),
-                                    new KeyValuePair<string, Task<List<Book>>>("Anna's", aaTask) };
-                foreach (var kv in extra)
-                {
-                    if (kv.Value.Status != TaskStatus.RanToCompletion) { errors.Add(kv.Key + ": " + TaskError(kv.Value)); continue; }
-                    if (kv.Value.Result == null) continue;
-                    int added = 0;
-                    foreach (var b in kv.Value.Result.Take(count)) if (seen.Add(b.Id)) { merged.Add(b); added++; }
-                    parts.Add(kv.Key + " " + added);
-                }
-                if (merged.Count == 0 && parts.Count == 0)
-                    throw new Exception(string.Join("\n", errors));
-
-                lastResults = merged;
+                var selected = new HashSet<string>(SelectedBooks().Select(b => b.Id));
+                lastResults = run.Books;
                 ShowResults();
+                if (selected.Count > 0)
+                    foreach (ListViewItem it in lvBooks.Items) it.Selected = selected.Contains(((Book)it.Tag).Id);
                 UpdateNetworkDots();
-                string info = merged.Count + " rezultate  ·  " + string.Join(", ", parts) + (lgMirror != null ? "  ·  " + lgMirror : "") +
-                              "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
-                lblResults.Text = merged.Count == 0 ? "Niciun rezultat pentru „" + q + "”" : info;
-                SetStatus((merged.Count == 0 ? "Niciun rezultat." : "Căutare terminată: " + info) + (errors.Count > 0 ? "   (" + string.Join("; ", errors) + ")" : ""));
-                if (lvBooks.Items.Count > 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
+                string info = run.Books.Count + " rezultate" + (shown != q ? " pentru „" + shown + "”" : "") + "  ·  " + string.Join(", ", run.Parts) +
+                              (run.Mirror != null ? "  ·  " + run.Mirror : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+                lblResults.Text = run.Books.Count == 0 ? "Niciun rezultat pentru „" + q + "”" : info;
+                if (shown != q)
+                {
+                    // am căutat varianta corectată: utilizatorul poate reveni la ce a scris
+                    lnkSuggest.Text = "Ai scris „" + q + "”: caută exact așa";
+                    suggestQuery = q;
+                    lnkSuggest.Visible = true;
+                }
+                else if (suggestion != null)
+                {
+                    lnkSuggest.Text = "Ai vrut să scrii „" + suggestion + "”?";
+                    suggestQuery = suggestion;
+                    lnkSuggest.Visible = true;
+                }
+                SetStatus((run.Books.Count == 0 ? "Niciun rezultat." : "Căutare terminată: " + info) + (run.Errors.Count > 0 ? "   (" + string.Join("; ", run.Errors) + ")" : ""));
+                if (lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
@@ -615,9 +733,12 @@ namespace BookDownloader
             }
             finally
             {
-                btnSearch.Enabled = true;
-                btnSearch.Text = "Caută";
-                UseWaitCursor = false;
+                if (!ct.IsCancellationRequested)
+                {
+                    btnSearch.Enabled = true;
+                    btnSearch.Text = "Caută";
+                    UseWaitCursor = false;
+                }
             }
         }
 
@@ -626,9 +747,11 @@ namespace BookDownloader
             string ext = cmbExt.SelectedIndex <= 0 ? null : (string)cmbExt.SelectedItem;
             lvBooks.BeginUpdate();
             lvBooks.Items.Clear();
+            int lang = cmbLang.SelectedIndex;
             foreach (var b in lastResults)
             {
                 if (ext != null && !string.Equals(b.FileType, ext, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Languages.Matches(b.Language, lang)) continue;
                 var it = new ListViewItem(new[]
                 {
                     b.Title, b.AuthorsText, b.Year.HasValue ? b.Year.Value.ToString() : "", b.Language,
@@ -641,7 +764,8 @@ namespace BookDownloader
             lvBooks.Visible = lvBooks.Items.Count > 0;
             booksEmpty.Visible = !lvBooks.Visible;
             if (!lvBooks.Visible)
-                booksEmpty.Text = lastResults.Count == 0 ? "Niciun rezultat.\nÎncearcă alt termen sau altă colecție." : "Niciun rezultat în formatul ales.\nAlege „Orice format”.";
+                booksEmpty.Text = lastResults.Count == 0 ? "Niciun rezultat.\nÎncearcă alt termen sau altă colecție."
+                                : "Niciun rezultat în formatul sau limba aleasă.\nAlege „Orice format” / „Orice limbă”.";
             lvBooks.FitColumn();
             UpdateBookInfo();
         }
@@ -725,7 +849,7 @@ namespace BookDownloader
 
         static string ShortSource(string source)
         {
-            return source == "Memory of the World" ? "MotW" : source ?? "";
+            return source == "Memory of the World" ? "MotW" : source == Sources.ArchiveSource ? "archive.org" : source ?? "";
         }
 
         static string TaskError(Task t)
@@ -744,6 +868,7 @@ namespace BookDownloader
             }
             if (b.Source == "Anna's Archive") return "https://" + (b.Mirror ?? Mirrors.OrderedAnna().First()) + "/md5/" + b.Id;
             if (b.Source == "Randombook") return "https://" + (b.Mirror ?? Mirrors.OrderedRandombook().First()) + "/book/" + b.Id;
+            if (b.Source == Sources.ArchiveSource && b.Id.StartsWith("ia:")) return "https://archive.org/details/" + b.Id.Substring(3);
             if (b.DirectUrls.Count > 0 && downloadPage) return b.DirectUrls[0];
             var p = Sources.BrowserPagesFor(b);
             return p.Count > 0 ? p[0] : null;

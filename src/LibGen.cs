@@ -100,6 +100,8 @@ namespace BookDownloader
             return sb.ToString();
         }
 
+        static readonly TimeSpan HedgeDelay = TimeSpan.FromSeconds(6);
+
         public static async Task<SearchOutcome> Search(string query, string columns, string topics, int results,
             CancellationToken ct)
         {
@@ -107,24 +109,46 @@ namespace BookDownloader
             var outcome = new SearchOutcome();
             string path = BuildQuery(query, columns, topics, results);
 
-            foreach (string mirror in Mirrors.OrderedLibGen())
+            // Oglinzile se încearcă în ordine, dar una care nu răspunde nu blochează căutarea 30 de secunde:
+            // dacă nu a răspuns în HedgeDelay, pornește și următoarea, în paralel; câștigă primul răspuns bun.
+            var mirrors = Mirrors.OrderedLibGen();
+            using (var all = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                ct.ThrowIfCancellationRequested();
-                string url = "https://" + mirror + "/" + path;
-                var r = await Http.GetText(url, ct);
-                if (r.Error != null) { outcome.Failures.Add(mirror + ": " + r.Error); continue; }
-                if (Http.IsChallenge(r)) { outcome.Failures.Add(mirror + ": verificare anti-bot"); continue; }
-                if (!r.Ok) { outcome.Failures.Add(mirror + ": HTTP " + r.Status); continue; }
-                if (!r.Body.Contains("tablelibgen") && !r.Body.Contains("index.php"))
+                var running = new Dictionary<Task<HttpResult>, string>();
+                int next = 0;
+                Action startNext = () =>
                 {
-                    outcome.Failures.Add(mirror + ": pagină neașteptată");
-                    continue;
+                    string m = mirrors[next++];
+                    running[Http.GetText("https://" + m + "/" + path, all.Token)] = m;
+                };
+                startNext();
+                while (running.Count > 0)
+                {
+                    var delay = next < mirrors.Count ? Task.Delay(HedgeDelay, all.Token) : Task.Delay(Timeout.Infinite, all.Token);
+                    var done = await Task.WhenAny(running.Keys.Cast<Task>().Concat(new[] { delay })).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (done == delay) { startNext(); continue; }
+                    var task = (Task<HttpResult>)done;
+                    string mirror = running[task];
+                    running.Remove(task);
+                    HttpResult r;
+                    try { r = task.Result; }
+                    catch (AggregateException ex) { r = new HttpResult { Error = Http.Inner(ex).Message }; }
+                    string fail = r.Error ?? (Http.IsChallenge(r) ? "verificare anti-bot" : !r.Ok ? "HTTP " + r.Status
+                                  : !r.Body.Contains("tablelibgen") && !r.Body.Contains("index.php") ? "pagină neașteptată" : null);
+                    if (fail != null)
+                    {
+                        outcome.Failures.Add(mirror + ": " + fail);
+                        if (next < mirrors.Count) startNext();   // a căzut: următoarea pornește imediat
+                        continue;
+                    }
+                    all.Cancel();   // oprește cererile rămase
+                    outcome.Books = ParseSearchResults(r.Body);
+                    foreach (var b in outcome.Books) b.Mirror = mirror;
+                    outcome.Mirror = mirror;
+                    Mirrors.WorkingLibGen = mirror;
+                    return outcome;
                 }
-                outcome.Books = ParseSearchResults(r.Body);
-                foreach (var b in outcome.Books) b.Mirror = mirror;
-                outcome.Mirror = mirror;
-                Mirrors.WorkingLibGen = mirror;
-                return outcome;
             }
             throw new Exception("Nicio oglindă LibGen nu a răspuns:\n" + string.Join("\n", outcome.Failures));
         }
