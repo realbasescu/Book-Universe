@@ -1945,15 +1945,11 @@ namespace BookDownloader
 
         void ChooseFolder()
         {
-            using (var dlg = new FolderBrowserDialog { Description = "Alege folderul în care se salvează descărcările", SelectedPath = settings.DownloadFolder, ShowNewFolderButton = true })
-            {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    settings.DownloadFolder = dlg.SelectedPath;
-                    txtFolder.Text = dlg.SelectedPath;
-                    settings.Save();
-                }
-            }
+            string path = FolderPicker.Pick(this, "Alege folderul în care se salvează descărcările", settings.DownloadFolder);
+            if (string.IsNullOrEmpty(path)) return;
+            settings.DownloadFolder = path;
+            txtFolder.Text = path;
+            settings.Save();
         }
 
         // ================================================================ actualizări
