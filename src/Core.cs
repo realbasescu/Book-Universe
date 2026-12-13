@@ -1,0 +1,312 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace BookDownloader
+{
+    /// <summary>Setările aplicației, salvate în %APPDATA%\BookDownloader\settings.ini.</summary>
+    public class AppSettings
+    {
+        public string DownloadFolder;
+        public bool AutoUpdateMirrors = true;
+        public bool OpenBrowserOnFailure = false;
+        public int MaxParallelDownloads = 3;
+        public string Theme = "neon";
+        public bool VerifyMd5 = true;
+        public bool SwitchSlowProviders = true;
+        public string StoreCategories = "";   // categoriile debifate în pagina Disponibilitate, separate prin „;”
+        public bool AutoCheckUpdates = true;  // verifică pe GitHub, la pornire, dacă există o versiune nouă
+
+        public static string Dir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BookDownloader"); }
+        }
+
+        static string FilePath { get { return Path.Combine(Dir, "settings.ini"); } }
+
+        public static string DefaultFolder()
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Path.Combine(profile, "Downloads", "Book Downloader");
+        }
+
+        public static AppSettings Load()
+        {
+            var s = new AppSettings();
+            s.DownloadFolder = DefaultFolder();
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = line.Substring(0, eq).Trim();
+                        string v = line.Substring(eq + 1).Trim();
+                        if (k == "DownloadFolder" && v.Length > 0) s.DownloadFolder = v;
+                        else if (k == "AutoUpdateMirrors") s.AutoUpdateMirrors = v == "1";
+                        else if (k == "OpenBrowserOnFailure") s.OpenBrowserOnFailure = v == "1";
+                        else if (k == "Theme" && v.Length > 0) s.Theme = v;
+                        else if (k == "VerifyMd5") s.VerifyMd5 = v == "1";
+                        else if (k == "SwitchSlowProviders") s.SwitchSlowProviders = v == "1";
+                        else if (k == "StoreCategoriesOff") s.StoreCategories = v;
+                        else if (k == "AutoCheckUpdates") s.AutoCheckUpdates = v == "1";
+                        else if (k == "MaxParallelDownloads")
+                        {
+                            int n;
+                            if (int.TryParse(v, out n) && n >= 1 && n <= 10) s.MaxParallelDownloads = n;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                var sb = new StringBuilder();
+                sb.AppendLine("DownloadFolder=" + DownloadFolder);
+                sb.AppendLine("AutoUpdateMirrors=" + (AutoUpdateMirrors ? "1" : "0"));
+                sb.AppendLine("OpenBrowserOnFailure=" + (OpenBrowserOnFailure ? "1" : "0"));
+                sb.AppendLine("MaxParallelDownloads=" + MaxParallelDownloads);
+                sb.AppendLine("Theme=" + Theme);
+                sb.AppendLine("VerifyMd5=" + (VerifyMd5 ? "1" : "0"));
+                sb.AppendLine("SwitchSlowProviders=" + (SwitchSlowProviders ? "1" : "0"));
+                sb.AppendLine("StoreCategoriesOff=" + StoreCategories);
+                sb.AppendLine("AutoCheckUpdates=" + (AutoCheckUpdates ? "1" : "0"));
+                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
+    public class HttpResult
+    {
+        public int Status;
+        public string Body = "";
+        public string FinalUrl;
+        public string Error;
+        public bool Ok { get { return Error == null && Status >= 200 && Status < 300; } }
+    }
+
+    /// <summary>Cereri HTTP comune (echivalentul src/http.ts din proiectul original).</summary>
+    public static class Http
+    {
+        public const string UserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+        public static readonly CookieContainer Cookies = new CookieContainer();
+        static HttpClient pageClient;
+        static HttpClient fileClient;
+
+        public static void Init()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+            }
+            catch
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            }
+            ServicePointManager.DefaultConnectionLimit = 16;
+            pageClient = Create(TimeSpan.FromSeconds(30));
+            fileClient = Create(Timeout.InfiniteTimeSpan);
+        }
+
+        static HttpClient Create(TimeSpan timeout)
+        {
+            var handler = new HttpClientHandler();
+            handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            handler.CookieContainer = Cookies;
+            handler.UseCookies = true;
+            handler.AllowAutoRedirect = true;
+            var c = new HttpClient(handler);
+            c.Timeout = timeout;
+            c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+            c.DefaultRequestHeaders.TryAddWithoutValidation("Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7");
+            c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "ro-RO,ro;q=0.9,en-US;q=0.8,en;q=0.7");
+            return c;
+        }
+
+        public static HttpClient FileClient { get { return fileClient; } }
+
+        public static Task<HttpResult> GetText(string url, CancellationToken ct)
+        {
+            return GetText(url, ct, TimeSpan.Zero);
+        }
+
+        /// <summary>Descarcă o pagină ca text. timeout = 0 înseamnă timpul implicit (30 s).</summary>
+        public static async Task<HttpResult> GetText(string url, CancellationToken ct, TimeSpan timeout)
+        {
+            var r = new HttpResult();
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                if (timeout > TimeSpan.Zero) cts.CancelAfter(timeout);
+                try
+                {
+                    using (var resp = await pageClient.GetAsync(url, HttpCompletionOption.ResponseContentRead, cts.Token))
+                    {
+                        r.Status = (int)resp.StatusCode;
+                        r.FinalUrl = resp.RequestMessage != null && resp.RequestMessage.RequestUri != null
+                            ? resp.RequestMessage.RequestUri.ToString() : url;
+                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+                        string charset = resp.Content.Headers.ContentType != null ? resp.Content.Headers.ContentType.CharSet : null;
+                        r.Body = Decode(bytes, charset);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (ct.IsCancellationRequested) throw;
+                    r.Error = "timp expirat";
+                }
+                catch (Exception ex)
+                {
+                    r.Error = Inner(ex).Message;
+                }
+            }
+            return r;
+        }
+
+        /// <summary>POST fără conținut (unele API-uri cer POST chiar și pentru citire).</summary>
+        public static async Task<HttpResult> PostText(string url, CancellationToken ct, TimeSpan timeout)
+        {
+            var r = new HttpResult();
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                cts.CancelAfter(timeout);
+                try
+                {
+                    using (var resp = await pageClient.PostAsync(url, new StringContent(""), cts.Token))
+                    {
+                        r.Status = (int)resp.StatusCode;
+                        r.FinalUrl = resp.RequestMessage.RequestUri.ToString();
+                        r.Body = Decode(await resp.Content.ReadAsByteArrayAsync(), null);
+                    }
+                }
+                catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; r.Error = "timp expirat"; }
+                catch (Exception ex) { r.Error = Inner(ex).Message; }
+            }
+            return r;
+        }
+
+        /// <summary>Decodează folosind charset-ul din antet sau din &lt;meta&gt;; implicit UTF-8.</summary>
+        static string Decode(byte[] bytes, string charset)
+        {
+            Encoding enc = null;
+            if (string.IsNullOrEmpty(charset))
+            {
+                string head = Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 2048));
+                var m = Regex.Match(head, "<meta[^>]+charset\\s*=\\s*[\"']?([\\w-]+)", RegexOptions.IgnoreCase);
+                if (m.Success) charset = m.Groups[1].Value;
+            }
+            if (!string.IsNullOrEmpty(charset))
+            {
+                try { enc = Encoding.GetEncoding(charset.Trim('"', '\'')); } catch { enc = null; }
+            }
+            return (enc ?? Encoding.UTF8).GetString(bytes);
+        }
+
+        public static Exception Inner(Exception ex)
+        {
+            while (ex.InnerException != null) ex = ex.InnerException;
+            return ex;
+        }
+
+        /// <summary>Pagini de verificare anti-bot (Cloudflare, DDoS-Guard, captcha). Aplicația nu le ocolește.</summary>
+        public static bool IsChallenge(HttpResult r)
+        {
+            string b = r.Body ?? "";
+            // Paginile normale pot încărca scriptul Cloudflare „challenge-platform”; îl socotim verificare
+            // doar împreună cu un cod de blocare.
+            if (b.Contains("cf_chl_") || b.Contains("<title>Just a moment") || b.Contains("Attention Required! | Cloudflare")
+                || b.Contains("altcha") || b.Contains("are you are robot") || b.Contains("проверка на робота")
+                || b.Contains("DDoS-Guard") || b.Contains("captcha-delivery.com"))
+                return true;
+            // pagini minuscule care doar se reîncarcă după ce setează un cookie din JavaScript
+            if (b.Length < 600 && (b.Contains("location.reload") || b.Contains("document.cookie"))) return true;
+            bool blockedStatus = r.Status == 403 || r.Status == 503 || r.Status == 429 || r.Status == 202;
+            return blockedStatus && (b.Contains("challenge-platform") || b.Contains("ddos-guard") || b.Contains("captcha")
+                                     || b.Length < 3000);
+        }
+
+        public static string HostOf(string url)
+        {
+            // host[:port] (portul doar dacă nu e cel implicit): două servere pe același host sunt provideri diferiți
+            try { return new Uri(url).Authority; } catch { return url; }
+        }
+    }
+
+    public static class Html
+    {
+        static readonly Regex Tags = new Regex("<[^>]+>", RegexOptions.Singleline);
+        static readonly Regex Spaces = new Regex(@"\s+");
+
+        public static string Text(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+            string t = Tags.Replace(html, " ");
+            t = WebUtility.HtmlDecode(t);
+            return Spaces.Replace(t, " ").Trim();
+        }
+
+        public static string Attr(string tag, string name)
+        {
+            var m = Regex.Match(tag, "\\b" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            string v = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+            return WebUtility.HtmlDecode(v);
+        }
+
+        public static string Resolve(string baseUrl, string href)
+        {
+            if (string.IsNullOrEmpty(href)) return null;
+            try
+            {
+                return new Uri(new Uri(baseUrl), href.Trim()).AbsoluteUri;
+            }
+            catch { return null; }
+        }
+    }
+
+    public static class FileNames
+    {
+        public static string Sanitize(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) name = "fisier";
+            var invalid = new HashSet<char>(Path.GetInvalidFileNameChars());
+            var sb = new StringBuilder();
+            foreach (char c in name) sb.Append(invalid.Contains(c) ? ' ' : c);
+            string s = Regex.Replace(sb.ToString(), @"\s+", " ").Trim().TrimEnd('.');
+            if (s.Length > 150) s = s.Substring(0, 150).Trim();
+            return s.Length == 0 ? "fisier" : s;
+        }
+
+        public static string Unique(string folder, string fileName)
+        {
+            string path = Path.Combine(folder, fileName);
+            if (!File.Exists(path)) return path;
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+            for (int i = 2; i < 1000; i++)
+            {
+                string p = Path.Combine(folder, stem + " (" + i + ")" + ext);
+                if (!File.Exists(p)) return p;
+            }
+            return Path.Combine(folder, stem + " " + Guid.NewGuid().ToString("N").Substring(0, 6) + ext);
+        }
+    }
+}

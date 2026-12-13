@@ -1,0 +1,48 @@
+using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Book Downloader")]
+[assembly: AssemblyDescription("Caută și descarcă cărți și articole; verifică disponibilitatea în librării și anticariate")]
+[assembly: AssemblyProduct("Book Downloader")]
+[assembly: AssemblyCopyright("MIT")]
+// Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: ComVisible(false)]
+
+namespace BookDownloader
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            bool createdNew;
+            using (var mutex = new Mutex(true, "BookDownloader.SingleInstance", out createdNew))
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.ThreadException += (s, e) => ShowError(e.Exception);
+                AppDomain.CurrentDomain.UnhandledException += (s, e) => ShowError(e.ExceptionObject as Exception);
+
+                Http.Init();
+                var settings = AppSettings.Load();
+                Theme.Init();
+                Theme.Apply(settings.Theme, false);
+                ProviderStats.Load();
+                Application.Run(new MainForm(settings));
+                ProviderStats.Save(true);
+            }
+        }
+
+        static void ShowError(Exception ex)
+        {
+            if (ex == null) return;
+            MessageBox.Show("A apărut o eroare neașteptată:\n\n" + ex.Message, "Book Downloader",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+}

@@ -1,0 +1,3 @@
+# rezultatele build-ului (installerele se publică pe GitHub Releases, nu în repo)
+dist/
+*.part

@@ -1,0 +1,52 @@
+# Publică o versiune nouă pe GitHub Releases; aplicațiile instalate o găsesc și se actualizează singure.
+#
+# Pași:
+#   1. schimbă versiunea în src\Program.cs (AssemblyVersion, de ex. 1.2.0.0 -> 1.3.0.0)
+#   2. powershell -ExecutionPolicy Bypass -File release.ps1 -Notes "Ce s-a schimbat"
+#
+# Scriptul compilează, face commit cu modificările, urcă codul pe GitHub și creează release-ul
+# vX.Y.Z cu installerul atașat și hash-ul SHA-256 (aplicația refuză un installer fără hash corect).
+param(
+    [Parameter(Mandatory = $true)][string]$Notes
+)
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+Set-Location $root
+
+$gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
+if (-not $gh) { $gh = "C:\Program Files\GitHub CLI\gh.exe" }
+$git = (Get-Command git -ErrorAction SilentlyContinue).Source
+if (-not $git) { $git = "C:\Program Files\Git\cmd\git.exe" }
+
+# 1. build (citește versiunea din src\Program.cs)
+& (Join-Path $root "build.ps1")
+$programCs = Get-Content (Join-Path $root "src\Program.cs") -Raw -Encoding UTF8
+$null = $programCs -match 'AssemblyVersion\("(\d+)\.(\d+)\.(\d+)'
+$version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$tag = "v$version"
+$installer = Join-Path $root "dist\BookDownloader-Setup-$version.exe"
+if (-not (Test-Path $installer)) { throw "Lipsește installerul $installer (e instalat Inno Setup?)." }
+
+& $gh release view $tag *> $null
+if ($LASTEXITCODE -eq 0) { throw "Release-ul $tag există deja. Mărește versiunea în src\Program.cs." }
+
+$hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+
+# 2. commit + push cu codul versiunii
+& $git add -A
+& $git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) {
+    & $git commit -m "Versiunea $version" -m $Notes
+    if ($LASTEXITCODE -ne 0) { throw "Commit-ul a eșuat." }
+}
+& $git push
+if ($LASTEXITCODE -ne 0) { throw "Push-ul a eșuat." }
+
+# 3. release-ul
+$body = "$Notes`n`nSHA-256: $hash"
+$notesFile = Join-Path $env:TEMP "bookdownloader-release-notes.md"
+[IO.File]::WriteAllText($notesFile, $body, (New-Object Text.UTF8Encoding $false))
+& $gh release create $tag $installer --title "Book Downloader $version" --notes-file $notesFile --target main
+if ($LASTEXITCODE -ne 0) { throw "Crearea release-ului a eșuat." }
+Remove-Item $notesFile -ErrorAction SilentlyContinue
+Write-Host "Publicat: $tag"
