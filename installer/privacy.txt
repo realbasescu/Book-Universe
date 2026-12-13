@@ -1,0 +1,20 @@
+﻿CONFIDENȚIALITATE
+
+Book Downloader nu colectează date personale și nu trimite statistici de utilizare nimănui.
+
+Aplicația se conectează la internet doar ca să facă ce îi ceri:
+- când cauți, textul căutat ajunge la sursele alese (biblioteci online, cataloage, indexuri de articole, librării și anticariate);
+- la căutarea tematică, tema se trimite la un serviciu de traducere automată (Google Translate, iar dacă nu răspunde, MyMemory). Ca să nu se mai trimită, alege „doar originalul” la „Limbi”;
+- la căutarea avansată, titlul se caută și cu DuckDuckGo;
+- când descarci, fișierul se cere de la serverul care îl are.
+
+La pornire, aplicația poate verifica:
+- starea bibliotecilor online pe open-slum.org;
+- dacă există o versiune nouă pe GitHub.
+Ambele se pot opri din Setări.
+
+Ca orice program care folosește internetul, aplicația face ca serverele contactate să vadă adresa IP a calculatorului. Aplicația se prezintă cu un nume generic, fără date despre tine.
+
+Setările, lista de magazine și statisticile de viteză rămân pe calculatorul tău, în %APPDATA%\BookDownloader. Fișierele descărcate de pe site-uri necunoscute sunt scanate local cu Microsoft Defender.
+
+Dezinstalare: din Setări Windows → Aplicații, sau din meniul Start → Book Downloader → Dezinstalează.

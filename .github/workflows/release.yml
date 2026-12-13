@@ -1,0 +1,157 @@
+# Build, semnare (SignPath, opțional) și publicare pe GitHub Releases.
+#
+# Pornește la push-ul unui tag vX.Y.Z (release.ps1 îl creează) sau manual, pentru un tag existent
+# (de exemplu ca să semnezi un release publicat înainte de aprobarea SignPath).
+#
+# Semnarea se face doar dacă există configurația SignPath (Settings → Secrets and variables → Actions):
+#   secret:     SIGNPATH_API_TOKEN
+#   variabile:  SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG,
+#               SIGNPATH_ARTIFACT_CONFIGURATION_SLUG
+# Fără ea, workflow-ul publică un installer nesemnat, exact ca înainte.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existent (ex.: v1.4.0) pentru care se refac build-ul, semnarea și fișierele release-ului"
+        required: true
+      publish:
+        description: "Publică în release (debifat = doar build și semnare, cu installerul ca artefact al rulării)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Cod sursă (tag-ul)
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Versiunea din cod corespunde tag-ului
+        run: |
+          $cs = Get-Content src/Program.cs -Raw -Encoding UTF8
+          if ($cs -notmatch 'AssemblyVersion\("(\d+\.\d+\.\d+)') { throw "Nu găsesc AssemblyVersion în src/Program.cs." }
+          $v = $Matches[1]
+          if ("v$v" -ne $env:TAG) { throw "Tag-ul $env:TAG nu corespunde versiunii $v din src/Program.cs." }
+          "VERSION=$v" >> $env:GITHUB_ENV
+
+      - name: Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build BookDownloader.exe
+        run: ./build.ps1 -Stage exe
+
+      - name: Încarcă exe-ul pentru semnare
+        if: env.SIGN == 'true'
+        id: exe-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: exe-unsigned
+          path: dist/app/BookDownloader.exe
+          if-no-files-found: error
+
+      - name: Semnează exe-ul (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.exe-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/app
+
+      - name: Build installer
+        run: ./build.ps1 -Stage installer
+
+      - name: Încarcă installerul pentru semnare
+        if: env.SIGN == 'true'
+        id: setup-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-unsigned
+          path: dist/BookDownloader-Setup-${{ env.VERSION }}.exe
+          if-no-files-found: error
+
+      - name: Semnează installerul (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.setup-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist
+
+      - name: Verifică semnăturile
+        if: env.SIGN == 'true'
+        run: |
+          foreach ($f in @("dist/app/BookDownloader.exe", "dist/BookDownloader-Setup-$env:VERSION.exe")) {
+            $s = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($s.Status) · $($s.SignerCertificate.Subject)"
+            if ($s.Status -ne "Valid") { throw "Semnătura lui $f nu e validă: $($s.StatusMessage)" }
+          }
+
+      - name: Installerul ca artefact al rulării (fără publicare)
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BookDownloader-Setup-${{ env.VERSION }}
+          path: dist/BookDownloader-Setup-${{ env.VERSION }}.exe
+
+      - name: Publică release-ul
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force --tags origin   # checkout poate aduce tag-ul adnotat ca tag simplu, fără mesaj
+          $installer = "dist/BookDownloader-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $notes = (git tag -l --format='%(contents)' $env:TAG | Out-String).Trim()
+          if (-not $notes) { $notes = "Book Downloader $env:VERSION" }
+          $policy = "https://github.com/$env:GITHUB_REPOSITORY/blob/main/CODE_SIGNING_POLICY.md"
+          $sign = if ($env:SIGN -eq 'true') {
+            "Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Code signing policy]($policy)"
+          } else { "[Code signing policy]($policy)" }
+          $body = "$notes`n`n$sign`n`nSHA-256: $hash"
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP/notes.md", $body, (New-Object Text.UTF8Encoding $false))
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # release existent (de ex. publicat nesemnat): înlocuiește installerul și hash-ul din note
+            gh release upload $env:TAG $installer --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Încărcarea installerului a eșuat." }
+            gh release edit $env:TAG --notes-file "$env:RUNNER_TEMP/notes.md"
+          } else {
+            gh release create $env:TAG $installer --title "Book Downloader $env:VERSION" --notes-file "$env:RUNNER_TEMP/notes.md" --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Publicarea release-ului a eșuat." }
+          Write-Host "Publicat: $env:TAG (SHA-256 $hash)"

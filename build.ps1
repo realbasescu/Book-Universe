@@ -1,5 +1,8 @@
 ﻿# Construiește BookDownloader.exe și installerul (Inno Setup).
 # Folosire:  powershell -ExecutionPolicy Bypass -File build.ps1
+#   -Stage exe        doar BookDownloader.exe (în dist\app)
+#   -Stage installer  doar installerul, din dist\app existent (pe GitHub Actions: după semnarea exe-ului)
+param([ValidateSet("all", "exe", "installer")][string]$Stage = "all")
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $dist = Join-Path $root "dist"
@@ -29,6 +32,7 @@ function Sign-File([string]$path) {
     Write-Host "Semnat: $path"
 }
 
+if ($Stage -ne "installer") {
 # 1. iconița
 $ico = Join-Path $root "assets\app.ico"
 if (-not (Test-Path $ico) -or -not (Test-Path (Join-Path $root "assets\wizard-small.png"))) { & (Join-Path $root "tools\make-icon.ps1") -Out $ico }
@@ -53,6 +57,9 @@ Copy-Item (Join-Path $root "assets\app.config") (Join-Path $app "BookDownloader.
 Copy-Item (Join-Path $root "LICENSE.txt") $app -Force
 Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.txt") $app -Force
 Write-Host "EXE: $exe"
+}
+if ($Stage -eq "exe") { return }
+if (-not (Test-Path (Join-Path $app "BookDownloader.exe"))) { throw "Lipsește dist\app\BookDownloader.exe: rulează întâi -Stage exe." }
 
 # 3. installer
 $iscc = @(

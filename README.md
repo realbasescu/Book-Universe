@@ -11,7 +11,7 @@ Aplicație Windows (cu installer) care caută și descarcă:
 
 ## Instalare
 
-Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Releases](../../releases/latest) și rulează-l. Instalarea se poate face doar pentru utilizatorul curent, fără drepturi de administrator, sau pentru toți utilizatorii. Aplicația cere .NET Framework 4.8, care e inclus în Windows 10 (1903+) și Windows 11.
+Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Releases](../../releases/latest) și rulează-l (vezi și [Code signing policy](CODE_SIGNING_POLICY.md) și politica de confidențialitate de acolo). Instalarea se poate face doar pentru utilizatorul curent, fără drepturi de administrator, sau pentru toți utilizatorii. Aplicația cere .NET Framework 4.8, care e inclus în Windows 10 (1903+) și Windows 11.
 
 ## Folosire
 
@@ -54,9 +54,11 @@ Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai
 
 Fișierele găsite pe site-uri necunoscute (căutarea avansată, linkuri cu acces liber) sunt acceptate doar dacă primii octeți arată că sunt PDF, EPUB, DjVu, MOBI, FB2 sau text; programele și scripturile sunt respinse oricum ar fi numite. Fișierul primit e scanat cu Microsoft Defender (o amenințare îl șterge și trece la altă sursă) și e marcat ca venit de pe internet, ca Windows să-l trateze cu aceeași prudență ca pe orice descărcare din browser.
 
-### Avertizarea Windows la prima instalare
+### Avertizarea Windows la prima instalare și semnarea codului
 
-Installerul nu e semnat digital, așa că la prima rulare Windows SmartScreen poate afișa „Windows a protejat computerul”: apasă „Mai multe informații” → „Rulează oricum”. Actualizările făcute din aplicație nu mai afișează avertizarea. Avertizarea dispare doar cu un certificat de semnare a codului; `build.ps1` semnează automat executabilul și installerul dacă e setat `BD_SIGN_THUMBPRINT` (certificat instalat în Windows) sau `BD_SIGN_PFX` și `BD_SIGN_PASSWORD`.
+Release-urile se construiesc pe GitHub Actions (`.github/workflows/release.yml`) și, după aprobarea proiectului de către SignPath Foundation, executabilul și installerul sunt semnate digital: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Detalii: [Code signing policy](CODE_SIGNING_POLICY.md).
+
+Un installer nesemnat poate afișa la prima rulare „Windows a protejat computerul”: apasă „Mai multe informații” → „Rulează oricum”. Actualizările făcute din aplicație nu afișează avertizarea. Pentru un build local, `build.ps1` poate semna și cu un certificat propriu (`BD_SIGN_THUMBPRINT`, sau `BD_SIGN_PFX` și `BD_SIGN_PASSWORD`).
 
 ### Actualizări
 
@@ -79,14 +81,16 @@ Versiunea se schimbă într-un singur loc: `AssemblyVersion` din `src/Program.cs
 
 ### Publicarea unei versiuni noi
 
-1. Mărește versiunea în `src/Program.cs` (de exemplu `1.2.0.0` → `1.3.0.0`).
+1. Mărește versiunea în `src/Program.cs` (de exemplu `1.4.0.0` → `1.5.0.0`).
 2. Rulează:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File release.ps1 -Notes "Ce s-a schimbat în versiunea asta"
 ```
 
-Scriptul compilează, urcă codul pe GitHub și creează release-ul `vX.Y.Z` cu installerul și hash-ul lui. Aplicațiile instalate îl găsesc la următoarea pornire. Ai nevoie de Git și GitHub CLI, logat cu `gh auth login`.
+Scriptul verifică build-ul local, urcă codul pe GitHub și creează tag-ul `vX.Y.Z`, cu notele ca mesaj. Tag-ul pornește workflow-ul `.github/workflows/release.yml`, care construiește aplicația pe GitHub. Dacă SignPath e configurat, workflow-ul semnează exe-ul și installerul; fiecare semnare se aprobă pe signpath.io. La final publică release-ul cu installerul și hash-ul lui. Aplicațiile instalate îl găsesc la următoarea pornire. Ai nevoie de Git și GitHub CLI, logat cu `gh auth login`. Cu `-Local`, scriptul publică direct installerul construit local (nesemnat), ca înainte.
+
+Configurarea SignPath (după aprobarea proiectului): în SignPath creezi o configurație de artefact din [`.signpath/artifact-configuration.xml`](.signpath/artifact-configuration.xml) și o politică de semnare „release-signing” legată de GitHub (verificarea originii). În GitHub, la Settings → Secrets and variables → Actions, pui secretul `SIGNPATH_API_TOKEN` și variabilele `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` și `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`. Actions → Release → Run workflow refăce build-ul pentru un tag existent; cu „publish” debifat doar construiește (și semnează), fără să schimbe release-ul. Versiunile până la 1.4.0 inclusiv au fost construite local și nu se pot semna retroactiv: prima versiune semnată va fi următoarea.
 
 ## Structura
 
