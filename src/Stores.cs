@@ -71,12 +71,16 @@ namespace BookDownloader
         {
             get
             {
-                return Hits.OrderByDescending(h => h.InStock == false ? 0 : 1).ThenByDescending(h => h.Score)
+                return Hits.OrderByDescending(h => h.InStock == true ? 2 : h.InStock == null ? 1 : 0).ThenByDescending(h => h.Score)
                            .ThenBy(h => h.Price.Length == 0 ? 1 : 0).FirstOrDefault();
             }
         }
 
-        public bool Available { get { return Status == StoreStatus.Found && Hits.Any(h => h.InStock != false); } }
+        /// <summary>Măcar o potrivire e sigur în stoc (prețul afișat sau o mențiune „în stoc”).</summary>
+        public bool Available { get { return Status == StoreStatus.Found && Hits.Any(h => h.InStock == true); } }
+
+        /// <summary>Cartea apare, dar pagina nu spune nimic despre stoc: nu o dăm drept disponibilă.</summary>
+        public bool StockUnknown { get { return Status == StoreStatus.Found && !Available && Hits.Any(h => !h.InStock.HasValue); } }
 
         /// <summary>Tipurile cărților găsite: „Fizic”, „Ebook”, „Fizic, ebook”, „Audio”.</summary>
         public string KindText
@@ -867,8 +871,12 @@ namespace BookDownloader
                 }
                 var pm = PriceRx.Match(localWin);
                 if (pm.Success) hit.Price = NormalizePrice(pm);
-                if (OutRx.IsMatch(localWin) || group.Any(c => OutRx.IsMatch(c.Text))) hit.InStock = false;
-                else if (InRx.IsMatch(localWin) || hit.Price.Length > 0) hit.InStock = true;
+                // cardul produsului: insignele („Epuizat”, „În stoc”) stau adesea înaintea linkului, deasupra imaginii
+                var first = group.OrderBy(c => c.Start).First();
+                string card = CardText(html, first, anchors) ?? "";
+                if (OutRx.IsMatch(localWin) || group.Any(c => OutRx.IsMatch(c.Text)) || OutRx.IsMatch(card)) hit.InStock = false;
+                else if (InRx.IsMatch(localWin) || hit.Price.Length > 0 || InRx.IsMatch(card)) hit.InStock = true;
+                if (hit.Price.Length == 0 && card.Length > 0) { var cp = PriceRx.Match(card); if (cp.Success) hit.Price = NormalizePrice(cp); }
                 if (!hits.Any(h => SameUrl(h.Url, hit.Url))) hits.Add(hit);
                 else
                 {
@@ -882,6 +890,46 @@ namespace BookDownloader
 
         // linkuri care doar repetă căutarea sau propun alt termen
         static readonly Regex EchoText = new Regex(@"^(search instead for|did you mean|showing results for|ai vrut sa|cauta in schimb|cautati in schimb|meinten sie|stattdessen suchen|vouliez-vous|rechercher plutot|forse cercavi|quisiste decir|buscar en su lugar)\b");
+
+        static readonly Regex CardOpen = new Regex(@"<(div|li|article|section|tr)\b[^>]*\bclass\s*=\s*[""'][^""']*\b(?:product|item|card)[^""']*[""']", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Textul cardului de produs în care stă linkul: cel mai larg element cu clasă de tip „product/item/card” care conține
+        /// linkul și niciun alt produs. Null dacă pagina nu are carduri recunoscute.
+        /// </summary>
+        static string CardText(string html, Anchor an, List<Anchor> anchors)
+        {
+            int from = Math.Max(0, an.Start - 2500);
+            var ms = CardOpen.Matches(html.Substring(from, an.Start - from));
+            string best = null;
+            for (int k = ms.Count - 1; k >= 0; k--)
+            {
+                int start = from + ms[k].Index;
+                int end = ElementEnd(html, start, ms[k].Groups[1].Value, start + 8000);
+                if (end < 0 || end < an.End) continue;   // închis înaintea linkului (de ex. „product-badges”)
+                bool other = anchors.Any(x => x.Start >= start && x.End <= end && x.Text.Length >= 15 &&
+                                              !string.Equals(x.Href.TrimEnd('/'), an.Href.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+                if (other) break;                         // am ajuns la lista de produse
+                string t = BlockText(html, start, end);
+                if (t.Length > 1500) break;
+                best = t;
+            }
+            return best;
+        }
+
+        /// <summary>Poziția etichetei de închidere a elementului care începe la start (sau -1).</summary>
+        static int ElementEnd(string html, int start, string tag, int limit)
+        {
+            limit = Math.Min(limit, html.Length);
+            var rx = new Regex("<(/?)" + tag + @"\b", RegexOptions.IgnoreCase);
+            int depth = 0;
+            foreach (Match m in rx.Matches(html.Substring(start, limit - start)))
+            {
+                if (m.Groups[1].Value.Length == 0) depth++;
+                else if (--depth == 0) return start + m.Index;
+            }
+            return -1;
+        }
 
         static string BlockText(string html, int start, int end)
         {

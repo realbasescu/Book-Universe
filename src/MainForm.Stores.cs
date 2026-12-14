@@ -188,7 +188,7 @@ namespace BookDownloader
                 new object[] { "Orașul și adresa magazinului…", (Action)SetSelectedStoreCity },
                 null,
                 new object[] { "Deschide magazinele blocate și pe cele de verificat", (Action)(() => OpenStoreResults(NeedsBrowser)) },
-                new object[] { "Deschide toate rezultatele disponibile", (Action)(() => OpenStoreResults(r => r.Available)) },
+                new object[] { "Deschide toate rezultatele disponibile (și cele cu stoc necunoscut)", (Action)(() => OpenStoreResults(r => r.Available || r.StockUnknown)) },
                 new object[] { "Copiază lista (pentru Excel)", (Action)CopyStoreResults });
             storesEmpty = new Label
             {
@@ -446,13 +446,13 @@ namespace BookDownloader
             if (r == null) return 9;
             switch (r.Status)
             {
-                case StoreStatus.Found: return r.Available ? 0 : 1;
-                case StoreStatus.Unverifiable: return 2;
-                case StoreStatus.BrowserOnly: return 3;
-                case StoreStatus.Blocked: return 4;
-                case StoreStatus.NotFound: return 5;
-                case StoreStatus.Error: return 6;
-                default: return 7;
+                case StoreStatus.Found: return r.Available ? 0 : r.StockUnknown ? 1 : 2;
+                case StoreStatus.Unverifiable: return 3;
+                case StoreStatus.BrowserOnly: return 4;
+                case StoreStatus.Blocked: return 5;
+                case StoreStatus.NotFound: return 6;
+                case StoreStatus.Error: return 7;
+                default: return 8;
             }
         }
 
@@ -462,6 +462,7 @@ namespace BookDownloader
             {
                 case StoreStatus.Found:
                     if (r.Available) { c = Theme.Success; return "DISPONIBIL"; }
+                    if (r.StockUnknown) { c = Theme.Hex(0x2DD4BF); return "STOC NECUNOSCUT"; }
                     c = Theme.Warning; return "STOC EPUIZAT";
                 case StoreStatus.NotFound: c = Theme.Muted; return "NU ARE";
                 case StoreStatus.Blocked: c = Theme.Hex(0xFB923C); return "BLOCAT → BROWSER";
@@ -561,9 +562,11 @@ namespace BookDownloader
                     SortStores(3);
                     UpdateStoreSummary(stores.Count, done, sw, true);
                     int avail = lvStores.Items.Cast<ListViewItem>().Count(i => { var r = RowResult(i); return r != null && r.Available; });
+                    int unknownN = lvStores.Items.Cast<ListViewItem>().Count(i => { var r = RowResult(i); return r != null && r.StockUnknown; });
                     bool stopped = cts.IsCancellationRequested;
                     string msg = stopped ? "Verificarea a fost oprită după " + done + " din " + stores.Count + " magazine" + (avail > 0 ? "; disponibilă în " + avail + "." : ".")
                                : avail > 0 ? "Am găsit " + query.Describe() + " în " + avail + (avail == 1 ? " magazin." : " magazine.")
+                               : unknownN > 0 ? "Am găsit " + query.Describe() + " în " + unknownN + (unknownN == 1 ? " magazin" : " magazine") + ", dar pagina nu spune dacă e în stoc: verifică pe site."
                                : "Nu am găsit " + query.Describe() + " în stoc în magazinele care se pot verifica automat.";
                     SetStatus(msg, stopped ? Tone.Info : avail > 0 ? Tone.Success : Tone.Warning);
                     if (!stopped)
@@ -606,12 +609,13 @@ namespace BookDownloader
         void UpdateStoreSummary(int total, int done, Stopwatch sw, bool finished)
         {
             var res = lvStores.Items.Cast<ListViewItem>().Select(RowResult).Where(r => r != null).ToList();
-            int avail = res.Count(r => r.Available), found = res.Count(r => r.Status == StoreStatus.Found);
+            int avail = res.Count(r => r.Available), found = res.Count(r => r.Status == StoreStatus.Found), unknown = res.Count(r => r.StockUnknown);
             int manual = res.Count(r => r.Status == StoreStatus.Unverifiable || r.Status == StoreStatus.BrowserOnly);
             int blocked = res.Count(r => r.Status == StoreStatus.Blocked);
             string t = (finished ? "" : "Verific " + done + " / " + total + " …   ·   ") +
                        "Disponibilă în " + avail + (avail == 1 ? " magazin" : " magazine") +
-                       (found > avail ? "  ·  " + (found - avail) + " fără stoc" : "") +
+                       (unknown > 0 ? "  ·  " + unknown + " cu stoc necunoscut" : "") +
+                       (found - avail - unknown > 0 ? "  ·  " + (found - avail - unknown) + " fără stoc" : "") +
                        "  ·  " + manual + " de verificat manual  ·  " + blocked + " blocate (anti-robot)" +
                        (finished && sw != null ? "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s" : "");
             lblStoresSummary.Text = t;
@@ -676,7 +680,7 @@ namespace BookDownloader
             }
             if (list.Count > 6 && MessageBox.Show(this, "Deschid " + Math.Min(list.Count, 25) + " file în browser?", "Disponibilitate",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            foreach (var r in list.Take(25)) OpenUrl(r.Available && r.Best != null ? r.Best.Url : StoreSearchPage(r));
+            foreach (var r in list.Take(25)) OpenUrl((r.Available || r.StockUnknown) && r.Best != null ? r.Best.Url : StoreSearchPage(r));
         }
 
         void ShowStoreHits()
