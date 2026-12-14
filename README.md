@@ -69,6 +69,34 @@ Installerul nu e semnat digital, așa că la prima rulare Windows SmartScreen po
 
 La pornire, aplicația verifică pe GitHub Releases dacă există o versiune nouă (se poate opri din Setări → Actualizări). Dacă există, în stânga jos apare butonul „Actualizează la vX.Y.Z”. La apăsare, aplicația descarcă installerul, îi verifică hash-ul SHA-256, îl rulează silențios și repornește. Setările, statisticile și lista de magazine rămân neschimbate.
 
+## Android
+
+Aplicația există și pentru telefon (folderul `android/`, Kotlin + Jetpack Compose): Android 8.0 sau mai nou, adică telefoanele din ultimii aproximativ 8 ani (Samsung, Xiaomi/Redmi/POCO, Oppo, Realme, OnePlus, Motorola, Huawei, Pixel etc.). Pe tablete, pliabile și pe orizontală meniul trece în lateral.
+
+**Instalare:** de pe pagina [Releases](../../releases) descarcă `BookDownloader-Android-<versiune>.apk` (release-urile `android-vX.Y.Z`) și deschide-l pe telefon. La prima instalare Android cere permisiunea „Instalează aplicații necunoscute” pentru browser sau managerul de fișiere.
+
+**Ce are:** căutarea de cărți (LibGen, Memory of the World, Randombook, Anna's Archive, Internet Archive, Gutenberg, Open Library, Wikisource), articole după DOI și căutare de articole (Crossref, OpenAlex, CORE, DOAJ; PDF liber → pagina articolului → Sci-Hub → biblioteci), harta librăriilor și anticariatelor, oglinzile de pe open-slum.org, același motor de descărcare (viteze învățate, reluare cu HTTP Range, verificare MD5, verificarea tipului real al fișierului). Fișierele ajung în `Download/Book Downloader`. Descărcările continuă cu ecranul stins (serviciu în prim-plan); pe telefoanele care opresc agresiv aplicațiile din fundal, aplicația arată cum se scoate de la economisirea bateriei. Un DOI sau un titlu se poate trimite din browser: Partajează → Book Downloader.
+
+**Harta offline:** dacă serverele OpenStreetMap nu trimit harta (refuz, „Access blocked”, fără internet), aplicația folosește plăcile incluse în APK (toată România la zoom 7–8, plus zonele vizitate mai de aproape) și le mărește sau le compune pentru celelalte niveluri de zoom; după un refuz, nu mai întreabă serverele OSM timp de 15 minute. Plăcile se scot din cache-ul hărții aplicației Windows cu `python -I android/tools/extract-tiles.py <copie a folderului Cache_Data>`.
+
+**Teme:** Academic, Sci-Hub, Neon, Terminal, **Dark mode** (negru adevărat pentru ecranele OLED, accent albastru) și Automat (Dark mode când telefonul e pe întunecat, Sci-Hub ziua).
+
+**Doar în versiunea Windows:** Disponibilitate (magazinele), căutarea tematică cu traducere, căutarea avansată pe internet, conversia cu Calibre, OCR, scanarea cu Defender, browserul intern pentru paginile cu verificare anti-bot.
+
+**Actualizări:** la pornire aplicația caută pe GitHub cel mai nou release `android-vX.Y.Z`. Dacă există, apare banda „Versiune nouă”: aplicația descarcă APK-ul, îi verifică hash-ul SHA-256, numele pachetului și versiunea, apoi îl instalează (Android cere o confirmare). Release-urile Android sunt marcate „nu cel mai recent”, ca aplicația Windows să-și găsească în continuare versiunile ei.
+
+**Build și publicare** (cu JDK-ul din Android Studio și Android SDK):
+
+```powershell
+cd android; .\gradlew.bat assembleRelease
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android\release-android.ps1 -NotesFile android\notes.md
+```
+
+Versiunea e în `android/version.properties` (`versionName` și `versionCode`, ambele mărite la fiecare release). APK-ul se semnează cu cheia din `android/signing/` (`release.jks` + `keystore.properties`), care **nu e în git**: păstrează o copie de siguranță. Fără aceeași cheie, telefoanele refuză actualizarea și aplicația trebuie dezinstalată și reinstalată. Harta din `android/app/src/main/assets/map/map.html` se generează din cea pentru Windows cu `python android/tools/patch-map.py`.
+
 ## Build
 
 Nu ai nevoie de Visual Studio: compilatorul C# vine cu .NET Framework 4.x din Windows.
