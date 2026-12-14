@@ -23,10 +23,16 @@ namespace BookDownloader
         public string Kind = "";                   // "" (pagină HTML), shopify, openlibrary, archive, gutendex, browser
         public bool Enabled = true;
         public string City = "";                   // orașul (orașele, separate prin virgulă) magazinului fizic; gol = online, toată țara
+        public string Address = "";                // adresa (adresele, separate prin „;”) magazinului fizic, ex. „Str. Zborului 5, Iași”
 
         public List<string> Cities
         {
             get { return (City ?? "").Split(',').Select(c => c.Trim()).Where(c => c.Length > 0).ToList(); }
+        }
+
+        public List<string> Addresses
+        {
+            get { return (Address ?? "").Split(';').Select(a => a.Trim()).Where(a => a.Length > 0).ToList(); }
         }
 
         public string Domain { get { return Http.HostOf(SearchUrl.Replace("{q}", "x").Replace("{q+}", "x").Replace("{q-}", "x")); } }
@@ -145,28 +151,29 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 2;
-        // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei)
+        const int CatalogVersion = 3;
+        // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor
         static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)" };
         public static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores.txt"); } }
 
         static readonly string[] Defaults =
         {
             // ---- anticariate și second-hand, România
-            AntRo + "|PrintreCarti|https://www.printrecarti.ro/?cauta={q}|",
-            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}||Cluj-Napoca",
-            AntRo + "|Anticariat Unu|https://www.anticariat-unu.ro/cautare?keyword={q}|",
-            AntRo + "|Anticariat Logos (Iași)|https://anticariatlogos.ro/index.php?controller=search&s={q}||Iași",
+            // orașele și adresele magazinelor fizice: după Google Maps (decembrie 2026)
+            AntRo + "|PrintreCarti|https://www.printrecarti.ro/?cauta={q}||București|Str. Mașina de Pâine 49-51, București",
+            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}||București, Cluj-Napoca|Str. Doamnei 27-29, București; Bd. Gheorghe Magheru 18, București; Bd. Gheorghe Șincai 1-1A, București; Piața Unirii 25, Cluj-Napoca",
+            AntRo + "|Anticariat Unu|https://www.anticariat-unu.ro/cautare?keyword={q}||București|Str. Academiei 4-6, București",
+            AntRo + "|Anticariat Logos (Iași)|https://anticariatlogos.ro/index.php?controller=search&s={q}||Iași|Str. Zborului 5, Iași",
             AntRo + "|Anticariat Arhaic|https://anticariatarhaic.ro/?s={q}&post_type=product|",
-            AntRo + "|Anticariatonline.ro|https://www.anticariatonline.ro/cautare/{q}|",
-            AntRo + "|Anticariat Ursu (Iași)|https://anticariat-ursu.ro/index.php?route=product/search&search={q}||Iași",
-            AntRo + "|Anticariat.org|https://www.anticariat.org/advanced_search_result.php?keywords={q}|",
-            AntRo + "|Cărți Online (anticariat)|https://www.carti-online.ro/?s={q}&post_type=product|",
-            AntRo + "|Anticariat Albert|https://anticariatalbert.com/search/suggest.json?q={q}&resources%5Btype%5D=product&resources%5Blimit%5D=10|shopify",
+            AntRo + "|Anticariatonline.ro|https://www.anticariatonline.ro/cautare/{q}||Craiova|Str. Bariera Vâlcii 259, Craiova",
+            AntRo + "|Anticariat Ursu (Iași)|https://anticariat-ursu.ro/index.php?route=product/search&search={q}||Iași|Mogoșești, jud. Iași (lângă Iași)",
+            AntRo + "|Anticariat.org|https://www.anticariat.org/advanced_search_result.php?keywords={q}||Sibiu|Str. Andrei Șaguna, Sibiu",
+            AntRo + "|Cărți Online (anticariat)|https://www.carti-online.ro/?s={q}&post_type=product||Sibiu|Str. Andrei Șaguna, Sibiu",
+            AntRo + "|Anticariat Albert|https://anticariatalbert.com/search/suggest.json?q={q}&resources%5Btype%5D=product&resources%5Blimit%5D=10|shopify|Iași|Str. Alexandru Lăpușneanu 11, Iași",
             AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București",
             AntRo + "|Cartea de citit|https://www.carteadecitit.ro/?s={q}&post_type=product|",
-            AntRo + "|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product|",
-            AntRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}|",
+            AntRo + "|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product||București|Str. Academiei 4-6, București (la Anticariat Unu)",
+            AntRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
             AntRo + "|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
             AntRo + "|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
             AntRo + "|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
@@ -255,7 +262,7 @@ namespace BookDownloader
                 string url = p[2];
                 if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
                 var opts = p.Length > 3 ? p[3].ToLowerInvariant() : "";
-                var s = new Store { Category = p[0], Name = p[1], SearchUrl = url, City = p.Length > 4 ? p[4] : "" };
+                var s = new Store { Category = p[0], Name = p[1], SearchUrl = url, City = p.Length > 4 ? p[4] : "", Address = p.Length > 5 ? p[5] : "" };
                 foreach (var o in opts.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     if (o == "off" || o == "oprit") s.Enabled = false;
@@ -269,7 +276,25 @@ namespace BookDownloader
         static string Line(Store s)
         {
             string opts = s.Kind + (s.Enabled ? "" : (s.Kind.Length > 0 ? "," : "") + "off");
-            return s.Category + " | " + s.Name + " | " + s.SearchUrl + " | " + opts + (s.City.Length > 0 ? " | " + s.City : "");
+            string city = (s.City ?? "").Trim(), addr = (s.Address ?? "").Trim();
+            return s.Category + " | " + s.Name + " | " + s.SearchUrl + " | " + opts +
+                   (city.Length > 0 || addr.Length > 0 ? " | " + city : "") + (addr.Length > 0 ? " | " + addr : "");
+        }
+
+        /// <summary>
+        /// La trecerea la o versiune nouă a listei: orașele și adresele implicite (luate de pe Google Maps) completează
+        /// ce lipsește. Orașele scrise de utilizator rămân, doar se adaugă cele noi ale magazinului.
+        /// </summary>
+        static void MergeLocation(Store old, Store d)
+        {
+            if (d.City.Length > 0)
+            {
+                var cities = old.Cities;
+                foreach (var c in d.Cities)
+                    if (!cities.Any(x => StoreSearch.Fold(x) == StoreSearch.Fold(c))) cities.Add(c);
+                old.City = string.Join(", ", cities);
+            }
+            if ((old.Address ?? "").Trim().Length == 0) old.Address = d.Address;
         }
 
         /// <summary>Citește lista; la prima pornire (sau după o versiune nouă a aplicației) adaugă magazinele implicite.</summary>
@@ -292,7 +317,7 @@ namespace BookDownloader
                     {
                         var old = list.FirstOrDefault(x => string.Equals(x.Name, d.Name, StringComparison.OrdinalIgnoreCase));
                         if (old == null) list.Add(d);
-                        else { old.SearchUrl = d.SearchUrl; old.Kind = d.Kind; old.Category = d.Category; if (old.City.Length == 0) old.City = d.City; }
+                        else { old.SearchUrl = d.SearchUrl; old.Kind = d.Kind; old.Category = d.Category; MergeLocation(old, d); }
                     }
                     list.RemoveAll(x => Removed.Contains(x.Name, StringComparer.OrdinalIgnoreCase));
                     Write(list);
@@ -310,8 +335,9 @@ namespace BookDownloader
                 var sb = new StringBuilder();
                 sb.AppendLine("# catalog-version: " + CatalogVersion);
                 sb.AppendLine("# Magazinele în care Book Downloader verifică disponibilitatea unei cărți.");
-                sb.AppendLine("# O linie pe magazin:  Categorie | Nume | URL de căutare | opțiuni | Oraș");
+                sb.AppendLine("# O linie pe magazin:  Categorie | Nume | URL de căutare | opțiuni | Oraș | Adresă");
                 sb.AppendLine("#   Oraș: localitatea magazinului fizic (mai multe, separate prin virgulă); gol = magazin online, livrează în toată țara.");
+                sb.AppendLine("#   Adresă: strada și orașul magazinului fizic (mai multe, separate prin punct și virgulă); se poate lăsa goală.");
                 sb.AppendLine("#   URL: {q} = textul căutat; {q+} = cuvinte unite cu +; {q-} = cuvinte unite cu -.");
                 sb.AppendLine("#   Poți scrie doar adresa site-ului (ex. https://anticariatul-meu.ro/): aplicația îi găsește singură formularul de căutare.");
                 sb.AppendLine("#   Opțiuni: off (dezactivat), browser (doar deschide căutarea în browser), shopify, openlibrary, archive, gutendex.");

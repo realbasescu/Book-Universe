@@ -135,6 +135,8 @@ namespace BookDownloader
         public event EventHandler CheckedChanged;
         readonly ContextMenuStrip menu;
         bool hover, open;
+        int closedAt;          // Environment.TickCount la închiderea meniului
+        bool closedByClick;    // meniul s-a închis la un clic în afara lui (de exemplu chiar pe acest control)
 
         public CheckDropDown(string caption, int width)
         {
@@ -147,7 +149,13 @@ namespace BookDownloader
             TabStop = true;
             menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, ShowCheckMargin = true };
             menu.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
-            menu.Closed += (s, e) => { open = false; Invalidate(); };
+            menu.Closed += (s, e) =>
+            {
+                open = false;
+                closedAt = Environment.TickCount;
+                closedByClick = e.CloseReason == ToolStripDropDownCloseReason.AppClicked;
+                Invalidate();
+            };
         }
 
         public void Add(string key, string text, bool isChecked, string hint = null)
@@ -211,10 +219,19 @@ namespace BookDownloader
             menu.Show(this, new Point(0, Height));
         }
 
-        protected override void OnClick(EventArgs e) { Focus(); if (!open) Open(); base.OnClick(e); }
+        protected override void OnClick(EventArgs e)
+        {
+            Focus();
+            // al doilea clic pe control închide meniul (Windows îl închide deja la apăsarea mouse-ului): nu-l redeschidem
+            bool justClosed = closedByClick && unchecked(Environment.TickCount - closedAt) < 400 && ClientRectangle.Contains(PointToClient(MousePosition));
+            closedByClick = false;
+            if (open) menu.Close(ToolStripDropDownCloseReason.CloseCalled);
+            else if (!justClosed) Open();
+            base.OnClick(e);
+        }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || e.KeyCode == Keys.Down) Open();
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || e.KeyCode == Keys.Down) { if (open) menu.Close(ToolStripDropDownCloseReason.CloseCalled); else Open(); }
             base.OnKeyDown(e);
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }

@@ -27,7 +27,8 @@ $cscArgs = @(
     "/win32icon:$ico",
     "/win32manifest:$(Join-Path $root 'assets\app.manifest')",
     "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
-    "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll"
+    "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll",
+    "/r:System.IO.Compression.dll", "/r:System.Xml.dll", "/r:System.Xml.Linq.dll"
 ) + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "Compilarea a eșuat." }

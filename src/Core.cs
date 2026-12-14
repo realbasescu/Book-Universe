@@ -34,6 +34,7 @@ namespace BookDownloader
         public string GoogleBooksKey = "";    // opțional: cheie Google Books API
         public string WindowBounds = "";      // poziția și mărimea ferestrei la ultima închidere: x,y,lățime,înălțime
         public bool WindowMaximized;          // fereastra era maximizată
+        public string CalibrePath = "";       // opțional: ebook-convert.exe ales de mână (Calibre portabil)
 
         public static string Dir
         {
@@ -87,6 +88,7 @@ namespace BookDownloader
                         else if (k == "GoogleBooksKey") s.GoogleBooksKey = v;
                         else if (k == "WindowBounds") s.WindowBounds = v;
                         else if (k == "WindowMaximized") s.WindowMaximized = v == "1";
+                        else if (k == "CalibrePath") s.CalibrePath = v;
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -147,6 +149,7 @@ namespace BookDownloader
                 sb.AppendLine("GoogleBooksKey=" + GoogleBooksKey);
                 sb.AppendLine("WindowBounds=" + WindowBounds);
                 sb.AppendLine("WindowMaximized=" + (WindowMaximized ? "1" : "0"));
+                sb.AppendLine("CalibrePath=" + CalibrePath);
                 // scriere sigură: întâi într-un fișier temporar, apoi înlocuire (o întrerupere nu lasă setările pe jumătate)
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);

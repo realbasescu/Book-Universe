@@ -25,6 +25,7 @@ namespace BookDownloader
         public string Md5;            // dacă se cunoaște: permite reluarea de pe alt server și verificarea
         public string FileName;
         public bool IsAlternative;
+        public long SizeHint = -1;    // mărimea afișată de sursă (aproximativă), pentru serverele care nu trimit Content-Length
         public Func<DownloadItem, CancellationToken, Task<List<string>>> Resolve;
     }
 
@@ -48,6 +49,10 @@ namespace BookDownloader
         public string Note = "";          // ex. „altă ediție” sau „reluat de pe alt server”
         public long Received;
         public long Total = -1;
+        public long SizeHint = -1;        // mărimea aproximativă știută din căutare, când serverul nu o trimite
+        public bool IsConversion;         // rând de conversie (Convertor), nu de descărcare
+        public string Target = "";        // conversie: formatul final (EPUB, PDF …)
+        public double Percent = -1;       // conversie: 0..100, -1 = necunoscut
         public double Speed;              // octeți/s, măsurat în ultimele secunde
         public int Attempt, AttemptCount;
         public readonly CancellationTokenSource Cts = new CancellationTokenSource();
@@ -87,6 +92,7 @@ namespace BookDownloader
                     case DownloadState.Queued: return "În așteptare";
                     case DownloadState.Resolving: return Detail;
                     case DownloadState.Downloading:
+                        if (IsConversion) return Detail;
                         return "Se descarcă de pe " + CurrentHost + (AttemptCount > 1 ? "  (link " + Attempt + "/" + AttemptCount + ")" : "")
                                + (Note.Length > 0 ? "  · " + Note : "");
                     case DownloadState.Done: return "Terminat" + (Note.Length > 0 ? "  · " + Note : "");
@@ -96,15 +102,75 @@ namespace BookDownloader
             }
         }
 
+        /// <summary>Cât s-a făcut, 0..1; -1 = necunoscut (bara devine animată).</summary>
+        public double Fraction
+        {
+            get
+            {
+                if (State == DownloadState.Done) return 1;
+                if (IsConversion) return Percent >= 0 ? Math.Min(1, Percent / 100) : -1;
+                if (Total > 0) return Math.Min(1, (double)Received / Total);
+                if (SizeHint > 0 && Received > 0) return Math.Min(0.99, (double)Received / SizeHint);
+                return -1;
+            }
+        }
+
+        /// <summary>Procentul e estimat din mărimea afișată de sursă (serverul nu a trimis mărimea exactă).</summary>
+        public bool FractionIsEstimate
+        {
+            get { return !IsConversion && State != DownloadState.Done && Total <= 0 && SizeHint > 0 && Received > 0; }
+        }
+
+        /// <summary>Se lucrează, dar fără un procent: bara animată.</summary>
+        public bool Indeterminate
+        {
+            get
+            {
+                if (State == DownloadState.Downloading) return Fraction < 0;
+                return State == DownloadState.Resolving && IsConversion;
+            }
+        }
+
         public string ProgressText
         {
             get
             {
                 if (State == DownloadState.Done) return "100%";
-                string s = Total > 0 ? (Received * 100 / Total) + "%" : Received > 0 ? FormatSize(Received) : "";
+                double f = Fraction;
+                string s = f >= 0 && (State == DownloadState.Downloading || IsConversion)
+                    ? (FractionIsEstimate ? "~" : "") + (int)(f * 100) + "%"
+                    : !IsConversion && Received > 0 ? FormatSize(Received) : "";
                 if (State == DownloadState.Downloading && Speed > 0) s += (s.Length > 0 ? " · " : "") + ProviderStats.FormatSpeed(Speed);
                 return s;
             }
+        }
+
+        /// <summary>Textul coloanei Mărime: exactă, estimată („~10 MB”) sau cât s-a primit până acum.</summary>
+        public string SizeText
+        {
+            get
+            {
+                if (IsConversion) return FilePath != null && State == DownloadState.Done && File.Exists(FilePath) ? FormatSize(new FileInfo(FilePath).Length) : "";
+                if (State == DownloadState.Done) return FormatSize(Total > 0 ? Total : Received);
+                if (Total > 0) return FormatSize(Total);
+                if (SizeHint > 0) return "~" + FormatSize(SizeHint);
+                return Received > 0 ? FormatSize(Received) : "";
+            }
+        }
+
+        /// <summary>„10 MB”, „785 kB”, „1,2 GB”, „123456” (octeți) → octeți; -1 dacă nu se înțelege.</summary>
+        public static long ParseSize(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return -1;
+            var m = System.Text.RegularExpressions.Regex.Match(text, @"(\d+(?:[.,]\d+)?)\s*([kmgt]i?b|[kmgt]o|bytes?|b|octeți)?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) return -1;
+            double v;
+            if (!double.TryParse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return -1;
+            string u = m.Groups[2].Value.ToLowerInvariant();
+            double mul = u.StartsWith("k") ? 1024 : u.StartsWith("m") ? 1048576 : u.StartsWith("g") ? 1073741824.0 : u.StartsWith("t") ? 1099511627776.0 : 1;
+            long bytes = (long)(v * mul);
+            return bytes >= 1024 ? bytes : -1;
         }
 
         public static string FormatSize(long bytes)
@@ -273,6 +339,7 @@ namespace BookDownloader
         /// <summary>Încearcă toate linkurile unei surse. true = fișierul e descărcat și verificat.</summary>
         static async Task<bool> TrySource(DownloadItem item, DownloadSource src, List<string> errors, CancellationToken ct)
         {
+            item.SizeHint = src.SizeHint;
             SetStatus(item, src.IsAlternative ? "Caut linkuri pentru alt fișier al cărții…" : "Caut linkurile de descărcare…");
             List<string> urls;
             try { urls = await src.Resolve(item, ct).ConfigureAwait(false); }

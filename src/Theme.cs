@@ -384,6 +384,7 @@ namespace BookDownloader
         public string Glyph { get { return glyph; } set { glyph = value; Fit(); Invalidate(); } }
 
         public int ExtraWidth;
+        public Color TextColor = Color.Empty;   // culoare proprie pentru textul butoanelor Ghost/Secondary (ex. „Salvată” în verde)
 
         public void Fit()
         {
@@ -420,7 +421,7 @@ namespace BookDownloader
                         break;
                     case ButtonKind.Ghost:
                         if (hover && Enabled) using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
-                        fg = Color.FromArgb((int)(255 * alpha), hover ? Theme.Accent : Theme.TextSoft);
+                        fg = Color.FromArgb((int)(255 * alpha), !TextColor.IsEmpty ? TextColor : hover ? Theme.Accent : Theme.TextSoft);
                         break;
                     default:
                         Color fill = down ? Theme.Hover : hover ? Theme.Mix(Theme.Surface2, Theme.Hover, 0.6f) : Theme.Surface2;

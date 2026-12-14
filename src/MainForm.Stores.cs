@@ -170,7 +170,7 @@ namespace BookDownloader
                 new object[] { "Deschide pagina de căutare a magazinului", (Action)(() => OpenSelectedStore(true)) },
                 new object[] { "Arată toate potrivirile", (Action)ShowStoreHits },
                 null,
-                new object[] { "Setează orașul magazinului…", (Action)SetSelectedStoreCity },
+                new object[] { "Orașul și adresa magazinului…", (Action)SetSelectedStoreCity },
                 null,
                 new object[] { "Deschide magazinele blocate și pe cele de verificat", (Action)(() => OpenStoreResults(NeedsBrowser)) },
                 new object[] { "Deschide toate rezultatele disponibile", (Action)(() => OpenStoreResults(r => r.Available)) },
@@ -258,6 +258,7 @@ namespace BookDownloader
         {
             var local = Catalog().Where(s => s.Enabled && StoreCatalog.LocalCategories.Contains(s.Category)).ToList();
             var perCity = new Dictionary<string, int>();
+            var storesIn = new Dictionary<string, List<string>>();   // orașul → „Magazin — adresa” (pentru indiciul de pe rând)
             int online = 0;
             foreach (var s in local)
             {
@@ -268,6 +269,12 @@ namespace BookDownloader
                     int n;
                     perCity.TryGetValue(c, out n);
                     perCity[c] = n + 1;
+                    List<string> names;
+                    if (!storesIn.TryGetValue(c, out names)) storesIn[c] = names = new List<string>();
+                    string fc = StoreSearch.Fold(c);
+                    var here = s.Addresses.Where(a => StoreSearch.Fold(a).Contains(fc)).ToList();
+                    if (here.Count == 0 && cs.Count == 1) here = s.Addresses;
+                    names.Add(s.Name + (here.Count > 0 ? " — " + string.Join("; ", here) : ""));
                 }
             }
             var chosen = new HashSet<string>(ChosenCities().Select(StoreSearch.Fold));
@@ -281,8 +288,9 @@ namespace BookDownloader
                 };
                 var tree = new TreeView
                 {
-                    Dock = DockStyle.Fill, CheckBoxes = true, BackColor = Theme.Surface, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = Theme.UI,
-                    ItemHeight = S(26), ShowLines = false, ShowRootLines = true, FullRowSelect = true, HideSelection = true, Indent = S(18)
+                    Dock = DockStyle.Fill, CheckBoxes = true, BackColor = Theme.Surface, ForeColor = Theme.Text, BorderStyle = BorderStyle.None, Font = Theme.UIBold,
+                    ItemHeight = S(26), ShowLines = false, ShowRootLines = true, FullRowSelect = true, HideSelection = true, Indent = S(18),
+                    ShowNodeToolTips = true
                 };
                 Theme.DarkScrollbars(tree);
                 var regions = Locations.Regions.Select(r => r.Key).Concat(new[] { Locations.Other }).ToList();
@@ -291,13 +299,17 @@ namespace BookDownloader
                     var cities = perCity.Keys.Where(c => Locations.RegionOf(c) == reg).OrderBy(c => c).ToList();
                     if (cities.Count == 0) continue;
                     int total = cities.Sum(c => perCity[c]);
-                    var rn = new TreeNode(reg + "   (" + total + (total == 1 ? " magazin)" : " magazine)")) { NodeFont = Theme.UIBold };
+                    var rn = new TreeNode(reg + "   (" + total + (total == 1 ? " magazin)" : " magazine)")) { NodeFont = Theme.UIBold };   // fontul arborelui e cel îngroșat: altfel Windows taie textul regiunii
                     foreach (var c in cities)
-                        rn.Nodes.Add(new TreeNode(c + "   (" + perCity[c] + ")") { Tag = c, Checked = chosen.Contains(StoreSearch.Fold(c)) });
+                        rn.Nodes.Add(new TreeNode(c + "   (" + perCity[c] + ")")
+                        {
+                            Tag = c, Checked = chosen.Contains(StoreSearch.Fold(c)), NodeFont = Theme.UI,
+                            ToolTipText = string.Join("\n", storesIn[c].OrderBy(x => x))
+                        });
                     rn.Checked = rn.Nodes.Cast<TreeNode>().All(n => n.Checked);
                     tree.Nodes.Add(rn);
                 }
-                if (tree.Nodes.Count == 0) tree.Nodes.Add(new TreeNode("Niciun magazin din listă nu are orașul completat."));
+                if (tree.Nodes.Count == 0) tree.Nodes.Add(new TreeNode("Niciun magazin din listă nu are orașul completat.") { NodeFont = Theme.UI });
                 tree.ExpandAll();
                 bool syncing = false;
                 tree.AfterCheck += (s, e) =>
@@ -309,12 +321,12 @@ namespace BookDownloader
                     syncing = false;
                 };
 
-                var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(150), BackColor = Theme.Bg, Padding = new Padding(0, S(12), 0, 0) };
+                var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(170), BackColor = Theme.Bg, Padding = new Padding(0, S(12), 0, 0) };
                 var tOnline = new ToggleSwitch("Include și magazinele online, cu livrare în toată țara (" + online + ")") { Dock = DockStyle.Top, Checked = settings.StoreIncludeOnline };
                 var note = new Label
                 {
-                    Dock = DockStyle.Top, Height = S(46), ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Bg, UseMnemonic = false,
-                    Text = "Apar doar orașele magazinelor din listă. Orașul unui magazin se setează din clic-dreapta pe rândul lui din rezultate → „Setează orașul magazinului…”."
+                    Dock = DockStyle.Top, Height = S(66), ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Bg, UseMnemonic = false,
+                    Text = "Apar doar orașele magazinelor din listă; ține mouse-ul pe un oraș ca să vezi magazinele și adresele lor. Orașul și adresa se schimbă din clic-dreapta pe rândul magazinului → „Orașul și adresa magazinului…” sau din „Editează lista de magazine”."
                 };
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(44), FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg, Padding = new Padding(0, S(8), 0, 0) };
                 var ok = new NeonButton("Aplică", null, ButtonKind.Primary) { Margin = new Padding(0) };
@@ -345,11 +357,15 @@ namespace BookDownloader
             var r = SelectedStoreResults().FirstOrDefault();
             if (r == null) return;
             var store = r.Store;
-            using (var f = new Form { Text = "Orașul magazinului", Size = new Size(S(460), S(230)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(16)) })
+            using (var f = new Form { Text = "Orașul și adresa magazinului", Size = new Size(S(520), S(330)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(16)) })
             {
                 f.HandleCreated += (s, e) => Theme.DarkTitleBar(f);
                 var lbl = new Label { Dock = DockStyle.Top, Height = S(46), BackColor = Theme.Bg, ForeColor = Theme.TextSoft, UseMnemonic = false,
                     Text = "Orașul (orașele, separate prin virgulă) în care „" + store.Name + "” are magazin fizic.\nLasă gol pentru un magazin doar online." };
+                var lblAddr = new Label { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Bg, ForeColor = Theme.TextSoft, UseMnemonic = false, TextAlign = ContentAlignment.BottomLeft,
+                    Text = "Adresa (mai multe, separate prin punct și virgulă) — opțional:" };
+                var addr = new InputBox(null, false) { Dock = DockStyle.Top, Height = S(38) };
+                addr.Text = store.Address ?? "";
                 var box = new InputBox(null, false) { Dock = DockStyle.Top, Height = S(38) };
                 box.Text = store.City ?? "";
                 box.Box.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
@@ -363,11 +379,14 @@ namespace BookDownloader
                 var cancel = new NeonButton("Anulează", null, ButtonKind.Secondary);
                 cancel.Click += (s, e) => f.Close();
                 buttons.Controls.AddRange(new Control[] { ok, cancel });
-                Stack(f, lbl, Gap(DockStyle.Top, 6), box, buttons);
+                Stack(f, lbl, Gap(DockStyle.Top, 6), box, Gap(DockStyle.Top, 6), lblAddr, Gap(DockStyle.Top, 4), addr, buttons);
                 f.CancelButton = cancel;
-                box.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; f.Close(); } };
+                KeyEventHandler enter = (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; f.DialogResult = DialogResult.OK; f.Close(); } };
+                box.Box.KeyDown += enter;
+                addr.Box.KeyDown += enter;
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                store.City = string.Join(", ", box.Text.Split(',').Select(c => Locations.Canonical(c)).Where(c => c.Length > 0));
+                store.City = string.Join(", ", box.Text.Replace("|", " ").Split(',').Select(c => Locations.Canonical(c)).Where(c => c.Length > 0));
+                store.Address = string.Join("; ", addr.Text.Replace("|", " ").Split(';').Select(a => a.Trim()).Where(a => a.Length > 0));
             }
             try
             {
@@ -378,7 +397,7 @@ namespace BookDownloader
                     if (rr != null && rr.Store == store) { it.SubItems[1].Text = CityText(store); lvStores.Invalidate(it.Bounds); }
                 }
                 UpdateLocationButton();
-                SetStatus("Orașul pentru „" + store.Name + "”: " + (store.City.Length > 0 ? store.City : "doar online") + ".");
+                SetStatus("„" + store.Name + "”: " + (store.City.Length > 0 ? store.City : "doar online") + (store.Address.Length > 0 ? "  ·  " + store.Address : "") + ".");
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lista de magazine"); }
         }
@@ -634,6 +653,7 @@ namespace BookDownloader
             if (r == null) return;
             var lines = new List<string>();
             lines.Add(r.Store.Name + "  (" + CatName(r.Store.Category) + (r.Store.City.Length > 0 ? ", " + r.Store.City : "") + ")  —  căutare: " + lastStoreQuery.Describe());
+            if (r.Store.Addresses.Count > 0) lines.Add("Adresă: " + string.Join("; ", r.Store.Addresses));
             lines.Add("Pagina de căutare: " + StoreSearchPage(r));
             if (r.Message.Length > 0) lines.Add("Notă: " + r.Message);
             lines.Add("");
@@ -684,7 +704,7 @@ namespace BookDownloader
                 Catalog();
                 if (!File.Exists(StoreCatalog.FilePath)) StoreCatalog.Write(Catalog());
                 Process.Start("notepad.exe", "\"" + StoreCatalog.FilePath + "\"");
-                SetStatus("Format: Categorie | Nume | URL de căutare cu {q} (sau doar adresa site-ului) | opțiuni | Oraș. După salvare apasă „Reîncarcă lista”.");
+                SetStatus("Format: Categorie | Nume | URL de căutare cu {q} (sau doar adresa site-ului) | opțiuni | Oraș | Adresă. După salvare apasă „Reîncarcă lista”.");
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lista de magazine"); }
         }

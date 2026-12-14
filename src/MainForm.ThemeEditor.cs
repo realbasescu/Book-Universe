@@ -330,27 +330,66 @@ namespace BookDownloader
                 Dock = DockStyle.Top, Height = S(40), ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Surface, UseMnemonic = false,
                 Text = "Google Books și OpenAlex au o limită zilnică de interogări fără cheie, comună pentru toți utilizatorii. Cu o cheie gratuită, proprie, căutarea tematică nu mai e limitată."
             };
-            Func<string, string, string, Action<string>, Panel> keyRow = (cap, value, url, save) =>
+            var tips = new ToolTip();
+            // „Obține o cheie” doar cât câmpul e gol; cu o cheie scrisă: butonul ochi (arată/ascunde) și „Salvează” → „Salvată”
+            Func<string, Func<string>, string, Action<string>, Panel> keyRow = (cap, current, url, save) =>
             {
                 var r = new Panel { Dock = DockStyle.Top, Height = S(44), BackColor = Theme.Surface, Padding = new Padding(0, S(4), 0, S(4)) };
                 var l = new Label { Text = cap, Dock = DockStyle.Left, Width = S(130), ForeColor = Theme.TextSoft, BackColor = Theme.Surface, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
                 var box = new InputBox(null, false) { Dock = DockStyle.Fill };
-                box.Text = value ?? "";
+                box.Text = current() ?? "";
                 box.Box.UseSystemPasswordChar = true;
                 Theme.Cue(box.Box, "lipește cheia aici");
-                // se salvează imediat ce cheia e lipită sau scrisă, nu doar la ieșirea din câmp
-                box.Box.TextChanged += (s, e) => save(box.Text.Trim());
                 var get = new NeonButton("Obține o cheie", GOpen, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(34) };
                 get.Click += (s, e) => OpenUrl(url);
-                Stack(r, l, get, Gap(DockStyle.Right, 8), box);
+                var eye = new NeonButton("", GEye, ButtonKind.Ghost) { Dock = DockStyle.Right, Height = S(34) };
+                tips.SetToolTip(eye, "Arată cheia");
+                var saveBtn = new NeonButton("Salvează", GSave, ButtonKind.Primary) { Dock = DockStyle.Right, Height = S(34) };
+                Action update = () =>
+                {
+                    string t = box.Text.Trim(), saved = current() ?? "";
+                    bool has = t.Length > 0, dirty = t != saved;
+                    get.Visible = !has;
+                    eye.Visible = has;
+                    saveBtn.Visible = has || dirty;   // câmp golit: „Salvează” confirmă ștergerea cheii
+                    saveBtn.Kind = dirty ? ButtonKind.Primary : ButtonKind.Ghost;
+                    saveBtn.Font = dirty ? Theme.UIBold : Theme.UI;
+                    saveBtn.Text = dirty ? (has ? "Salvează" : "Șterge cheia") : "Salvată";
+                    saveBtn.Glyph = dirty ? (has ? GSave : GClear) : GCheck;
+                    saveBtn.TextColor = dirty ? Color.Empty : Theme.Success;
+                    saveBtn.Cursor = dirty ? Cursors.Hand : Cursors.Default;
+                    saveBtn.Fit();
+                    saveBtn.Invalidate();
+                };
+                Action commit = () =>
+                {
+                    string t = box.Text.Trim();
+                    if (t == (current() ?? "")) return;
+                    save(t);
+                    if (box.Text != t) box.Text = t;
+                    update();
+                    SetStatus(t.Length > 0 ? "Cheia " + cap + " a fost salvată." : "Cheia " + cap + " a fost ștearsă.");
+                };
+                saveBtn.Click += (s, e) => commit();
+                eye.Click += (s, e) =>
+                {
+                    bool show = box.Box.UseSystemPasswordChar;
+                    box.Box.UseSystemPasswordChar = !show;
+                    eye.Glyph = show ? GEyeOff : GEye;
+                    tips.SetToolTip(eye, show ? "Ascunde cheia" : "Arată cheia");
+                };
+                box.Box.TextChanged += (s, e) => update();
+                box.Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; commit(); } };
+                Stack(r, l, get, saveBtn, Gap(DockStyle.Right, 6), eye, Gap(DockStyle.Right, 8), box);
+                update();
                 return r;
             };
-            var gb = keyRow("Google Books", settings.GoogleBooksKey, "https://console.cloud.google.com/apis/library/books.googleapis.com", v =>
+            var gb = keyRow("Google Books", () => settings.GoogleBooksKey, "https://console.cloud.google.com/apis/library/books.googleapis.com", v =>
             {
                 settings.GoogleBooksKey = Discovery.GoogleBooksKey = v;
                 settings.Save();
             });
-            var oa = keyRow("OpenAlex", settings.OpenAlexKey, "https://openalex.org/settings/api", v =>
+            var oa = keyRow("OpenAlex", () => settings.OpenAlexKey, "https://openalex.org/settings/api", v =>
             {
                 settings.OpenAlexKey = Discovery.OpenAlexKey = v;
                 settings.Save();

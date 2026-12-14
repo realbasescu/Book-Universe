@@ -24,6 +24,7 @@ namespace BookDownloader
         static int S(int v) { return Theme.S(v); }
 
         const string GPalette = "", GShop = "", GStore = "", GLog = "", GSpeed = "";
+        const string GConvert = "", GEye = "", GEyeOff = "", GSave = "";
 
         Panel content;
         Panel pageBooks, pageStores, pageArticles, pageDownloads, pageMirrors, pageSettings;
@@ -127,6 +128,7 @@ namespace BookDownloader
             DownloadManager.VerifyMd5 = settings.VerifyMd5;
             Discovery.GoogleBooksKey = settings.GoogleBooksKey ?? "";
             Discovery.OpenAlexKey = settings.OpenAlexKey ?? "";
+            Converter.CalibreOverride = settings.CalibrePath ?? "";
             DownloadManager.SwitchSlow = settings.SwitchSlowProviders;
             DownloadManager.Finished += item => BeginInvokeSafe(() => OnDownloadFinished(item));
             ProviderStats.Updated += () => BeginInvokeSafe(ScheduleProviderRefresh);
@@ -665,6 +667,7 @@ namespace BookDownloader
                 case "Open Library": case "Google Books": case "Crossref": return Theme.Hex(0xC084FC);
                 case "Europeana": return Theme.Hex(0xFACC15);
                 case "Web": return Theme.Hex(0xFB923C);
+                case "Convertor": return Theme.Hex(0x2DD4BF);
                 case "CORE": case "DOAJ": case "OpenAlex": return Theme.Success;
                 default: return Theme.Accent;
             }
@@ -1131,6 +1134,7 @@ namespace BookDownloader
                 Md5 = b.HasMd5 ? b.Id.ToLowerInvariant() : null,
                 FileName = b.SuggestedFileName(),
                 IsAlternative = alternative,
+                SizeHint = DownloadItem.ParseSize(b.FileSize),
                 Resolve = async (it, ct) =>
                 {
                     var links = await Sources.ResolveAll(b, ct).ConfigureAwait(false);
@@ -1414,6 +1418,8 @@ namespace BookDownloader
             bOpen.Click += (s, e) => OpenSelectedFile();
             var bFolder = new NeonButton("Deschide folderul", GFolder, ButtonKind.Secondary);
             bFolder.Click += (s, e) => OpenFolder();
+            var bConvert = new NeonButton("Convertește", GConvert, ButtonKind.Secondary);
+            bConvert.Click += (s, e) => ConvertSelected();
             var bManual = new NeonButton("Descarcă manual din browser", GOpen, ButtonKind.Secondary);
             bManual.Click += (s, e) => { foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5)) OpenUrl(d.BrowserFallback); };
             var bCancel = new NeonButton("Anulează", GCancel, ButtonKind.Danger);
@@ -1427,17 +1433,23 @@ namespace BookDownloader
                     if (((DownloadItem)it.Tag).Finished) lvDownloads.Items.Remove(it);
                 UpdateDownloadsBadge();
             };
-            toolbar.Controls.AddRange(new Control[] { bOpen, bFolder, bManual, bLog, bCancel, bClear });
+            toolbar.Controls.AddRange(new Control[] { bOpen, bFolder, bConvert, bManual, bLog, bCancel, bClear });
+            // într-o fereastră îngustă butoanele trec pe rândul următor, nu ies din pagină
+            toolbar.WrapContents = true;
+            toolbar.AutoSize = true;
+            toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            foreach (Control c in toolbar.Controls) c.Margin = new Padding(0, 0, S(8), S(6));
 
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             lvDownloads = new DarkListView { FillColumn = 0 };
-            foreach (var c in new object[] { "Fișier", 300, "Sursă", 95, "Mărime", 85, "Progres", 170, "Stare", 250 })
+            foreach (var c in new object[] { "Fișier", 300, "Sursă", 95, "Mărime", 85, "Progres", 230, "Stare", 250 })
                 if (c is string) lvDownloads.Columns.Add((string)c); else lvDownloads.Columns[lvDownloads.Columns.Count - 1].Width = S((int)c);
             lvDownloads.CustomCell = DrawDownloadCell;
             lvDownloads.DoubleClick += (s, e) => OpenSelectedFile();
             lvDownloads.ContextMenuStrip = DarkMenu(
                 new object[] { "Deschide fișierul", (Action)OpenSelectedFile },
                 new object[] { "Arată în folder", (Action)OpenFolder },
+                new object[] { "Convertește în alt format…", (Action)ConvertSelected },
                 new object[] { "Descarcă manual din browser", (Action)(() => { foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5)) OpenUrl(d.BrowserFallback); }) },
                 new object[] { "Jurnalul descărcării (linkuri încercate, viteze)", (Action)ShowDownloadLog },
                 null,
@@ -1449,6 +1461,19 @@ namespace BookDownloader
             };
             Stack(listCard, downloadsEmpty, lvDownloads);
             lvDownloads.Visible = false;
+
+            // animația barelor fără procent (server care nu spune mărimea fișierului, conversie la început)
+            var anim = new System.Windows.Forms.Timer { Interval = 40 };
+            anim.Tick += (s, e) =>
+            {
+                if (!lvDownloads.Visible || !lvDownloads.IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+                foreach (ListViewItem it in lvDownloads.Items)
+                {
+                    var d = it.Tag as DownloadItem;
+                    if (d != null && d.Indeterminate) lvDownloads.Invalidate(it.SubItems[3].Bounds);
+                }
+            };
+            anim.Start();
 
             Stack(page, header, toolbar, Gap(DockStyle.Top, 14), listCard);
             return page;
@@ -1462,12 +1487,35 @@ namespace BookDownloader
             if (e.ColumnIndex == 3)
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                float frac = d.State == DownloadState.Done ? 1f : d.Total > 0 ? Math.Min(1f, (float)d.Received / d.Total) : (d.State == DownloadState.Downloading ? 0.08f : 0f);
-                var track = new RectangleF(e.Bounds.X + S(10), e.Bounds.Y + (e.Bounds.Height - S(6)) / 2f, Math.Max(10, e.Bounds.Width - S(70)), S(6));
-                using (var path = Theme.Round(track, S(3))) using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
-                if (frac > 0)
+                string txt = d.ProgressText;
+                if (txt.Length == 0 && d.State == DownloadState.Failed) txt = "—";
+                // textul primește cât îi trebuie; bara ia restul (cu viteza, textul nu mai e tăiat)
+                int pad = S(10), gap = S(8);
+                int tw = txt.Length > 0 ? TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width : 0;
+                if (txt.Length > 0 && e.Bounds.Width - 2 * pad - gap - tw < S(44) && txt.Contains(" · "))
                 {
-                    var fill = new RectangleF(track.X, track.Y, Math.Max(track.Height, track.Width * frac), track.Height);
+                    txt = txt.Substring(0, txt.IndexOf(" · "));   // coloană îngustă: fără viteză
+                    tw = TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width;
+                }
+                float trackW = Math.Max(S(20), e.Bounds.Width - 2 * pad - (tw > 0 ? tw + gap : 0));
+                var track = new RectangleF(e.Bounds.X + pad, e.Bounds.Y + (e.Bounds.Height - S(6)) / 2f, trackW, S(6));
+                using (var path = Theme.Round(track, S(3))) using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, Theme.Border, 0.5f))) g.FillPath(b, path);
+                double frac = d.Fraction;
+                if (d.Indeterminate)
+                {
+                    // fără mărimea fișierului: un segment care alunecă de-a lungul barei
+                    float seg = track.Width * 0.3f;
+                    float t = (Environment.TickCount % 1400) / 1400f;
+                    float x = track.X - seg + (track.Width + seg) * t;
+                    var clip = g.Clip;
+                    g.SetClip(track);
+                    var r = new RectangleF(x, track.Y, seg, track.Height);
+                    using (var path = Theme.Round(r, S(3))) using (var b = Theme.AccentBrush(track, 1f)) g.FillPath(b, path);
+                    g.Clip = clip;
+                }
+                else if (frac > 0)
+                {
+                    var fill = new RectangleF(track.X, track.Y, Math.Max(track.Height, track.Width * (float)frac), track.Height);
                     using (var path = Theme.Round(fill, S(3)))
                     {
                         Brush b = d.State == DownloadState.Done ? new SolidBrush(Theme.Success)
@@ -1477,10 +1525,9 @@ namespace BookDownloader
                         using (b) g.FillPath(b, path);
                     }
                 }
-                string txt = d.ProgressText;
-                if (txt.Length == 0 && d.State == DownloadState.Failed) txt = "—";
-                TextRenderer.DrawText(g, txt, Theme.SmallBold, new Rectangle((int)track.Right + S(8), e.Bounds.Y, S(60), e.Bounds.Height), Theme.TextSoft,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                if (txt.Length > 0)
+                    TextRenderer.DrawText(g, txt, Theme.SmallBold, new Rectangle((int)track.Right + gap, e.Bounds.Y, tw + S(4), e.Bounds.Height), Theme.TextSoft,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
                 return true;
             }
             if (e.ColumnIndex == 4)
@@ -1518,13 +1565,19 @@ namespace BookDownloader
 
         void AddDownload(DownloadItem item)
         {
+            AddDownloadRow(item);
+            DownloadManager.Enqueue(item);
+        }
+
+        /// <summary>Un rând nou în lista din Descărcări (descărcare sau conversie), actualizat la fiecare schimbare.</summary>
+        void AddDownloadRow(DownloadItem item)
+        {
             var lvi = new ListViewItem(new[] { item.Name, item.Source, "", "", item.StateText }) { Tag = item };
             item.Tag = lvi;
             lvDownloads.Items.Insert(0, lvi);
             lvDownloads.Visible = true;
             downloadsEmpty.Visible = false;
             item.Changed += d => BeginInvokeSafe(() => RefreshDownloadRow(d));
-            DownloadManager.Enqueue(item);
             UpdateDownloadsBadge();
         }
 
@@ -1533,7 +1586,7 @@ namespace BookDownloader
             var lvi = d.Tag as ListViewItem;
             if (lvi == null || lvi.ListView == null) return;
             lvi.SubItems[0].Text = d.FilePath != null ? Path.GetFileName(d.FilePath) : d.Name;
-            lvi.SubItems[2].Text = d.Total > 0 ? DownloadItem.FormatSize(d.Total) : (d.State == DownloadState.Done ? DownloadItem.FormatSize(d.Received) : "");
+            lvi.SubItems[2].Text = d.SizeText;
             lvi.SubItems[3].Text = d.ProgressText;
             lvi.SubItems[4].Text = d.StateText;
             lvDownloads.Invalidate(lvi.Bounds);
