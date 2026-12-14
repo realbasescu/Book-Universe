@@ -151,9 +151,11 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 4;
-        // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor
-        static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)" };
+        const int CatalogVersion = 5;
+        // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor;
+        // versiunea 5: scoase Bookhub (blog cultural, nu librărie) și căutarea Google (o face butonul „Caută pe Google”)
+        static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)",
+                                             "Bookhub", "Google: „anticariat”" };
         public static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores.txt"); } }
 
         static readonly string[] Defaults =
@@ -177,7 +179,6 @@ namespace BookDownloader
             AntRo + "|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
             AntRo + "|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
             AntRo + "|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
-            AntRo + "|Google: „anticariat”|https://www.google.com/search?q=%22{q}%22+anticariat|browser",
             // ---- librării, România
             LibRo + "|Libris|https://www.libris.ro/search?q={q}|",
             LibRo + "|Cărturești|https://carturesti.ro/product/search/{q}|",
@@ -195,7 +196,6 @@ namespace BookDownloader
             LibRo + "|CLB|https://www.clb.ro/cauta/{q}|",
             LibRo + "|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",
             LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product||București|Bd. Regina Elisabeta 16, București",
-            LibRo + "|Bookhub|https://www.bookhub.ro/?s={q}&post_type=product|",
             LibRo + "|Librăriile Humanitas|https://www.libhumanitas.ro/cautare?q={q}|",
             LibRo + "|Paideia|https://www.paideia.ro/en/search?search_query={q}&controller=search||București",
             LibRo + "|Cartier (Chișinău)|https://www.cartier.md/?s={q}&post_type=product||Chișinău",

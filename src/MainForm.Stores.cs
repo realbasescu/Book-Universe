@@ -114,6 +114,9 @@ namespace BookDownloader
             ddStoreCities = new CheckDropDown("Locație", 190)
             {
                 ClearText = "Toată țara (fără filtru)",
+                Columns = 2,
+                GroupOf = Locations.RegionOf,
+                GroupOrder = Locations.Regions.Select(r => r.Key).Concat(new[] { Locations.Other }).ToList(),
                 EmptyText = "Locația se aplică doar magazinelor din România: bifează la Categorii anticariatele, librăriile sau editurile RO.",
                 Summary = d => LocationSummary()
             };
@@ -334,7 +337,8 @@ namespace BookDownloader
             if (!LocalCategoryChecked) return "nu se aplică";
             var cities = EffectiveCities();
             if (cities.Count == 0) return "Toată țara";
-            string t = cities.Count == 1 ? cities[0] : cities.Count + " orașe";
+            int all = ddStoreCities.Options.Count(o => !o.Separate);
+            string t = cities.Count == 1 ? cities[0] : cities.Count == all ? "Toate orașele" : cities.Count + " orașe";
             var onl = ddStoreCities.Options.FirstOrDefault(o => o.Key == OnlineKey);
             return t + (onl != null && onl.Checked ? " + online" : "");
         }
