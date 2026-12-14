@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -20,6 +21,8 @@ namespace BookDownloader
     public class MapView : Panel
     {
         const string Host = "map.bookdownloader";
+        static readonly System.Text.RegularExpressions.Regex TileUrl =
+            new System.Text.RegularExpressions.Regex(@"^https://tile\.openstreetmap\.org/(\d+)/(\d+)/(\d+)\.png");
         public event Action<Dictionary<string, object>> Message;
         public event Action<string> OpenExternal;
         public bool Ready { get; private set; }
@@ -102,6 +105,11 @@ namespace BookDownloader
                 try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
                 catch (WebView2RuntimeNotFoundException ex) { throw new WebView2RuntimeMissing(ex.Message); }
 
+                // o singură dată: plăcile păstrate de browserul hărții în versiunile vechi devin harta offline
+                // (înainte să pornească browserul, care își blochează fișierele de cache)
+                string oldCache = Path.Combine(LocalDir, "WebView2", "EBWebView", "Default", "Cache", "Cache_Data");
+                await Task.Run(() => TileStore.ImportBrowserCache(oldCache));
+
                 var wv = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Bg };
                 browser = wv;
                 Controls.Add(wv);
@@ -117,6 +125,25 @@ namespace BookDownloader
                 c.Settings.IsGeneralAutofillEnabled = false;
                 c.Settings.IsPasswordAutosaveEnabled = false;
                 c.SetVirtualHostNameToFolderMapping(Host, dir, CoreWebView2HostResourceAccessKind.Allow);
+                // plăcile hărții le cere aplicația (TileStore): User-Agent cu numele aplicației, cache, hartă offline
+                c.AddWebResourceRequestedFilter("https://tile.openstreetmap.org/*", CoreWebView2WebResourceContext.Image);
+                c.WebResourceRequested += async (s, e) =>
+                {
+                    var tm = TileUrl.Match(e.Request.Uri);
+                    if (!tm.Success) return;
+                    var deferral = e.GetDeferral();
+                    try
+                    {
+                        byte[] png = await TileStore.Get(int.Parse(tm.Groups[1].Value), int.Parse(tm.Groups[2].Value), int.Parse(tm.Groups[3].Value));
+                        e.Response = png != null
+                            ? env.CreateWebResourceResponse(new MemoryStream(png), 200, "OK", "Content-Type: image/png\r\nAccess-Control-Allow-Origin: *")
+                            : env.CreateWebResourceResponse(null, 404, "Not Found", "");
+                        if (TileStore.TakeOfflineNotice())
+                            Post(new Dictionary<string, object> { { "type", "toast" }, { "ms", 9000 }, { "text", "Serverele OpenStreetMap nu trimit acum harta: folosesc hărțile salvate (offline)." } });
+                    }
+                    catch { }
+                    finally { deferral.Complete(); }
+                };
                 c.NewWindowRequested += (s, e) => { e.Handled = true; External(e.Uri); };
                 c.NavigationStarting += (s, e) =>
                 {

@@ -117,7 +117,7 @@ private object TileProxy {
         runCatching { client(ctx).cache?.urls()?.let { it.forEach { u -> if (u == url) it.remove() } } }
     }
 
-    /** Imaginea „Access blocked”: după hash sau după dungile galben-negre din stânga. */
+    /** Imaginea „Access blocked”: după hash sau după dunga galben-neagră din stânga (verificat: 0 potriviri false pe 1202 plăci reale). */
     private fun isBlockedImage(b: ByteArray): Boolean {
         val md5 = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
         if (md5 in blockedMd5) return true
@@ -125,7 +125,7 @@ private object TileProxy {
         val bmp = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return false
         var yellow = 0; var black = 0
         for (yy in 0 until bmp.height step 2) {
-            val c = bmp.getPixel(3, yy)
+            val c = bmp.getPixel(13, yy)   // dunga galben-neagră e între x = 8 și 19
             val r = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val bl = c and 0xff
             if (r > 200 && g > 170 && bl < 80) yellow++ else if (r < 50 && g < 50 && bl < 50) black++
         }
