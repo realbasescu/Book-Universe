@@ -78,6 +78,7 @@ namespace BookDownloader
         ToggleSwitch chkAutoMirrors, chkBrowserFallback, chkVerifyMd5, chkSwitchSlow;
         NumericUpDown numParallel;
         DarkCombo cmbTheme;
+        NeonButton btnCustomTheme, btnDeleteTheme, btnNewTheme;
 
         // Actualizări
         Panel updateRow;
@@ -1453,6 +1454,41 @@ namespace BookDownloader
             txtSciLog.Box.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "]  " + line + Environment.NewLine);
         }
 
+        /// <summary>
+        /// După DOI: Sci-Hub nu are cărțile noi și nici lucrările de după 2021. Atunci lucrarea se caută după titlu și autor
+        /// în LibGen, Randombook și Anna's Archive, iar linkurile fișierului găsit se adaugă la descărcare.
+        /// </summary>
+        static async Task<List<string>> LibraryFiles(DownloadItem it, string title, IList<string> authors, CancellationToken ct)
+        {
+            var urls = new List<string>();
+            if (string.IsNullOrWhiteSpace(title)) return urls;
+            it.Detail = "Sci-Hub nu are lucrarea: o caut în LibGen, Randombook și Anna's Archive…"; it.Notify();
+            List<Book> books;
+            try { books = await Sources.FindByTitle(title, authors, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { it.Log("Biblioteci: " + Http.Inner(ex).Message); return urls; }
+            if (books.Count == 0) { it.Log("Biblioteci: lucrarea nu e nici în LibGen, Randombook sau Anna's Archive."); return urls; }
+            var pick = books.Where(b => string.Equals(b.FileType, "pdf", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (pick.Count == 0)
+            {
+                // doar EPUB / DJVU: se descarcă așa, cu extensia potrivită
+                pick = books.Where(b => !string.IsNullOrEmpty(b.FileType)).Take(1).ToList();
+                if (pick.Count == 0) return urls;
+                it.ExpectPdf = false;
+                it.Name = System.IO.Path.ChangeExtension(it.Name, pick[0].FileType.ToLowerInvariant());
+            }
+            it.Log("Biblioteci: găsită „" + pick[0].Title + "” (" + pick[0].Source + ", " + pick[0].FileType + ")");
+            foreach (var b in pick.Take(3))
+            {
+                var links = await Sources.ResolveAll(b, ct).ConfigureAwait(false);
+                foreach (var n in links.Notes) it.Log(n);
+                foreach (var u in links.Urls) if (!urls.Contains(u)) urls.Add(u);
+                if (links.BrowserPages.Count > 0 && it.BrowserFallback == null) it.BrowserFallback = links.BrowserPages[0];
+            }
+            if (urls.Count > 0) { it.Source = ShortSource(pick[0].Source); it.Notify(); }
+            return urls;
+        }
+
         void SciDownload()
         {
             var ids = SciIds();
@@ -1491,10 +1527,17 @@ namespace BookDownloader
                     var res = await SciHub.Resolve(id, ct).ConfigureAwait(false);
                     it.BrowserFallback = res.BrowserFallback ?? res.PageUrl ?? landing;
                     if (res.PdfUrl != null) { urls.Add(res.PdfUrl); BeginInvokeSafe(() => SciLog(id + ": PDF găsit pe " + res.Mirror)); }
+                    else
+                    {
+                        BeginInvokeSafe(() => SciLog(id + ": nu e pe Sci-Hub (" + string.Join(" | ", res.Attempts.Take(3)) + "); caut după titlu în biblioteci…"));
+                        var lib = meta != null ? await LibraryFiles(it, meta.Title, meta.Authors, ct).ConfigureAwait(false) : new List<string>();
+                        if (lib.Count > 0) BeginInvokeSafe(() => SciLog(id + ": găsită în biblioteci (" + it.Source + "), " + lib.Count + " linkuri"));
+                        urls.AddRange(lib.Where(u => !urls.Contains(u)));
+                    }
                     if (urls.Count == 0)
                     {
                         BeginInvokeSafe(() => SciLog(id + ": PDF negăsit. " + string.Join(" | ", res.Attempts)));
-                        throw new Exception("PDF negăsit (nici pe pagina articolului, nici pe oglinzile Sci-Hub)");
+                        throw new Exception("lucrarea nu e liberă pe pagina ei, nu e pe Sci-Hub și nu am găsit-o în LibGen, Randombook sau Anna's Archive");
                     }
                     return urls;
                 };
@@ -2055,11 +2098,20 @@ namespace BookDownloader
             cmbTheme = Combo(Theme.Palettes.Select(p => p.Name + "  —  " + p.Description), 360);
             cmbTheme.SelectedIndex = Math.Max(0, Array.IndexOf(Theme.Palettes, Theme.Current));
             cmbTheme.SelectedIndexChanged += (s, e) => { if (!syncingTheme && cmbTheme.SelectedIndex >= 0) ApplyTheme(Theme.Palettes[cmbTheme.SelectedIndex].Key); };
-            var bCustom = new NeonButton("Personalizează…", GPalette, ButtonKind.Secondary) { Height = S(30), Margin = new Padding(0, 0, S(12), 0) };
+            var bCustom = new NeonButton("Personalizează…", GPalette, ButtonKind.Secondary) { Height = S(30), Margin = new Padding(0, 0, S(8), 0) };
             bCustom.Click += (s, e) => EditCustomTheme();
-            var tk = Theme.MakeLabel("Ctrl+T schimbă tema", Theme.Small, Theme.Muted);
-            tk.Margin = new Padding(S(4), S(9), 0, 0);
-            lookRow.Controls.AddRange(new Control[] { tl, cmbTheme, bCustom, tk });
+            btnCustomTheme = bCustom;
+            var bNew = new NeonButton("Temă nouă…", null, ButtonKind.Ghost) { Height = S(30), Margin = new Padding(0, 0, S(8), 0) };
+            bNew.Click += (s, e) => { if (Theme.IsCustom(Theme.Current.Key)) ApplyTheme(Theme.Palettes[0].Key); EditCustomTheme(); };
+            closeTips.SetToolTip(bNew, "Creează încă o temă personalizată, pornind de la tema Academic");
+            btnDeleteTheme = new NeonButton("Șterge tema", GClear, ButtonKind.Danger) { Height = S(30), Margin = new Padding(0, 0, S(12), 0) };
+            btnDeleteTheme.Click += (s, e) => DeleteCustomTheme();
+            closeTips.SetToolTip(cmbTheme, "Ctrl+T trece la tema următoare");
+            lookRow.Controls.AddRange(new Control[] { tl, cmbTheme, bCustom, bNew, btnDeleteTheme });
+            btnDeleteTheme.Visible = Theme.IsCustom(Theme.Current.Key);
+            btnNewTheme = bNew;
+            bNew.Visible = Theme.IsCustom(Theme.Current.Key);   // pe o temă inclusă, „Personalizează…” creează deja una nouă
+            if (Theme.IsCustom(Theme.Current.Key)) { bCustom.Text = "Modifică…"; bCustom.Fit(); }
             Stack(cLook, tLook, lookRow);
 
             // --- comportament

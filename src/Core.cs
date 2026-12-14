@@ -18,7 +18,7 @@ namespace BookDownloader
         public bool AutoUpdateMirrors = true;
         public bool OpenBrowserOnFailure = false;
         public int MaxParallelDownloads = 3;
-        public string Theme = "neon";
+        public string Theme = "academic";
         public bool VerifyMd5 = true;
         public bool SwitchSlowProviders = true;
         public string StoreCategories = "";   // categoriile debifate în pagina Disponibilitate, separate prin „;”
@@ -29,7 +29,7 @@ namespace BookDownloader
         public bool StoreIncludeOnline = true; // cu orașe alese: include și magazinele fără oraș (online, toată țara)
         public int StoreMode;                  // 0 titlu+autor, 1 doar titlu, 2 doar autor, 3 oriunde
         public int StoreKind;                  // 0 fizic+ebook, 1 doar fizic, 2 doar ebook
-        public string CustomTheme = "";       // tema personalizată (vezi Theme.CustomSpec)
+        public string CustomTheme = "";       // temele personalizate (vezi Theme.CustomSpec), despărțite prin „||”
         public string OpenAlexKey = "";       // opțional: cheie gratuită OpenAlex (articole)
         public string GoogleBooksKey = "";    // opțional: cheie Google Books API
         public string WindowBounds = "";      // poziția și mărimea ferestrei la ultima închidere: x,y,lățime,înălțime

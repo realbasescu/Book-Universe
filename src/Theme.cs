@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -42,8 +43,25 @@ namespace BookDownloader
         public int Border = 1;            // margini: 0 subtile, 1 normale, 2 pronunțate
         public float HeadScale = 1f;      // mărimea titlurilor
         public string Tagline = "";       // textul mic de sub numele aplicației
+        public string Name = "";          // numele temei, ales de utilizator („Personalizată” dacă e gol)
+        public string Key = Theme.CustomKey;   // „custom”, „custom-2”…: pot fi mai multe teme personalizate
 
         public CustomSpec Clone() { return (CustomSpec)MemberwiseClone(); }
+
+        /// <summary>Toate temele personalizate salvate (în setări, despărțite prin „||”).</summary>
+        public static List<CustomSpec> ParseAll(string s)
+        {
+            var list = new List<CustomSpec>();
+            foreach (var part in (s ?? "").Split(new[] { "||" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var c = Parse(part);
+                if (c == null || list.Any(x => x.Key == c.Key)) continue;
+                list.Add(c);
+            }
+            return list;
+        }
+
+        public static string JoinAll(IEnumerable<CustomSpec> specs) { return string.Join("||", specs.Select(x => x.ToString())); }
 
         public static CustomSpec FromPalette(Palette p)
         {
@@ -51,7 +69,7 @@ namespace BookDownloader
             {
                 Base = p.Key, Bg = p.Bg, Surface = p.Surface, Text = p.Text, Accent = p.Accent, Accent2 = p.Accent2,
                 Font = p.UiFonts[0], HeadFont = p.SerifHeads ? p.HeadFonts[0] : "", Size = p.UiSize, Flat = p.Flat,
-                Sidebar = p.Sidebar, Radius = p.Radius, HeadScale = p.HeadScale, Tagline = p.Key == Theme.CustomKey ? "" : (p.Tagline ?? "")
+                Sidebar = p.Sidebar, Radius = p.Radius, HeadScale = p.HeadScale, Tagline = Theme.IsCustom(p.Key) ? "" : (p.Tagline ?? "")
             };
         }
 
@@ -62,7 +80,10 @@ namespace BookDownloader
                    ";accent:" + Accent.ToString("X6") + ";accent2:" + Accent2.ToString("X6") + ";font:" + Font + ";head:" + HeadFont +
                    ";size:" + Size.ToString(ci) + ";flat:" + (Flat ? 1 : 0) + ";square:" + (Radius < 0.5f ? 1 : 0) +
                    ";sidebar:" + (Sidebar < 0 ? "auto" : Sidebar.ToString("X6")) + ";radius:" + Radius.ToString(ci) + ";border:" + Border +
-                   ";heads:" + HeadScale.ToString(ci) + ";tagline:" + (Tagline ?? "").Replace(";", ",").Replace("\r", "").Replace("\n", " ");
+                   ";heads:" + HeadScale.ToString(ci) + ";key:" + Key + ";name:" + Clean(Name) + ";tagline:" + Clean(Tagline);
+        }
+
+        static string Clean(string v) { return (v ?? "").Replace(";", ",").Replace("|", "/").Replace("\r", "").Replace("\n", " ");
         }
 
         public static CustomSpec Parse(string s)
@@ -96,6 +117,8 @@ namespace BookDownloader
                     case "border": int bl; if (int.TryParse(v, out bl) && bl >= 0 && bl <= 2) c.Border = bl; break;
                     case "heads": if (float.TryParse(v, System.Globalization.NumberStyles.Float, ci, out f) && f >= 0.7f && f <= 1.5f) c.HeadScale = f; break;
                     case "tagline": c.Tagline = v; break;
+                    case "name": c.Name = v; break;
+                    case "key": if (Theme.IsCustom(v)) c.Key = v; break;
                 }
             }
             return c;
@@ -115,28 +138,6 @@ namespace BookDownloader
 
         public static Palette[] Palettes =
         {
-            new Palette
-            {
-                Key = "neon", Name = "Neon", Description = "albastru-noapte, accente cyan și violet",
-                Bg = 0x0A0E1A, Sidebar = 0x0C1222, Surface = 0x111829, SurfaceAlt = 0x141C30, Surface2 = 0x18223A,
-                Hover = 0x1E2A47, Border = 0x27324F, Text = 0xE6EAF5, TextSoft = 0xC2C9DE, Muted = 0x8590B0,
-                Accent = 0x22D3EE, Accent2 = 0xA855F7, Selection = 0x15324A, Success = 0x34D399, Warning = 0xFBBF24,
-                Danger = 0xF87171, OnAccent = 0x050A14,
-                UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
-                HeadFonts = new[] { "Segoe UI Semibold" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
-                Radius = 1f, Tagline = "L I B G E N  ·  S C I - H U B"
-            },
-            new Palette
-            {
-                Key = "terminal", Name = "Terminal", Description = "negru, culori de editor de cod, contrast mare, fără gradient",
-                Bg = 0x0C0C0C, Sidebar = 0x050505, Surface = 0x141414, SurfaceAlt = 0x191919, Surface2 = 0x202020,
-                Hover = 0x2C2C2C, Border = 0x3A3A3A, Text = 0xF8F8F2, TextSoft = 0xD6D6CE, Muted = 0x9A9A92,
-                Accent = 0x66D9EF, Accent2 = 0xF92672, Selection = 0x16343C, Success = 0xA6E22E, Warning = 0xE6DB74,
-                Danger = 0xFF5C57, OnAccent = 0x0C0C0C, Flat = true,
-                UiFonts = new[] { "Cascadia Mono", "Consolas" }, UiBoldFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" },
-                HeadFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
-                HeadStyle = FontStyle.Regular, Radius = 0.25f, UiSize = 9.25f, Tagline = "$ libgen --verify"
-            },
             new Palette
             {
                 Key = "academic", Name = "Academic", Description = "gri-maroniu cald, accent teracotă, titluri cu serife",
@@ -161,6 +162,28 @@ namespace BookDownloader
                 UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
                 HeadFonts = new[] { "Courier New", "Courier Prime" }, MonoFonts = new[] { "Consolas", "Cascadia Mono" },
                 HeadStyle = FontStyle.Bold, SerifHeads = true, Radius = 0.35f, UiSize = 9.5f, Tagline = "emanciparea cunoașterii", IconBadge = 0xE8A202
+            },
+            new Palette
+            {
+                Key = "neon", Name = "Neon", Description = "albastru-noapte, accente cyan și violet",
+                Bg = 0x0A0E1A, Sidebar = 0x0C1222, Surface = 0x111829, SurfaceAlt = 0x141C30, Surface2 = 0x18223A,
+                Hover = 0x1E2A47, Border = 0x27324F, Text = 0xE6EAF5, TextSoft = 0xC2C9DE, Muted = 0x8590B0,
+                Accent = 0x22D3EE, Accent2 = 0xA855F7, Selection = 0x15324A, Success = 0x34D399, Warning = 0xFBBF24,
+                Danger = 0xF87171, OnAccent = 0x050A14,
+                UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
+                HeadFonts = new[] { "Segoe UI Semibold" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
+                Radius = 1f, Tagline = "L I B G E N  ·  S C I - H U B"
+            },
+            new Palette
+            {
+                Key = "terminal", Name = "Terminal", Description = "negru, culori de editor de cod, contrast mare, fără gradient",
+                Bg = 0x0C0C0C, Sidebar = 0x050505, Surface = 0x141414, SurfaceAlt = 0x191919, Surface2 = 0x202020,
+                Hover = 0x2C2C2C, Border = 0x3A3A3A, Text = 0xF8F8F2, TextSoft = 0xD6D6CE, Muted = 0x9A9A92,
+                Accent = 0x66D9EF, Accent2 = 0xF92672, Selection = 0x16343C, Success = 0xA6E22E, Warning = 0xE6DB74,
+                Danger = 0xFF5C57, OnAccent = 0x0C0C0C, Flat = true,
+                UiFonts = new[] { "Cascadia Mono", "Consolas" }, UiBoldFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" },
+                HeadFonts = new[] { "Cascadia Mono SemiBold", "Cascadia Code SemiBold", "Consolas" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
+                HeadStyle = FontStyle.Regular, Radius = 0.25f, UiSize = 9.25f, Tagline = "$ libgen --verify"
             },
         };
 
@@ -188,7 +211,7 @@ namespace BookDownloader
             Func<Color, int> I = x => (x.R << 16) | (x.G << 8) | x.B;
             var p = new Palette
             {
-                Key = CustomKey, Name = "Personalizată", Description = "culorile și fontul alese de tine",
+                Key = IsCustom(c.Key) ? c.Key : CustomKey, Name = string.IsNullOrWhiteSpace(c.Name) ? "Personalizată" : c.Name.Trim(), Description = "temă personalizată",
                 Bg = c.Bg, Surface = c.Surface, Text = c.Text, Accent = c.Accent, Accent2 = c.Flat ? c.Accent : c.Accent2,
                 Sidebar = c.Sidebar >= 0 ? c.Sidebar : I(Mix(bg, Color.Black, dark ? 0.25f : 0.035f)),
                 SurfaceAlt = I(Mix(surf, text, 0.025f)),
@@ -212,21 +235,34 @@ namespace BookDownloader
             return p;
         }
 
-        /// <summary>Pune paleta personalizată în listă (a patra temă), înlocuind-o pe cea veche.</summary>
+        /// <summary>Tema e una personalizată („custom”, „custom-2”…)?</summary>
+        public static bool IsCustom(string key)
+        {
+            return key != null && (key == CustomKey || key.StartsWith(CustomKey + "-", StringComparison.Ordinal));
+        }
+
+        /// <summary>Cheia unei teme personalizate noi.</summary>
+        public static string NextCustomKey()
+        {
+            if (!Palettes.Any(x => x.Key == CustomKey)) return CustomKey;
+            for (int n = 2; ; n++) if (!Palettes.Any(x => x.Key == CustomKey + "-" + n)) return CustomKey + "-" + n;
+        }
+
+        /// <summary>Pune tema personalizată în listă (după cele incluse), înlocuind-o pe cea cu aceeași cheie.</summary>
         public static Palette SetCustom(CustomSpec c)
         {
             var p = BuildCustom(c);
             var list = new System.Collections.Generic.List<Palette>(Palettes);
-            int i = list.FindIndex(x => x.Key == CustomKey);
+            int i = list.FindIndex(x => x.Key == p.Key);
             if (i >= 0) list[i] = p; else list.Add(p);
             Palettes = list.ToArray();
             return p;
         }
 
-        /// <summary>Scoate tema personalizată din listă (după o previzualizare anulată, când nu exista dinainte).</summary>
-        public static void RemoveCustom()
+        /// <summary>Scoate o temă personalizată din listă (ștearsă sau o previzualizare anulată a uneia noi).</summary>
+        public static void RemoveCustom(string key)
         {
-            Palettes = Palettes.Where(x => x.Key != CustomKey).ToArray();
+            Palettes = Palettes.Where(x => x.Key != key).ToArray();
         }
 
         public static double Luma(Color c) { return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0; }

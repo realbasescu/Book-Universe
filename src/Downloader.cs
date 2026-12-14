@@ -252,7 +252,8 @@ namespace BookDownloader
             var ct = item.Cts.Token;
             var errors = new List<string>();
             if (item.Sources.Count == 0 && item.GetCandidates != null)
-                item.Sources.Add(new DownloadSource { Label = item.Source, Md5 = item.ExpectedMd5, FileName = item.Name, Resolve = item.GetCandidates });
+                // fără FileName: numele se ia din item.Name după căutarea linkurilor (după DOI, numele vine de la Crossref)
+                item.Sources.Add(new DownloadSource { Label = item.Source, Md5 = item.ExpectedMd5, Resolve = item.GetCandidates });
             try
             {
                 Directory.CreateDirectory(item.Folder);

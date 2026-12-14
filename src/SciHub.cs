@@ -127,9 +127,11 @@ namespace BookDownloader
                 var meta = new ArticleMeta();
                 meta.Title = First(msg, "title");
                 meta.Journal = First(msg, "container-title");
-                if (msg.ContainsKey("author") && msg["author"] is IEnumerable)
+                // la unele cărți (monografii, volume colective) Crossref trece autorul doar ca „editor”
+                string who = msg.ContainsKey("author") && msg["author"] is IEnumerable ? "author" : msg.ContainsKey("editor") && msg["editor"] is IEnumerable ? "editor" : null;
+                if (who != null)
                 {
-                    foreach (var a in (IEnumerable)msg["author"])
+                    foreach (var a in (IEnumerable)msg[who])
                     {
                         var ad = a as Dictionary<string, object>;
                         if (ad == null) continue;

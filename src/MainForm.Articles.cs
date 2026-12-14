@@ -716,11 +716,16 @@ namespace BookDownloader
                             var res = await SciHub.Resolve(a.Doi, ct).ConfigureAwait(false);
                             if (res.PdfUrl != null) urls.Add(res.PdfUrl);
                             if (it.BrowserFallback == null) it.BrowserFallback = res.BrowserFallback ?? res.PageUrl;
+                            if (res.PdfUrl == null)
+                            {
+                                it.Log("Sci-Hub: " + (res.Attempts.Count > 0 ? string.Join(" | ", res.Attempts.Take(3)) : "nicio oglindă"));
+                                foreach (var u in await LibraryFiles(it, a.Title, a.Authors, ct).ConfigureAwait(false)) if (!urls.Contains(u)) urls.Add(u);
+                            }
                         }
                         catch (OperationCanceledException) { throw; }
                         catch (Exception ex) { it.Log("Sci-Hub: " + Http.Inner(ex).Message); }
                     }
-                    if (urls.Count == 0) throw new Exception("niciun PDF găsit (nici liber, nici pe pagina articolului, nici după DOI)");
+                    if (urls.Count == 0) throw new Exception("niciun PDF găsit (nici liber, nici pe pagina articolului, nici după DOI, nici în LibGen, Randombook sau Anna's Archive)");
                     return urls;
                 };
                 AddDownload(item);

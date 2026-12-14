@@ -458,6 +458,44 @@ namespace BookDownloader
             return pages;
         }
 
+        // ------------------------------------------------------------------ un DOI care nu e pe Sci-Hub
+        /// <summary>
+        /// Sci-Hub nu are cărțile noi și nici lucrările apărute după 2021. Pentru un DOI de felul acesta, titlul (cu numele
+        /// autorului) se caută în LibGen, Randombook și Anna's Archive; se păstrează doar fișierele aceleiași lucrări:
+        /// titlu aproape identic (nu „Ghid pentru…” sau „Studii despre…”) și, când e cunoscut, același autor.
+        /// </summary>
+        public static async Task<List<Book>> FindByTitle(string title, IList<string> authors, CancellationToken ct)
+        {
+            var res = new List<Book>();
+            string main = Regex.Replace(title ?? "", @"\s*(?:[:—–]|\s-\s).*$", "").Trim();   // fără subtitlu
+            var want = StoreSearch.Tokens(main);
+            if (want.Count == 0) return res;
+            string surname = authors != null && authors.Count > 0 ? StoreSearch.Fold(DeepSearch.Surname(authors[0])) : "";
+            string q = (main + " " + (authors != null && authors.Count > 0 ? DeepSearch.Surname(authors[0]) : "")).Trim();
+            var lg = SafeRun(async () => (await LibGen.Search(main, "t", "l", 50, ct).ConfigureAwait(false)).Books);
+            var rb = SafeRun(() => SearchRandombook(q, "l", ct));
+            var aa = SafeRun(() => SearchAnna(q, ct));
+            await Task.WhenAll(lg, rb, aa).ConfigureAwait(false);
+            foreach (var list in new[] { lg.Result, rb.Result, aa.Result })
+            {
+                if (list == null) continue;
+                foreach (var b in list)
+                {
+                    if (!b.HasMd5 && b.Source != "Randombook") continue;
+                    string bt = StoreSearch.Fold(Regex.Replace(b.Title ?? "", @"\s*(?:[:—–]|\s-\s).*$", ""));
+                    var have = StoreSearch.Tokens(bt);
+                    int a1 = want.Count(t => StoreSearch.HasTerm(bt, t));
+                    int a2 = have.Count(t => StoreSearch.HasTerm(StoreSearch.Fold(main), t));
+                    // toate cuvintele titlului căutat și (aproape) niciun cuvânt în plus în titlul găsit
+                    if (a1 < want.Count || a2 < have.Count - 1) continue;
+                    if (surname.Length > 0 && b.Authors.Count > 0 && !StoreSearch.HasTerm(StoreSearch.Fold(b.AuthorsText), surname)) continue;
+                    if (!res.Any(x => x.HasMd5 && b.HasMd5 && string.Equals(x.Id, b.Id, StringComparison.OrdinalIgnoreCase))) res.Add(b);
+                }
+            }
+            // întâi PDF-urile, apoi cele cu MD5 (linkuri de la toate oglinzile)
+            return res.OrderBy(b => string.Equals(b.FileType, "pdf", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(b => b.HasMd5 ? 0 : 1).ToList();
+        }
+
         static async Task<T> SafeRun<T>(Func<Task<T>> f) where T : class
         {
             try { return await f().ConfigureAwait(false); }

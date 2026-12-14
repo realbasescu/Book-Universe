@@ -27,20 +27,30 @@ namespace BookDownloader
             return best;
         }
 
+        /// <summary>
+        /// Editorul temei personalizate. Pornit de pe o temă personalizată, o modifică pe aceea; pornit de pe o temă
+        /// inclusă, creează o temă personalizată nouă (pot fi mai multe, fiecare cu numele ei).
+        /// </summary>
         void EditCustomTheme()
         {
             string prevKey = Theme.Current.Key;
-            var prevCustom = CustomSpec.Parse(settings.CustomTheme);
-            var spec = Theme.Current.Key == Theme.CustomKey && prevCustom != null ? prevCustom.Clone() : CustomSpec.FromPalette(Theme.Current);
+            var saved = CustomSpec.ParseAll(settings.CustomTheme);
+            bool editing = Theme.IsCustom(prevKey);
+            string key = editing ? prevKey : Theme.NextCustomKey();
+            var prevCustom = saved.FirstOrDefault(x => x.Key == key);
+            var spec = editing && prevCustom != null ? prevCustom.Clone() : CustomSpec.FromPalette(Theme.Current);
+            spec.Key = key;
+            if (string.IsNullOrWhiteSpace(spec.Name))
+                spec.Name = key == Theme.CustomKey ? "Personalizată" : "Personalizată " + key.Substring(Theme.CustomKey.Length + 1);
             bool previewing = false;   // tema din dialog e aplicată acum în toată aplicația
 
             Action restore = () =>
             {
-                if (prevCustom != null) Theme.SetCustom(prevCustom); else Theme.RemoveCustom();
-                ApplyTheme(prevKey == Theme.CustomKey && prevCustom == null ? Theme.Palettes[0].Key : prevKey);
+                if (prevCustom != null) Theme.SetCustom(prevCustom); else Theme.RemoveCustom(key);
+                ApplyTheme(Theme.Find(prevKey).Key);
             };
 
-            using (var f = new Form { Text = "Personalizează tema", ClientSize = new Size(S(940), S(680)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(20), S(14), S(20), S(14)) })
+            using (var f = new Form { Text = editing ? "Modifică tema „" + spec.Name + "”" : "Temă personalizată nouă", ClientSize = new Size(S(940), S(680)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(20), S(14), S(20), S(14)) })
             using (var tip = new ToolTip { AutoPopDelay = 15000 })
             using (var applyTimer = new Timer { Interval = 350 })
             {
@@ -109,12 +119,17 @@ namespace BookDownloader
 
                 // 1. punctul de plecare
                 section("Punct de plecare", "Alegerea unei teme completează toate opțiunile de mai jos cu valorile ei; apoi schimbi doar ce vrei.");
-                var builtIn = Theme.Palettes.Where(p => p.Key != Theme.CustomKey).ToList();
+                var builtIn = Theme.Palettes.Where(p => !Theme.IsCustom(p.Key)).ToList();
                 var cmbBase = new DarkCombo { Width = S(250) };
                 cmbBase.Items.AddRange(builtIn.Select(p => (object)(p.Name + "  —  " + p.Description)).ToArray());
                 cmbBase.DropDownWidth = S(420);
                 cmbBase.SelectedIndex = Math.Max(0, builtIn.FindIndex(p => p.Key == spec.Base));
                 row("Tema de pornire", cmbBase, null);
+                var txtName = new InputBox(null, false) { Width = S(250), Height = S(34) };
+                txtName.Text = spec.Name;
+                row("Numele temei", txtName, "Așa apare tema în listă și pe butonul din stânga jos.");
+                // o temă de pornire nouă schimbă culorile, nu și numele sau locul temei în listă
+                Func<Palette, CustomSpec> rebase = p => { var c = CustomSpec.FromPalette(p); c.Key = key; c.Name = spec.Name; return c; };
 
                 // 2. culori
                 section("Culori", "Clic pe o culoare pentru a o schimba. Restul nuanțelor (hover, selecție, text secundar) se calculează automat din ele.");
@@ -207,7 +222,7 @@ namespace BookDownloader
                 cmbBase.SelectedIndexChanged += (s, e) =>
                 {
                     if (loading) return;
-                    spec = CustomSpec.FromPalette(builtIn[cmbBase.SelectedIndex]);
+                    spec = rebase(builtIn[cmbBase.SelectedIndex]);
                     load();
                 };
                 tSbAuto.CheckedChanged += (s, e) =>
@@ -223,6 +238,7 @@ namespace BookDownloader
                 cmbSize.SelectedIndexChanged += (s, e) => { if (!loading && cmbSize.SelectedIndex >= 0) { spec.Size = SizeValues[cmbSize.SelectedIndex]; changed(); } };
                 cmbHeadSize.SelectedIndexChanged += (s, e) => { if (!loading && cmbHeadSize.SelectedIndex >= 0) { spec.HeadScale = HeadValues[cmbHeadSize.SelectedIndex]; changed(); } };
                 txtTag.Box.TextChanged += (s, e) => { if (!loading) { spec.Tagline = txtTag.Text.Trim(); changed(); } };
+                txtName.Box.TextChanged += (s, e) => { spec.Name = txtName.Text.Trim(); };
                 cmbAccentStyle.SelectedIndexChanged += (s, e) =>
                 {
                     if (loading) return;
@@ -265,7 +281,7 @@ namespace BookDownloader
                 buttons.Controls.AddRange(new Control[] { save, cancel, apply });
                 var reset = new NeonButton("Reia valorile temei de pornire", GRefresh, ButtonKind.Ghost) { Dock = DockStyle.Left };
                 tip.SetToolTip(reset, "Anulează modificările făcute aici și pornește din nou de la tema aleasă sus.");
-                reset.Click += (s, e) => { spec = CustomSpec.FromPalette(builtIn[Math.Max(0, cmbBase.SelectedIndex)]); load(); };
+                reset.Click += (s, e) => { spec = rebase(builtIn[Math.Max(0, cmbBase.SelectedIndex)]); load(); };
                 bottom.Controls.Add(buttons);
                 bottom.Controls.Add(reset);
 
@@ -286,14 +302,34 @@ namespace BookDownloader
 
         void ApplyCustomTheme(CustomSpec spec, bool save)
         {
+            if (string.IsNullOrWhiteSpace(spec.Name)) spec.Name = "Personalizată";
             Theme.SetCustom(spec);
-            ApplyTheme(Theme.CustomKey);
+            ApplyTheme(spec.Key);
             if (save)
             {
-                settings.CustomTheme = spec.ToString();
-                settings.Theme = Theme.CustomKey;
+                var all = CustomSpec.ParseAll(settings.CustomTheme);
+                int i = all.FindIndex(x => x.Key == spec.Key);
+                if (i >= 0) all[i] = spec.Clone(); else all.Add(spec.Clone());
+                settings.CustomTheme = CustomSpec.JoinAll(all);
+                settings.Theme = spec.Key;
                 settings.Save();
+                FillThemeCombo();
             }
+        }
+
+        /// <summary>Șterge tema personalizată aleasă acum (după confirmare) și trece pe tema Academic.</summary>
+        void DeleteCustomTheme()
+        {
+            var p = Theme.Current;
+            if (p == null || !Theme.IsCustom(p.Key)) return;
+            if (MessageBox.Show(this, "Ștergi tema personalizată „" + p.Name + "”?\n\nNu se poate recupera; celelalte teme rămân.", "Șterge tema",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            settings.CustomTheme = CustomSpec.JoinAll(CustomSpec.ParseAll(settings.CustomTheme).Where(x => x.Key != p.Key));
+            ApplyTheme(Theme.Palettes[0].Key);
+            Theme.RemoveCustom(p.Key);
+            FillThemeCombo();
+            settings.Save();
+            SetStatus("Tema „" + p.Name + "” a fost ștearsă.");
         }
 
         static double Contrast(Color a, Color b)
@@ -318,6 +354,17 @@ namespace BookDownloader
                 cmbTheme.SelectedIndex = Math.Max(0, Array.IndexOf(Theme.Palettes, Theme.Current));
             }
             finally { syncingTheme = false; }
+            if (btnDeleteTheme != null)
+            {
+                btnDeleteTheme.Visible = Theme.IsCustom(Theme.Current.Key);
+                if (btnNewTheme != null) btnNewTheme.Visible = btnDeleteTheme.Visible;
+                closeTips.SetToolTip(btnDeleteTheme, "Șterge tema „" + Theme.Current.Name + "”");
+            }
+            if (btnCustomTheme != null)
+            {
+                btnCustomTheme.Text = Theme.IsCustom(Theme.Current.Key) ? "Modifică…" : "Personalizează…";
+                btnCustomTheme.Fit();
+            }
         }
 
         // ------------------------------------------------------------------ chei API (Setări)
