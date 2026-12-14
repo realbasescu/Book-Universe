@@ -22,6 +22,8 @@ OutputDir=..\dist
 OutputBaseFilename=BookDownloader-Setup-{#AppVersion}
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#AppExe}
+; după o actualizare, Windows reîmprospătează iconițele (scurtătura de pe desktop și bara de activități)
+ChangesAssociations=yes
 UninstallDisplayName={#AppName}
 LicenseFile=..\LICENSE.txt
 Compression=lzma2/max

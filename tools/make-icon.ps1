@@ -1,4 +1,4 @@
-﻿# Desenează iconița neutră a aplicației (carte deschisă + insignă de descărcare, grafit și hârtie) și o salvează ca .ico
+﻿# Desenează iconița aplicației (carte deschisă + insignă de descărcare, varianta închisă la culoare) și o salvează ca .ico
 # cu mai multe mărimi, plus imaginea mică a installerului. Desenul e în src\AppIcon.cs, același pe care îl folosește
 # aplicația pentru iconița ferestrei, recolorată după temă.
 param([string]$Out = (Join-Path $PSScriptRoot "..\assets\app.ico"))

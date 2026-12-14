@@ -49,7 +49,7 @@ namespace BookDownloader
             ConvertOption chosen = null;
             bool install = false;
             string ext = Converter.ExtOf(path);
-            using (var f = new Form { Text = "Convertește", ClientSize = new Size(S(580), S(392)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(20), S(16), S(20), S(14)) })
+            using (var f = new Form { Text = "Convertește", ClientSize = new Size(S(600), S(420)), StartPosition = FormStartPosition.CenterParent, Font = Theme.UI, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Theme.Bg, ForeColor = Theme.Text, Padding = new Padding(S(20), S(16), S(20), S(14)) })
             {
                 f.HandleCreated += (s, e) => Theme.DarkTitleBar(f);
                 long size = 0;
@@ -59,13 +59,15 @@ namespace BookDownloader
                     Text = ext.ToUpperInvariant() + "  ·  " + DownloadItem.FormatSize(size) + "  ·  fișierul nou se salvează lângă original" };
                 var cap = new Label { Dock = DockStyle.Top, Height = S(24), BackColor = Theme.Bg, ForeColor = Theme.Muted, Font = Theme.SmallBold, Text = "CONVERTEȘTE ÎN" };
                 var combo = new DarkCombo { Dock = DockStyle.Top };
-                var hint = new Label { Dock = DockStyle.Top, Height = S(52), BackColor = Theme.Bg, ForeColor = Theme.Muted, Font = Theme.Small, UseMnemonic = false, Padding = new Padding(0, S(8), 0, 0) };
+                var hint = new Label { Dock = DockStyle.Top, Height = S(72), BackColor = Theme.Bg, ForeColor = Theme.Muted, Font = Theme.Small, UseMnemonic = false, Padding = new Padding(0, S(8), 0, 0) };
                 var engine = new Label { Dock = DockStyle.Top, Height = S(48), BackColor = Theme.Bg, Font = Theme.UI, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
                 var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg, WrapContents = false, Padding = new Padding(0, S(4), 0, 0) };
                 var bInstall = new NeonButton("Instalează Calibre", GDownload, ButtonKind.Secondary);
                 var bPage = new NeonButton("Pagina oficială", GOpen, ButtonKind.Ghost);
                 var bBrowse = new NeonButton("Am Calibre portabil…", GFolder, ButtonKind.Ghost);
-                tools.Controls.AddRange(new Control[] { bInstall, bPage, bBrowse });
+                var bOcrRo = new NeonButton("Adaugă limba română la OCR", GDownload, ButtonKind.Secondary);
+                closeTips.SetToolTip(bOcrRo, "Componenta Windows pentru recunoașterea textului în limba română (câțiva MB). Windows cere permisiunea de administrator.");
+                tools.Controls.AddRange(new Control[] { bInstall, bPage, bBrowse, bOcrRo });
 
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg, Padding = new Padding(0, S(8), 0, 0) };
                 var ok = new NeonButton("Convertește", GConvert, ButtonKind.Primary) { Margin = new Padding(0) };
@@ -88,7 +90,7 @@ namespace BookDownloader
                     var o = combo.SelectedItem as ConvertOption;
                     if (o == null) { ok.Enabled = false; return; }
                     hint.Text = o.Hint ?? "";
-                    bool calibre = o.Engine == ConvertEngine.Calibre;
+                    bool calibre = o.NeedsCalibre;
                     if (o.Available)
                     {
                         engine.Text = "✓  Conversia se face cu " + Converter.EngineName(o.Engine) + ".";
@@ -97,13 +99,16 @@ namespace BookDownloader
                     else
                     {
                         engine.Text = calibre ? (calibreInstalling ? "Calibre se instalează acum; conversia pornește când e gata." : "Pentru acest format e nevoie de Calibre (gratuit, open source), care nu e instalat." +
-                                                         (Converter.CanInstallCalibre ? " Se poate instala de aici, prin winget (Windows cere confirmarea ta)." : ""))
+                                                         (Converter.CanInstallCalibre ? " Se poate instala de aici: se descarcă în câteva secunde, apoi Windows cere confirmarea ta." : ""))
                                               : "DJVU → PDF are nevoie de DjVuLibre (gratuit), care nu e instalat.";
                         engine.ForeColor = Theme.Warning;
                     }
-                    tools.Visible = !o.Available;
+                    bool ocrRo = o.Engine == ConvertEngine.WindowsOcr && !PdfOcr.HasRomanian;
+                    tools.Visible = !o.Available || ocrRo;
                     bInstall.Visible = calibre && !o.Available && !calibreInstalling && Converter.CanInstallCalibre;
                     bBrowse.Visible = calibre && !o.Available;
+                    bPage.Visible = !o.Available;
+                    bOcrRo.Visible = ocrRo;
                     ok.Text = o.Available ? "Convertește" : (calibre && Converter.CanInstallCalibre && !calibreInstalling ? "Instalează și convertește" : "Convertește");
                     ok.Fit();
                     ok.Enabled = o.Available || (calibre && Converter.CanInstallCalibre);
@@ -140,6 +145,22 @@ namespace BookDownloader
                     accept(!o.Available);
                 };
                 cancel.Click += (s, e) => f.Close();
+                bOcrRo.Click += (s, e) =>
+                {
+                    bOcrRo.Enabled = false;
+                    bOcrRo.Text = "Se adaugă limba română…";
+                    bOcrRo.Fit();
+                    Task.Run(() => AddRomanianOcr()).ContinueWith(t => BeginInvokeSafe(() =>
+                    {
+                        if (f.IsDisposed) return;
+                        bOcrRo.Enabled = true;
+                        bOcrRo.Text = "Adaugă limba română la OCR";
+                        bOcrRo.Fit();
+                        if (t.Result != null) MessageBox.Show(f, t.Result, "OCR în limba română", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        fill();
+                        refresh();
+                    }));
+                };
 
                 Stack(f, file, meta, cap, combo, hint, engine, tools, buttons);
                 fill();
@@ -153,13 +174,39 @@ namespace BookDownloader
             }
 
             if (!install) { StartConversion(path, chosen); return; }
-            if (chosen.Engine != ConvertEngine.Calibre) return;
+            if (!chosen.NeedsCalibre) return;
             string target = chosen.Ext;
             StartCalibreInstall(() =>
             {
                 var again = Converter.OptionsFor(path).FirstOrDefault(o => o.Ext == target && o.Available);
                 if (again != null) StartConversion(path, again);
             });
+        }
+
+        /// <summary>
+        /// Adaugă limba română la OCR-ul din Windows (Add-WindowsCapability, cu drepturi de administrator, câțiva MB).
+        /// Întoarce null dacă a mers, altfel ce s-a întâmplat.
+        /// </summary>
+        static string AddRomanianOcr()
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
+                    "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host 'Se adaugă limba română pentru recunoașterea textului (OCR)…'; Add-WindowsCapability -Online -Name '" + PdfOcr.RomanianCapability + "' | Out-Null\"")
+                    { UseShellExecute = true, Verb = "runas" };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    if (p == null) return "Nu am putut porni PowerShell.";
+                    p.WaitForExit();
+                }
+                return PdfOcr.HasRomanian ? null : "Windows nu a adăugat limba română. Se poate adăuga și din Setări → Timp și limbă → Limbă → Română → Opțiuni.";
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                return ex.NativeErrorCode == 1223 ? "Windows a cerut permisiunea de administrator și nu a primit-o." : ex.Message;
+            }
+            catch (Exception ex) { return ex.Message; }
         }
 
         void StartConversion(string path, ConvertOption opt)

@@ -8,8 +8,8 @@ namespace BookDownloader
 {
     /// <summary>
     /// Iconița aplicației: o carte deschisă pe o plăcuță rotunjită, cu o insignă de descărcare în colț.
-    /// Același desen dă iconița neutră din .exe și installer (grafit și hârtie, vizibilă pe bara de activități
-    /// deschisă sau închisă la culoare) și iconița ferestrei, recolorată după tema aleasă.
+    /// Același desen dă iconița închisă la culoare (maro-închis, pagini crem, insignă teracotă) din .exe, installer,
+    /// scurtătura de pe desktop și bara de activități, și sigla din meniul lateral, recolorată după tema aleasă.
     /// Fișierul nu depinde de restul aplicației: tools\make-icon.ps1 îl compilează singur ca să scrie assets\app.ico.
     /// </summary>
     public static class AppIcon
@@ -30,6 +30,23 @@ namespace BookDownloader
                 Lines = Color.FromArgb(0x9A, 0xA1, 0xAB),
                 Badge = Color.FromArgb(0xFA, 0xF8, 0xF3), BadgeEdge = Color.FromArgb(0x1E, 0x22, 0x28),
                 Arrow = Color.FromArgb(0x1E, 0x22, 0x28)
+            };
+        }
+
+        /// <summary>
+        /// Varianta închisă la culoare, cea a temei Academic: plăcuță maro-închis cu margine teracotă deschisă,
+        /// pagini crem, rânduri și insignă teracotă. Se vede bine pe bara de activități deschisă sau închisă.
+        /// </summary>
+        public static Colors Dark()
+        {
+            return new Colors
+            {
+                TileTop = Color.FromArgb(0x4B, 0x3D, 0x35), TileBottom = Color.FromArgb(0x18, 0x18, 0x17),
+                Edge = Color.FromArgb(170, 0xE2, 0x99, 0x81),
+                Page = Color.FromArgb(0xFA, 0xF8, 0xF3), PageShade = Color.FromArgb(0xF4, 0xE3, 0xDA),
+                Lines = Color.FromArgb(0xAD, 0x63, 0x4B),
+                Badge = Color.FromArgb(0xD9, 0x77, 0x57), BadgeEdge = Color.FromArgb(0x18, 0x18, 0x17),
+                Arrow = Color.White
             };
         }
 
@@ -133,11 +150,11 @@ namespace BookDownloader
             return new Icon(new MemoryStream(IcoBytes(c, new[] { 16, 20, 24, 32, 40, 48, 64, 256 })));
         }
 
-        /// <summary>Scrie assets\app.ico (neutră) și imaginea mică a installerului.</summary>
+        /// <summary>Scrie assets\app.ico (varianta închisă la culoare) și imaginea mică a installerului.</summary>
         public static void WriteNeutral(string icoPath, string wizardPngPath)
         {
-            File.WriteAllBytes(icoPath, IcoBytes(Neutral(), new[] { 16, 20, 24, 32, 40, 48, 64, 128, 256 }));
-            if (!string.IsNullOrEmpty(wizardPngPath)) using (var b = Draw(110, Neutral())) b.Save(wizardPngPath, ImageFormat.Png);
+            File.WriteAllBytes(icoPath, IcoBytes(Dark(), new[] { 16, 20, 24, 32, 40, 48, 64, 128, 256 }));
+            if (!string.IsNullOrEmpty(wizardPngPath)) using (var b = Draw(110, Dark())) b.Save(wizardPngPath, ImageFormat.Png);
         }
     }
 }

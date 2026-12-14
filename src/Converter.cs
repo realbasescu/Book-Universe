@@ -5,15 +5,18 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Xml.Linq;
 
 namespace BookDownloader
 {
-    public enum ConvertEngine { BuiltIn, Calibre, DjVuLibre }
+    public enum ConvertEngine { BuiltIn, Calibre, DjVuLibre, WindowsOcr }
 
     /// <summary>Un format în care se poate converti un fișier și cine face conversia.</summary>
     public class ConvertOption
@@ -23,6 +26,8 @@ namespace BookDownloader
         public ConvertEngine Engine;
         public bool Available;      // programul care face conversia e pe calculator
         public string Hint;         // ce să aștepte utilizatorul de la rezultat
+        /// <summary>Conversia are nevoie de Calibre (direct sau după recunoașterea textului).</summary>
+        public bool NeedsCalibre { get { return Engine == ConvertEngine.Calibre || (Engine == ConvertEngine.WindowsOcr && !Converter.OcrDirect(Ext)); } }
         public override string ToString() { return Label; }
     }
 
@@ -30,7 +35,8 @@ namespace BookDownloader
     /// Convertorul dintre formatele de cărți. Motoarele:
     ///  • Calibre (ebook-convert.exe), dacă e instalat: aproape orice între EPUB, AZW3, MOBI, PDF, DOCX, FB2, TXT, RTF;
     ///  • DjVuLibre (ddjvu.exe), dacă e instalat: DJVU → PDF, cu paginile ca imagini;
-    ///  • conversii integrate, fără nimic instalat: EPUB/FB2 → TXT, FB2/TXT → EPUB.
+    ///  • conversii integrate, fără nimic instalat: EPUB/FB2 → TXT, FB2/TXT → EPUB;
+    ///  • PDF scanat (doar imagini) → DOCX/TXT/EPUB: recunoașterea textului (OCR) inclusă în Windows (vezi PdfOcr).
     /// Calibre se poate instala din aplicație (winget).
     /// </summary>
     public static class Converter
@@ -80,6 +86,8 @@ namespace BookDownloader
             bool calibre = FindCalibre() != null;
             var list = new List<ConvertOption>();
             if (!CalibreInputs.Contains(ext)) return list;
+            bool scanned = ext == "pdf" && IsScannedCached(path);
+            bool ocr = scanned && PdfOcr.Available;
             foreach (var to in Outputs)
             {
                 if (to == ext || (ext == "azw" && to == "azw3")) continue;
@@ -90,9 +98,22 @@ namespace BookDownloader
                     else if (to == "txt" || to == "epub") { o.Engine = ConvertEngine.Calibre; o.Available = calibre; o.Hint = "Se ia doar stratul de text al DJVU-ului; o carte scanată fără text recunoscut (OCR) dă un fișier gol."; }
                     else continue;
                 }
+                else if (ocr)
+                {
+                    o.Engine = ConvertEngine.WindowsOcr;
+                    o.Available = OcrDirect(to) || calibre;
+                    long size = 0;
+                    try { size = new FileInfo(path).Length; } catch { }
+                    o.Hint = "PDF scanat (doar imaginile paginilor): textul se recunoaște cu OCR-ul din Windows" +
+                             (PdfOcr.HasRomanian ? ", în limba română" : " (limba română pentru OCR nu e instalată: diacriticele pot lipsi)") +
+                             ". Durează cam un minut la 300 de pagini; pot rămâne mici greșeli de recunoaștere" +
+                             (OcrDirect(to) ? "." : ", apoi Calibre face " + to.ToUpperInvariant() + ".");
+                }
                 else if (BuiltIn(ext, to) && !calibre) { o.Engine = ConvertEngine.BuiltIn; o.Available = true; }
                 else { o.Engine = ConvertEngine.Calibre; o.Available = calibre; }
 
+                if (o.Hint == null && scanned && to != "pdf")
+                    o.Hint = "PDF scanat (doar imaginile paginilor): fără recunoașterea textului din Windows (Windows 10/11), rezultatul are doar imaginile paginilor, fără text editabil.";
                 if (o.Hint == null && ext == "pdf" && to != "pdf")
                     o.Hint = "Din PDF, textul se reașază pe ecran, dar așezarea (coloane, note, antete) poate avea scăpări; un PDF scanat (doar imagini) nu are text de convertit.";
                 if (o.Hint == null && o.Engine == ConvertEngine.BuiltIn)
@@ -105,7 +126,25 @@ namespace BookDownloader
 
         public static string EngineName(ConvertEngine e)
         {
-            return e == ConvertEngine.Calibre ? "Calibre" : e == ConvertEngine.DjVuLibre ? "DjVuLibre" : "convertorul integrat";
+            return e == ConvertEngine.Calibre ? "Calibre" : e == ConvertEngine.DjVuLibre ? "DjVuLibre" :
+                   e == ConvertEngine.WindowsOcr ? "recunoașterea textului din Windows (OCR)" : "convertorul integrat";
+        }
+
+        /// <summary>Formatele scrise direct din textul recunoscut (celelalte trec apoi prin Calibre).</summary>
+        public static bool OcrDirect(string to) { return to == "docx" || to == "txt" || to == "epub"; }
+
+        static string scanKey;
+        static bool scanValue;
+
+        static bool IsScannedCached(string path)
+        {
+            string key;
+            try { var fi = new FileInfo(path); key = fi.FullName + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; }
+            catch { return false; }
+            if (key == scanKey) return scanValue;
+            scanValue = PdfOcr.IsScanned(path);
+            scanKey = key;
+            return scanValue;
         }
 
         // ================================================================ găsirea programelor
@@ -170,7 +209,44 @@ namespace BookDownloader
             return FirstExisting(c);
         }
 
-        public static bool CanInstallCalibre { get { return FindWinget() != null; } }
+        /// <summary>Calibre se poate instala din aplicație: direct de pe GitHub (Windows 64 de biți) sau, ca rezervă, cu winget.</summary>
+        public static bool CanInstallCalibre { get { return Environment.Is64BitOperatingSystem || FindWinget() != null; } }
+
+        /// <summary>Mesajul care apare după 20 s de așteptare, când lucrul merge mai departe în fundal.</summary>
+        public const string PatienceInstall = "Așteptați. Instalarea poate dura 1-2 minute.";
+        public const string PatienceConvert = "Așteptați. O carte mare se poate converti în 1-2 minute.";
+
+        /// <summary>
+        /// Arată „Detail” în rândul din Descărcări; după 20 s de la început adaugă îndemnul la răbdare
+        /// (și îl adaugă singur, la 20 s, dacă textul nu s-a mai schimbat între timp).
+        /// </summary>
+        sealed class Patience : IDisposable
+        {
+            readonly DownloadItem item;
+            readonly string hint;
+            readonly DateTime start = DateTime.UtcNow;
+            readonly Timer timer;
+            string text;
+            bool disposed;
+
+            public Patience(DownloadItem item, string hint, string first)
+            {
+                this.item = item;
+                this.hint = hint;
+                Say(first);
+                timer = new Timer(_ => { if (!disposed) Say(text); }, null, 20000, Timeout.Infinite);
+            }
+
+            public void Say(string t)
+            {
+                text = t;
+                if (disposed) return;
+                item.Detail = (DateTime.UtcNow - start).TotalSeconds >= 19.5 ? t + "  " + hint : t;
+                item.Notify();
+            }
+
+            public void Dispose() { disposed = true; timer.Dispose(); }
+        }
 
         // ================================================================ conversia
         /// <summary>Convertește fișierul; rândul din Descărcări (item) arată progresul. Fișierul nou ajunge lângă original.</summary>
@@ -191,6 +267,7 @@ namespace BookDownloader
                 {
                     case ConvertEngine.Calibre: await RunCalibre(item, input, tmpOut, ct).ConfigureAwait(false); break;
                     case ConvertEngine.DjVuLibre: await RunDdjvu(item, input, tmpOut, ct).ConfigureAwait(false); break;
+                    case ConvertEngine.WindowsOcr: await RunOcr(item, input, tmpOut, opt.Ext, work, ct).ConfigureAwait(false); break;
                     default: await Task.Run(() => RunBuiltIn(item, input, tmpOut, opt.Ext), ct).ConfigureAwait(false); break;
                 }
                 ct.ThrowIfCancellationRequested();
@@ -224,12 +301,61 @@ namespace BookDownloader
 
         static readonly Regex PercentLine = new Regex(@"^\s*(\d{1,3})%\s*(.*)$");
 
+        /// <summary>PDF scanat → text recunoscut (OCR din Windows) → DOCX, TXT, EPUB (sau, prin Calibre, celelalte formate).</summary>
+        static async Task RunOcr(DownloadItem item, string input, string output, string to, string work, CancellationToken ct)
+        {
+            string coverPath = Path.Combine(work, "coperta.jpg");
+            bool wantCover = to != "txt";
+            var pages = await PdfOcr.Recognize(input, work, item, OcrDirect(to) ? 92 : 75, wantCover ? coverPath : null, ct).ConfigureAwait(false);
+            // prima pagină e coperta dacă are puțin text
+            bool firstIsCover = pages.Count > 1 && pages[0].Index == 0 && pages[0].Lines.Sum(l => l.Text.Length) < 300;
+            byte[] cover = null;
+            int cw = 0, chh = 0;
+            if (wantCover && firstIsCover && File.Exists(coverPath))
+            {
+                cover = File.ReadAllBytes(coverPath);
+                if (!Docx.JpegSize(cover, out cw, out chh)) cover = null;
+            }
+            var paras = PdfOcr.Paragraphs(pages, cover != null);
+            PdfOcr.CapitalizeStarts(paras, PdfOcr.HasRomanian);
+            if (paras.Count == 0) throw new Exception("nu s-a recunoscut niciun text în paginile PDF-ului");
+            item.Log("OCR: " + paras.Count + " paragrafe, " + paras.Sum(p => p.Text.Length) / 1000 + " mii de caractere");
+            item.Detail = "Scriu " + to.ToUpperInvariant() + "…";
+            item.Percent = Math.Max(item.Percent, OcrDirect(to) ? 94 : 77);
+            item.Notify();
+
+            // titlul și autorul din numele fișierului („Autor - Titlu (an).pdf”, cum le numește aplicația)
+            string stem = Path.GetFileNameWithoutExtension(input);
+            int dash = stem.IndexOf(" - ", StringComparison.Ordinal);
+            string author = dash > 0 ? stem.Substring(0, dash).Trim() : "";
+            string title = Regex.Replace(dash > 0 ? stem.Substring(dash + 3) : stem, @"\s*\(\d{4}\)\s*$", "").Trim();
+            string lang = PdfOcr.HasRomanian ? "ro-RO" : "en-US";
+
+            if (to == "docx") { Docx.Write(paras, title, author, lang, cover, cw, chh, output); return; }
+            string txt = Path.Combine(work, FileNames.Sanitize(stem) + ".txt");
+            File.WriteAllText(txt, PdfOcr.ToText(paras), new UTF8Encoding(true));
+            if (to == "txt") { File.Copy(txt, output, true); return; }
+            var book = TextToBook(txt);
+            book.Lang = lang.Substring(0, 2);
+            if (cover != null)
+            {
+                book.Images.Add(new EpubImage { Name = "coperta.jpg", MediaType = "image/jpeg", Data = cover });
+                book.Cover = "coperta.jpg";
+            }
+            if (to == "epub") { Epub.Write(book, output); return; }
+            string epub = Path.Combine(work, "ocr.epub");
+            Epub.Write(book, epub);
+            await RunCalibre(item, epub, output, ct).ConfigureAwait(false);
+        }
+
         static async Task RunCalibre(DownloadItem item, string input, string output, CancellationToken ct)
         {
             string exe = FindCalibre();
             if (exe == null) throw new Exception("Calibre nu este instalat");
             var last = new List<string>();
-            int code = await RunProcess(exe, Quote(input) + " " + Quote(output), line =>
+            int code;
+            using (new Patience(item, PatienceConvert, item.Detail))
+            code = await RunProcess(exe, Quote(input) + " " + Quote(output), line =>
             {
                 var m = PercentLine.Match(line);
                 if (m.Success)
@@ -287,15 +413,165 @@ namespace BookDownloader
             }
         }
 
-        /// <summary>Instalează Calibre cu winget (Windows cere permisiunea de administrator).</summary>
+        /// <summary>
+        /// Instalează Calibre: întâi direct, cu instalatorul oficial de pe GitHub (repede: ~300 MB într-un sfert de minut
+        /// pe o conexiune bună, verificat cu SHA-256); dacă nu merge, cu winget. Windows cere permisiunea de administrator.
+        /// </summary>
         public static async Task InstallCalibre(DownloadItem item, CancellationToken ct)
         {
-            string winget = FindWinget();
-            if (winget == null) throw new Exception("winget (App Installer) lipsește din Windows");
             item.State = DownloadState.Downloading;
             item.Percent = -1;
-            item.Detail = "Se instalează Calibre (winget)… confirmă în fereastra Windows, dacă apare";
-            item.Notify();
+            using (var say = new Patience(item, PatienceInstall, "Caut ultima versiune Calibre…"))
+            {
+                string direct = null;
+                if (Environment.Is64BitOperatingSystem)
+                {
+                    try
+                    {
+                        await InstallCalibreDirect(item, say, ct).ConfigureAwait(false);
+                        if (FindCalibre() != null) { item.Log("Calibre e instalat: " + FindCalibre()); return; }
+                        direct = "instalatorul s-a încheiat, dar nu găsesc ebook-convert.exe";
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { direct = Http.Inner(ex).Message; }
+                    if (direct != null && direct.StartsWith("!", StringComparison.Ordinal)) throw new Exception(direct.Substring(1));   // refuzat de utilizator
+                    item.Log("Instalarea directă nu a mers: " + direct);
+                }
+                if (FindWinget() == null) throw new Exception(direct ?? "winget (App Installer) lipsește din Windows");
+                await InstallCalibreWinget(item, say, ct).ConfigureAwait(false);
+            }
+        }
+
+        static async Task InstallCalibreDirect(DownloadItem item, Patience say, CancellationToken ct)
+        {
+            // 1. ultima versiune și instalatorul MSI de 64 de biți
+            string json;
+            using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = Timeout.InfiniteTimeSpan })
+            {
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BookDownloader");
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(20));
+                    var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/kovidgoyal/calibre/releases/latest");
+                    req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                    using (var resp = await client.SendAsync(req, cts.Token).ConfigureAwait(false))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+                }
+                var root = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json);
+                var assets = root.ContainsKey("assets") ? root["assets"] as System.Collections.ArrayList : null;
+                Dictionary<string, object> msi = null;
+                if (assets != null)
+                    foreach (var o in assets)
+                    {
+                        var a = o as Dictionary<string, object>;
+                        if (a != null && Regex.IsMatch(Convert.ToString(a["name"]), @"^calibre-64bit-[\d.]+\.msi$", RegexOptions.IgnoreCase)) { msi = a; break; }
+                    }
+                if (msi == null) throw new Exception("nu găsesc instalatorul Calibre pe GitHub");
+                string name = Convert.ToString(msi["name"]), url = Convert.ToString(msi["browser_download_url"]);
+                string digest = msi.ContainsKey("digest") ? Convert.ToString(msi["digest"]) : "";
+                string sha = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).ToLowerInvariant() : null;
+                long total = 0;
+                long.TryParse(Convert.ToString(msi["size"]), out total);
+                if (!url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) throw new Exception("adresă neașteptată pentru instalator");
+
+                // 2. descărcarea (cu progres și viteză), apoi verificarea SHA-256
+                string dir = Path.Combine(Path.GetTempPath(), "BookDownloader-calibre");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, name);
+                bool have = sha != null && File.Exists(file) && Sha256(file) == sha;
+                if (!have)
+                {
+                    item.Log("Descarc " + name + " (" + DownloadItem.FormatSize(total) + ") de pe GitHub");
+                    using (var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        if (total <= 0 && resp.Content.Headers.ContentLength.HasValue) total = resp.Content.Headers.ContentLength.Value;
+                        using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var dst = new FileStream(file + ".part", FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                        {
+                            var buf = new byte[1 << 16];
+                            long got = 0, lastGot = 0;
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            long lastMs = 0;
+                            int n;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                            {
+                                await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                                got += n;
+                                if (sw.ElapsedMilliseconds - lastMs >= 500)
+                                {
+                                    double speed = (got - lastGot) * 1000.0 / Math.Max(1, sw.ElapsedMilliseconds - lastMs);
+                                    lastGot = got; lastMs = sw.ElapsedMilliseconds;
+                                    if (total > 0) item.Percent = Math.Min(80, got * 80.0 / total);
+                                    say.Say("Se descarcă Calibre de pe GitHub: " + DownloadItem.FormatSize(got) + (total > 0 ? " din " + DownloadItem.FormatSize(total) : "") +
+                                            " (" + DownloadItem.FormatSize((long)speed) + "/s)…");
+                                }
+                            }
+                        }
+                    }
+                    if (File.Exists(file)) File.Delete(file);
+                    File.Move(file + ".part", file);
+                    if (sha != null)
+                    {
+                        say.Say("Verific instalatorul (SHA-256)…");
+                        string got = Sha256(file);
+                        if (got != sha) { try { File.Delete(file); } catch { } throw new Exception("instalatorul descărcat nu are amprenta publicată (SHA-256)"); }
+                        item.Log("SHA-256 verificat: " + sha);
+                    }
+                }
+
+                if (DownloadOnly) { item.Log("Instalator pregătit: " + file); return; }
+
+                // 3. instalarea, cu fereastra de progres a Windows (msiexec /passive); Windows cere permisiunea de administrator
+                item.Percent = 82;
+                say.Say("Se instalează Calibre… confirmă în fereastra Windows, dacă apare");
+                item.Log("Instalez: msiexec /i " + name + " /passive");
+                Process p;
+                try
+                {
+                    p = Process.Start(new ProcessStartInfo("msiexec.exe", "/i " + Quote(file) + " /passive /norestart") { UseShellExecute = true, Verb = "runas" });
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    if (ex.NativeErrorCode == 1223) throw new Exception("!instalarea a fost anulată (Windows a cerut permisiunea și nu a primit-o)");
+                    throw;
+                }
+                if (p == null) throw new Exception("msiexec nu a pornit");
+                using (p)
+                {
+                    var done = new TaskCompletionSource<int>();
+                    p.EnableRaisingEvents = true;
+                    p.Exited += (s, e) => { try { done.TrySetResult(p.ExitCode); } catch { done.TrySetResult(-1); } };
+                    if (p.HasExited) done.TrySetResult(p.ExitCode);
+                    int code;
+                    using (ct.Register(() => done.TrySetCanceled()))
+                        code = await done.Task.ConfigureAwait(false);
+                    item.Log("msiexec a ieșit cu codul " + code);
+                    if (code == 1602) throw new Exception("!instalarea Calibre a fost anulată");
+                    if (code != 0 && code != 3010 && code != 1641) throw new Exception("msiexec a eșuat (cod " + code + ")");
+                }
+                try { File.Delete(file); } catch { }
+            }
+        }
+
+        /// <summary>Doar pentru teste: descarcă și verifică instalatorul, fără să-l ruleze.</summary>
+        internal static bool DownloadOnly = false;
+
+        static string Sha256(string file)
+        {
+            using (var h = SHA256.Create())
+            using (var fs = File.OpenRead(file))
+                return BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+        }
+
+        static async Task InstallCalibreWinget(DownloadItem item, Patience say, CancellationToken ct)
+        {
+            string winget = FindWinget();
+            item.Percent = -1;
+            say.Say("Se instalează Calibre (winget)… confirmă în fereastra Windows, dacă apare");
             var sizeRx = new Regex(@"([\d.,]+)\s*(KB|MB|GB)\s*/\s*([\d.,]+)\s*(KB|MB|GB)", RegexOptions.IgnoreCase);
             var pctRx = new Regex(@"(\d{1,3})\s*%");
             var last = new List<string>();
@@ -309,13 +585,13 @@ namespace BookDownloader
                     if (m.Success)
                     {
                         double a = DownloadItem.ParseSize(m.Groups[1].Value + " " + m.Groups[2].Value), b = DownloadItem.ParseSize(m.Groups[3].Value + " " + m.Groups[4].Value);
-                        if (a > 0 && b > 0) { item.Percent = Math.Min(95, a * 95 / b); item.Detail = "Se descarcă Calibre…"; item.Notify(); }
+                        if (a > 0 && b > 0) { item.Percent = Math.Min(95, a * 95 / b); say.Say("Se descarcă Calibre (winget)…"); }
                         return;
                     }
                     var p = pctRx.Match(l);
                     if (p.Success && !Regex.IsMatch(l, "[A-Za-z]{4,}")) { item.Percent = Math.Min(95, int.Parse(p.Groups[1].Value) * 0.95); item.Notify(); return; }
                     if (Regex.IsMatch(l, "^[\\s\\-\\\\|/█▒]+$")) return;   // animația din consolă
-                    if (Regex.IsMatch(l, "install", RegexOptions.IgnoreCase) && item.Percent >= 0) { item.Detail = "Se instalează Calibre…"; item.Percent = 97; item.Notify(); }
+                    if (Regex.IsMatch(l, "install", RegexOptions.IgnoreCase) && item.Percent >= 0) { item.Percent = 97; say.Say("Se instalează Calibre…"); }
                     item.Log(l);
                     lock (last) { last.Add(l); if (last.Count > 6) last.RemoveAt(0); }
                 }, ct).ConfigureAwait(false);
@@ -332,7 +608,7 @@ namespace BookDownloader
 
         static string Shorten(string s, int max) { return s.Length <= max ? s : s.Substring(0, max) + "…"; }
 
-        static string Quote(string arg)
+        internal static string Quote(string arg)
         {
             // regulile Windows: ghilimelele din interior se dublează cu backslash, iar backslash-urile de la capăt se dublează
             if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return arg;
@@ -348,7 +624,7 @@ namespace BookDownloader
             return sb.Append('"').ToString();
         }
 
-        static async Task<int> RunProcess(string exe, string args, Action<string> onLine, CancellationToken ct)
+        internal static async Task<int> RunProcess(string exe, string args, Action<string> onLine, CancellationToken ct)
         {
             var psi = new ProcessStartInfo(exe, args)
             {

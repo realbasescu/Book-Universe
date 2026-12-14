@@ -564,7 +564,7 @@ namespace BookDownloader
                 if (e.ColumnIndex == 7) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, SourceColor(((Book)e.Item.Tag).Source)); return true; }
                 return false;
             };
-            // dublu-clic pe format: descarcă fișierul; în altă parte a rândului: deschide cartea în browser
+            // dublu-clic pe format sau pe „descărcabil”: descarcă fișierul; în altă parte a rândului: deschide cartea în browser
             lvBooks.MouseDoubleClick += (s, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
@@ -572,9 +572,16 @@ namespace BookDownloader
                 if (hit.Item == null) return;
                 var b = (Book)hit.Item.Tag;
                 int col = hit.SubItem == null ? -1 : hit.Item.SubItems.IndexOf(hit.SubItem);
-                if (col == 5 && b.Access == BookAccess.File && !string.IsNullOrEmpty(hit.SubItem.Text)) { DownloadSelectedBooks(); return; }
+                bool fileCell = (col == 5 && b.Access == BookAccess.File && !string.IsNullOrEmpty(hit.SubItem.Text)) ||
+                                (col == 6 && (b.Access == BookAccess.File || hit.SubItem.Text.Contains("fișier")));
+                if (fileCell)
+                {
+                    if (!hit.Item.Selected) { lvBooks.SelectedItems.Clear(); hit.Item.Selected = true; }
+                    DownloadSelectedBooks();
+                    return;
+                }
                 string url = BookPage(b, false);
-                if (url != null) { OpenUrl(url); SetStatus("Deschis în browser: " + b.Title + "   (dublu-clic pe format pornește descărcarea)"); }
+                if (url != null) { OpenUrl(url); SetStatus("Deschis în browser: " + b.Title + "   (dublu-clic pe format sau pe „descărcabil” pornește descărcarea)"); }
                 else SetStatus("Cartea nu are o pagină web. Folosește „Caută fișierele” din dreapta.");
             };
             lvBooks.SelectedIndexChanged += (s, e) => UpdateBookInfo();
@@ -1347,14 +1354,17 @@ namespace BookDownloader
         /// în tot arborele de controale; ce se desenează manual citește oricum culorile curente.
         /// </summary>
         Bitmap brandLogo;
+        Icon windowIcon;
 
-        /// <summary>Iconița ferestrei și sigla din meniul lateral, în culorile temei curente.</summary>
+        /// <summary>
+        /// Iconița ferestrei (și a barei de activități) e mereu cea închisă la culoare, aceeași ca pe desktop;
+        /// sigla din meniul lateral ia culorile temei curente.
+        /// </summary>
         void ApplyThemeIcon()
         {
             try
             {
-                var old = Icon;
-                Icon = AppIcon.MakeIcon(Theme.IconColors());
+                if (windowIcon == null) Icon = windowIcon = AppIcon.MakeIcon(AppIcon.Dark());
                 if (brandLogo != null) { brandLogo.Dispose(); brandLogo = null; }
             }
             catch { try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { } }
