@@ -23,6 +23,9 @@ namespace BookDownloader
         CheckDropDown ddArtLangs, ddArtSources, ddArtDeepLangs;
         ToggleSwitch tglArtOpenOnly;
         DarkListView lvArticles;
+        Panel artDetailBody, artMetaRows;
+        Label artDetailEmpty, adTitle, adAuthors, adYear, adVenue, adLang, adCites, adDoi, adAccess, adAbstract;
+        NeonButton adDownload, adOpen;
         List<Article> artResults = new List<Article>();
         CancellationTokenSource artCts, artDeepCts;
         object artJob;
@@ -201,9 +204,97 @@ namespace BookDownloader
             lvArticles.Visible = false;
             artEmptyDefault = artEmpty.Text;
             artInfoDefault = lblArtInfo.Text;
-            Stack(view, search, Gap(DockStyle.Top, 12), listCard);
+            var detail = new Card { Dock = DockStyle.Right, Width = S(340), Padding = new Padding(S(20), S(18), S(20), S(18)) };
+            BuildArticleDetail(detail);
+            var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+            Stack(body, detail, Gap(DockStyle.Right, 16), listCard);
+            Stack(view, search, Gap(DockStyle.Top, 12), body);
             UpdateArticleCue();
             return view;
+        }
+
+        // ------------------------------------------------------------------ detaliile articolului (dreapta)
+        void BuildArticleDetail(Card detail)
+        {
+            artDetailEmpty = new Label
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Surface, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
+                Text = "Selectează un articol din listă\npentru detalii și descărcare.\n\nPoți selecta mai multe cu Ctrl sau Shift."
+            };
+            var emptyIcon = new Label { Dock = DockStyle.Top, Height = S(120), Font = Theme.IconsHuge, ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f), Text = GArticle, TextAlign = ContentAlignment.BottomCenter, BackColor = Theme.Surface };
+            themeHooks.Add(() => emptyIcon.ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f));
+            var emptyWrap = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
+            Stack(emptyWrap, emptyIcon, artDetailEmpty);
+
+            artDetailBody = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Visible = false };
+            var tagP = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
+            tagP.Controls.Add(Caption("Detalii articol"));
+            adTitle = Wrapped("", Theme.Title, Theme.Text);
+            adAuthors = Wrapped("", Theme.UI, Theme.Accent);
+            artMetaRows = new Panel { Dock = DockStyle.Top, Height = S(6 * 30 + 8), BackColor = Theme.Surface, Padding = new Padding(0, S(8), 0, 0) };
+            // de jos în sus: rândurile se adaugă cu Dock = Top
+            adAccess = ArtMetaRow("Acces");
+            adDoi = ArtMetaRow("DOI");
+            adCites = ArtMetaRow("Citări");
+            adLang = ArtMetaRow("Limbă");
+            adVenue = ArtMetaRow("Revistă");
+            adYear = ArtMetaRow("An");
+            var absHead = new Panel { Dock = DockStyle.Top, Height = S(28), BackColor = Theme.Surface, Padding = new Padding(0, S(10), 0, 0) };
+            absHead.Controls.Add(Caption("Rezumat"));
+            adAbstract = new Label { Dock = DockStyle.Top, AutoSize = false, Font = Theme.Small, ForeColor = Theme.TextSoft, BackColor = Theme.Surface, UseMnemonic = false };
+
+            adDownload = new NeonButton("Descarcă PDF", GDownload, ButtonKind.Primary) { Dock = DockStyle.Top, Height = S(42) };
+            adDownload.Click += (s, e) => DownloadSelectedArticles();
+            adOpen = new NeonButton("Deschide pagina articolului", GOpen, ButtonKind.Secondary) { Dock = DockStyle.Top };
+            adOpen.Click += (s, e) => { foreach (var a in SelectedArticles().Take(5)) OpenUrl(a.PageUrl ?? a.OaUrl); };
+            // „Copiază DOI-ul” și „Copiază referința” rămân în meniul clic-dreapta; aici, doar acțiunile principale
+            var buttons = new Panel { Dock = DockStyle.Bottom, Height = S(10 + 42 + 8 + 36), BackColor = Theme.Surface, Padding = new Padding(0, S(10), 0, 0) };
+            Stack(buttons, adDownload, Gap(DockStyle.Top, 8), adOpen);
+
+            // titlul, metadatele și rezumatul se derulează când fereastra e mică
+            artDetailScroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, AutoScroll = true };
+            Stack(artDetailScroll, adTitle, Gap(DockStyle.Top, 4), adAuthors, artMetaRows, absHead, adAbstract);
+            Stack(artDetailBody, tagP, buttons, artDetailScroll);
+            Stack(detail, artDetailBody, emptyWrap);
+            detail.Resize += (s, e) => LayoutArticleDetail();
+        }
+
+        Panel artDetailScroll;
+
+        void LayoutArticleDetail()
+        {
+            if (artDetailScroll == null) return;
+            int w = artDetailScroll.ClientSize.Width;
+            foreach (var l in new[] { adTitle, adAuthors, adAbstract }) l.Width = w;
+            FitHeight(adTitle, 4);
+            FitHeight(adAuthors, 2);
+            FitHeight(adAbstract, 6);
+        }
+
+        Label ArtMetaRow(string key)
+        {
+            var row = new Panel { Dock = DockStyle.Top, Height = S(30), BackColor = Theme.Surface };
+            var k = Caption(key);
+            k.Location = new Point(0, S(8));
+            var v = new Label { AutoSize = false, Location = new Point(S(84), S(4)), Height = S(22), Font = Theme.UI, ForeColor = Theme.TextSoft, BackColor = Theme.Surface, AutoEllipsis = true, UseMnemonic = false };
+            v.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            row.Controls.Add(k);
+            row.Controls.Add(v);
+            row.Resize += (s, e) => v.Width = Math.Max(10, row.Width - S(84));
+            row.Paint += (s, e) => { using (var p = new Pen(Theme.Mix(Theme.Border, Theme.Surface, 0.4f))) e.Graphics.DrawLine(p, 0, row.Height - 1, row.Width, row.Height - 1); };
+            artMetaRows.Controls.Add(row);
+            return v;
+        }
+
+        /// <summary>Numele limbii („en” → Engleză), din ce declară sursa sau, lipsind, ghicită din titlu.</summary>
+        static string ArticleLanguage(Article a)
+        {
+            var codes = TopicFilter.Codes(a.Language);
+            bool guessed = false;
+            if (codes.Count == 0) { string g = TopicFilter.Guess(a.Title); if (g != null) { codes.Add(g); guessed = true; } }
+            if (codes.Count == 0) return a.Language.Length > 0 ? a.Language : "—";
+            string names = string.Join(", ", codes.Select(c => { var l = Lang.Find(c); return l != null ? l.Name : c; }));
+            return guessed ? names + " (după titlu)" : names;
         }
 
         void SetArticleMode(int m)
@@ -232,8 +323,9 @@ namespace BookDownloader
         // ------------------------------------------------------------------ afișare
         static string ArticleAccess(Article a)
         {
+            if (a.Check != null) return a.Check;
             if (a.Source == "Web") return a.Verified ? "PDF verificat" : "PDF probabil";
-            if (!string.IsNullOrEmpty(a.OaUrl)) return "PDF liber";
+            if (!string.IsNullOrEmpty(a.OaUrl)) return a.Verified ? "PDF verificat" : "PDF liber";
             if (a.Doi.Length > 0) return "prin DOI";
             return "doar fișă";
         }
@@ -242,7 +334,7 @@ namespace BookDownloader
         {
             string t = ArticleAccess(a);
             if (t == "PDF liber" || t == "PDF verificat") return Theme.Success;
-            if (t == "PDF probabil") return Theme.Warning;
+            if (t == "PDF probabil" || t.StartsWith("verific")) return Theme.Warning;
             if (t == "prin DOI") return Theme.Accent;
             return Theme.Muted;
         }
@@ -271,20 +363,49 @@ namespace BookDownloader
             lvArticles.Visible = lvArticles.Items.Count > 0;
             artEmpty.Visible = !lvArticles.Visible;
             if (lvArticles.Visible) lvArticles.FitColumn();
+            UpdateArticleInfo();
         }
 
         void UpdateArticleInfo()
         {
-            var a = SelectedArticles().FirstOrDefault();
-            if (a == null) return;
-            var parts = new List<string>();
-            if (a.Venue.Length > 0) parts.Add(a.Venue + (a.Year.HasValue ? ", " + a.Year : ""));
-            if (a.Doi.Length > 0) parts.Add("DOI " + a.Doi);
-            if (a.Language.Length > 0) parts.Add("limba: " + a.Language);
-            if (a.Citations >= 0) parts.Add(a.Citations + " citări");
-            if (a.Note.Length > 0) parts.Add(a.Note);
-            if (!string.IsNullOrEmpty(a.OaUrl)) parts.Add("PDF liber: " + Http.HostOf(a.OaUrl));
-            lblArtInfo.Text = a.Title + "\n" + string.Join("  ·  ", parts);
+            if (artDetailBody == null) return;
+            var sel = SelectedArticles();
+            artDetailBody.Visible = sel.Count > 0;
+            artDetailEmpty.Parent.Visible = sel.Count == 0;
+            if (sel.Count == 0) return;
+            if (sel.Count == 1)
+            {
+                var a = sel[0];
+                adTitle.Text = a.Title;
+                adAuthors.Text = a.Authors.Count == 0 ? "Autor necunoscut" : a.Authors.Count > 8 ? string.Join(", ", a.Authors.Take(8)) + " et al." : string.Join(", ", a.Authors);
+                adYear.Text = a.Year.HasValue ? a.Year.ToString() : "—";
+                adVenue.Text = a.Venue.Length > 0 ? a.Venue : a.Publisher.Length > 0 ? a.Publisher : "—";
+                adLang.Text = ArticleLanguage(a);
+                adCites.Text = a.Citations >= 0 ? a.Citations.ToString() : "—";
+                adDoi.Text = a.Doi.Length > 0 ? a.Doi : "—";
+                adAccess.Text = ArticleAccess(a) + (!string.IsNullOrEmpty(a.OaUrl) ? " · " + Http.HostOf(a.OaUrl) : a.Source == "Web" ? "" : a.Doi.Length > 0 ? " (Sci-Hub)" : "");
+                adAccess.ForeColor = ArticleAccessColor(a);
+                var extra = new List<string>();
+                if (a.Note.Length > 0) extra.Add(a.Note);
+                extra.Add("Sursă: " + (a.Source == "Web" ? Http.HostOf(a.OaUrl ?? a.PageUrl ?? "") : a.Source) + (a.Venue.Length > 0 && a.Publisher.Length > 0 ? " · editor: " + a.Publisher : ""));
+                adAbstract.Text = (a.Abstract.Length > 0 ? a.Abstract : "Sursa nu oferă rezumatul. Îl găsești pe pagina articolului.") + "\n\n" + string.Join("\n", extra);
+                artMetaRows.Visible = true;
+                bool can = a.Doi.Length > 0 || !string.IsNullOrEmpty(a.OaUrl);
+                adDownload.Text = can ? "Descarcă PDF" : "Deschide pagina";
+                adDownload.Enabled = can || a.PageUrl != null;
+                adOpen.Enabled = a.PageUrl != null || a.OaUrl != null;
+            }
+            else
+            {
+                adTitle.Text = sel.Count + " articole selectate";
+                adAuthors.Text = sel.Count(a => a.Doi.Length > 0 || !string.IsNullOrEmpty(a.OaUrl)) + " se pot descărca (PDF liber sau prin DOI)";
+                artMetaRows.Visible = false;
+                adAbstract.Text = "Toate vor fi puse în coada de descărcare.";
+                adDownload.Text = "Descarcă toate (" + sel.Count + ")";
+                adDownload.Enabled = adOpen.Enabled = true;
+            }
+            LayoutArticleDetail();
+            artDetailScroll.AutoScrollPosition = new Point(0, 0);
         }
 
         void SortArticles(int col)
@@ -355,6 +476,7 @@ namespace BookDownloader
             var srcs = ddArtSources.CheckedKeys;
             if (srcs.Count == 0) { SetStatus("Bifează cel puțin o sursă în lista „Surse”.", Tone.Warning); return; }
             if (artCts != null) artCts.Cancel();
+            if (artCheckCts != null) artCheckCts.Cancel();
             var cts = new CancellationTokenSource();
             artCts = cts;
             var ct = cts.Token;
@@ -366,7 +488,8 @@ namespace BookDownloader
             var sw = Stopwatch.StartNew();
             try
             {
-                var variants = field == 0 ? await Translator.Expand(q, ddArtLangs.CheckedKeys, ct) : new List<TopicQuery> { new TopicQuery { Text = q, Lang = "", Original = true } };
+                var langs = ddArtLangs.CheckedKeys.ToList();
+                var variants = field == 0 ? await Translator.Expand(q, langs, ct) : new List<TopicQuery> { new TopicQuery { Text = q, Lang = "", Original = true } };
                 ct.ThrowIfCancellationRequested();
                 string forms = string.Join("  ·  ", variants.Select(v => v.Text));
                 var jobs = new List<KeyValuePair<string, Func<Task<List<Article>>>>>();
@@ -405,7 +528,7 @@ namespace BookDownloader
                             if (res == null) { if (!errors.Any(e => e.StartsWith(job.Key))) errors.Add(job.Key + ": " + err); return; }
                             slots[idx] = res;
                             int n; counts.TryGetValue(job.Key, out n); counts[job.Key] = n + res.Count;
-                            artResults = InterleaveArticles(slots.Where(x => x != null).ToList(), 400);
+                            artResults = TopicFilter.Apply(InterleaveArticles(slots.Where(x => x != null).ToList(), 400), variants, langs, field == 0);
                             artSortCol = -1;
                             ShowArticles();
                             lblArtResults.Text = artResults.Count + " articole până acum  ·  " + forms;
@@ -415,15 +538,19 @@ namespace BookDownloader
                 await Task.WhenAll(tasks);
                 await Task.Delay(50);
                 if (artCts != cts) return;
-                artResults = InterleaveArticles(slots.Where(x => x != null).ToList(), 400);
+                var all = InterleaveArticles(slots.Where(x => x != null).ToList(), 400);
+                artResults = TopicFilter.Apply(all, variants, langs, field == 0);
+                int hidden = all.Count - artResults.Count;
                 ShowArticles();
                 int free = artResults.Count(a => !string.IsNullOrEmpty(a.OaUrl));
                 lblArtResults.Text = artResults.Count == 0 ? "Niciun articol găsit pentru „" + q + "”"
-                    : artResults.Count + " articole  ·  " + free + " cu PDF liber  ·  " + string.Join(", ", counts.Where(kv => kv.Value > 0).Select(kv => kv.Key + " " + kv.Value)) +
-                      (variants.Count > 1 ? "  ·  " + variants.Count + " limbi" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+                    : artResults.Count + " articole  ·  " + free + " cu PDF liber  ·  " + string.Join(", ", artResults.GroupBy(a => a.Source).OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count())) +
+                      (variants.Count > 1 ? "  ·  " + variants.Count + " limbi" : "") +
+                      (hidden > 0 ? "  ·  " + hidden + " ascunse (" + (field == 0 ? "altă temă sau altă limbă" : "altă limbă") + ")" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
                 if (artResults.Count == 0) artEmpty.Text = "Niciun rezultat.\nÎncearcă o formulare mai generală, alte limbi sau alte surse.";
                 SetStatus((artResults.Count == 0 ? "Niciun rezultat." : "Gata.") + (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
                 if (lvArticles.Items.Count > 0 && lvArticles.SelectedItems.Count == 0) { lvArticles.Items[0].Selected = true; lvArticles.Focus(); }
+                StartArticleChecks(artResults.Take(60).ToList());
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { lblArtResults.Text = "Căutarea a eșuat"; SetStatus("Căutarea articolelor a eșuat: " + Http.Inner(ex).Message); }
@@ -437,6 +564,102 @@ namespace BookDownloader
                     btnArtSearch.Text = "Caută";
                 }
             }
+        }
+
+        CancellationTokenSource artCheckCts;
+
+        /// <summary>
+        /// Verifică în fundal ce scrie în coloana „Acces”: linkul „PDF liber” chiar duce la un PDF (altfel se caută PDF-ul pe
+        /// pagina lui sau linkul se scoate), iar pentru articolele doar cu DOI se caută un PDF liber pe pagina articolului.
+        /// </summary>
+        void StartArticleChecks(List<Article> list)
+        {
+            if (artCheckCts != null) artCheckCts.Cancel();
+            var todo = list.Where(a => a.Source != "Web" && !a.Verified && (!string.IsNullOrEmpty(a.OaUrl) || a.Doi.Length > 0)).Take(40).ToList();
+            if (todo.Count == 0) return;
+            var cts = new CancellationTokenSource();
+            artCheckCts = cts;
+            var ct = cts.Token;
+            var gate = new SemaphoreSlim(4);
+            int left = todo.Count;
+            var job = BeginJob("Verific PDF-urile pentru " + todo.Count + " articole", navArticles, null);
+            foreach (var a0 in todo)
+            {
+                var a = a0;
+                a.Check = "verific PDF…";
+                Task.Run(async () =>
+                {
+                    string pdf = null;
+                    bool hadOa = !string.IsNullOrEmpty(a.OaUrl);
+                    long size = -1;
+                    try
+                    {
+                        await gate.WaitAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            var tried = new HashSet<string>();
+                            Func<string, Task<bool>> tryUrl = async u =>
+                            {
+                                if (pdf != null || u == null || !tried.Add(u)) return pdf != null;
+                                var p = await DeepSearch.Probe(u, ct).ConfigureAwait(false);
+                                if (p != null && p.Type == "pdf") { pdf = u; size = p.Size; }
+                                return pdf != null;
+                            };
+                            // 1) linkul liber dat de sursă; 2) dacă e o pagină, PDF-ul de pe ea; 3) PDF-ul de pe pagina articolului (DOI)
+                            if (hadOa && !await tryUrl(a.OaUrl).ConfigureAwait(false))
+                                foreach (var u in (await LandingPdf.Find(a.OaUrl, ct).ConfigureAwait(false)).Take(3))
+                                    if (await tryUrl(u).ConfigureAwait(false)) break;
+                            string landing = a.PageUrl ?? (a.Doi.Length > 0 ? "https://doi.org/" + a.Doi : null);
+                            if (pdf == null && landing != null && landing != a.OaUrl)
+                                foreach (var u in (await LandingPdf.Find(landing, ct).ConfigureAwait(false)).Take(3))
+                                    if (await tryUrl(u).ConfigureAwait(false)) break;
+                        }
+                        finally { gate.Release(); }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch { }
+                    BeginInvokeSafe(() =>
+                    {
+                        a.Check = null;
+                        if (!ct.IsCancellationRequested)
+                        {
+                            if (pdf != null)
+                            {
+                                a.OaUrl = pdf;
+                                a.Verified = true;
+                                a.Note = "PDF verificat" + (size > 0 ? ", " + DownloadItem.FormatSize(size) : "") + " pe " + Http.HostOf(pdf);
+                            }
+                            else if (hadOa)
+                            {
+                                a.OaUrl = null;   // linkul „liber” nu duce la un PDF: nu-l mai prezentăm ca descărcabil
+                                a.Note = "linkul liber oferit de sursă nu duce la un PDF";
+                            }
+                        }
+                        RefreshArticleRow(a);
+                        if (--left == 0) EndJob(job);
+                    });
+                });
+            }
+            RefreshArticleRows();
+        }
+
+        void RefreshArticleRows()
+        {
+            foreach (ListViewItem it in lvArticles.Items) { var a = it.Tag as Article; if (a != null) it.SubItems[5].Text = ArticleAccess(a); }
+            lvArticles.Invalidate();
+        }
+
+        void RefreshArticleRow(Article a)
+        {
+            foreach (ListViewItem it in lvArticles.Items)
+                if (it.Tag == a)
+                {
+                    it.SubItems[5].Text = ArticleAccess(a);
+                    it.ForeColor = a.Doi.Length == 0 && string.IsNullOrEmpty(a.OaUrl) ? Theme.Muted : lvArticles.ForeColor;
+                    lvArticles.Invalidate(it.Bounds);
+                    if (it.Selected) UpdateArticleInfo();
+                    break;
+                }
         }
 
         static KeyValuePair<string, Func<Task<List<Article>>>> AJob(string name, Func<Task<List<Article>>> f)
@@ -471,6 +694,15 @@ namespace BookDownloader
                 {
                     var urls = new List<string>();
                     if (!string.IsNullOrEmpty(a.OaUrl)) urls.Add(a.OaUrl);
+                    // PDF-ul liber de pe pagina articolului (revista, depozitul universității), înainte de Sci-Hub
+                    string landing = a.PageUrl ?? (a.Doi.Length > 0 ? "https://doi.org/" + a.Doi : null);
+                    if (!a.Verified && landing != null)
+                    {
+                        it.Detail = "Caut PDF-ul pe pagina articolului…"; it.Notify();
+                        try { foreach (var u in await LandingPdf.Find(landing, ct).ConfigureAwait(false)) if (!urls.Contains(u)) urls.Add(u); }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex) { it.Log("Pagina articolului: " + Http.Inner(ex).Message); }
+                    }
                     if (a.Doi.Length > 0)
                     {
                         it.Detail = "Caut PDF-ul după DOI…"; it.Notify();
@@ -483,7 +715,7 @@ namespace BookDownloader
                         catch (OperationCanceledException) { throw; }
                         catch (Exception ex) { it.Log("Sci-Hub: " + Http.Inner(ex).Message); }
                     }
-                    if (urls.Count == 0) throw new Exception("niciun PDF găsit (nici liber, nici după DOI)");
+                    if (urls.Count == 0) throw new Exception("niciun PDF găsit (nici liber, nici pe pagina articolului, nici după DOI)");
                     return urls;
                 };
                 AddDownload(item);

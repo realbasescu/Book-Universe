@@ -48,11 +48,9 @@ namespace BookDownloader
         Panel rowPrecise, rowTopic, rowDeep, authorGap;
         InputBox txtAuthor;
         LinkLabel lnkSuggest;
-        string suggestQuery;
         NeonButton btnSearch;
         DarkListView lvBooks;
         Label lblResults, booksEmpty;
-        List<Book> lastResults = new List<Book>();
         CancellationTokenSource searchCts;
         Panel detailBody;
         Label detailEmpty, dTitle, dAuthors, dMd5;
@@ -454,10 +452,11 @@ namespace BookDownloader
             themeHooks.Add(() => { lnkSuggest.LinkColor = lnkSuggest.VisitedLinkColor = Theme.Accent; lnkSuggest.ActiveLinkColor = Theme.Accent2; lnkSuggest.BackColor = Theme.Surface; });
             lnkSuggest.LinkClicked += async (s, e) =>
             {
-                if (backResults != null) { GoBack(); return; }
-                if (suggestQuery == null) return;
-                txtQuery.Text = suggestQuery;
-                await DoSearchAsync(suggestQuery, false);
+                if (CurTab.Back != null) { GoBack(CurTab); return; }
+                string sq = CurTab.LinkQuery;
+                if (sq == null) return;
+                txtQuery.Text = sq;
+                await DoSearchAsync(sq, false);
             };
             Stack(resBar, lnkSuggest, lblResults);
             lvBooks = new DarkListView { FillColumn = 0 };
@@ -625,6 +624,18 @@ namespace BookDownloader
 
         void SetBookMode(int m)
         {
+            if (m != bookMode && txtQuery != null)
+            {
+                // fiecare mod își păstrează căutarea și rezultatele până la o nouă căutare în el sau „Golește”
+                CurTab.Query = txtQuery.Text;
+                CurTab.Author = txtAuthor.Text;
+                bookMode = m;
+                txtQuery.Text = CurTab.Query;
+                txtAuthor.Text = CurTab.Author;
+                lblResults.Text = CurTab.Label;
+                lnkSuggest.Text = CurTab.LinkText ?? "";
+                lnkSuggest.Visible = CurTab.LinkText != null;
+            }
             bookMode = m;
             rowPrecise.Visible = m == 0;
             rowTopic.Visible = m == 1;
@@ -636,11 +647,15 @@ namespace BookDownloader
                        : "Titlul cărții, cât mai exact (ex.: Monadologia)";
             Theme.Cue(txtQuery.Box, cue);
             if (txtQuery.Box.IsHandleCreated) Theme.SendMessage(txtQuery.Box.Handle, 0x1501, (IntPtr)1, cue);
-            if (!lvBooks.Visible)
+            if (!booksSearched)
                 booksEmpty.Text = m == 0 ? "Rezultatele apar aici.\nScrie un titlu, un autor sau un ISBN și apasă Enter."
                                 : m == 1 ? "Scrie o temă (ex.: „etica virtuții”) și apasă Enter.\nAplicația o traduce în limbile bifate, caută în cataloage și verifică ce cărți au fișiere."
                                 : "Scrie titlul (și, opțional, autorul) unei cărți pe care n-ai găsit-o altundeva.\nAplicația caută în toate bibliotecile, apoi pe internet, în limbile bifate,\nși arată doar fișierele verificate (PDF, EPUB, DjVu, MOBI, FB2, TXT).";
-            if (m == 0) ShowResults();
+            if (lvBooks != null)
+            {
+                ShowResults();
+                if (!lvBooks.Visible && CurTab.Empty != null) booksEmpty.Text = CurTab.Empty;
+            }
         }
 
         static readonly Dictionary<DarkCombo, int> comboMinWidth = new Dictionary<DarkCombo, int>();
@@ -776,14 +791,12 @@ namespace BookDownloader
             FitHeight(dMd5, 4);
         }
 
-        bool booksSearched;   // până la prima căutare rămâne textul de bun venit
-
         async void DoSearch()
         {
             if (txtQuery.Text.Trim().Length > 0) booksSearched = true;
             if (bookMode == 1) { await DoTopicSearch(txtQuery.Text.Trim()); return; }
             if (bookMode == 2) { DoDeepSearch(); return; }
-            backResults = null;
+            CurTab.Back = null;
             await DoSearchAsync(txtQuery.Text.Trim(), true);
         }
 
@@ -885,20 +898,16 @@ namespace BookDownloader
         }
 
         /// <summary>Afișează rezultatele parțiale fără să piardă cartea selectată de utilizator.</summary>
-        void ShowPartial(string q, SearchRun run, List<string> waiting)
+        void ShowPartial(BookTab tab, string q, SearchRun run, List<string> waiting)
         {
             if (run.Books.Count == 0)
             {
-                lblResults.Text = "Se caută „" + q + "”  ·  se așteaptă " + string.Join(", ", waiting) + "…";
+                TabLabel(tab, "Se caută „" + q + "”  ·  se așteaptă " + string.Join(", ", waiting) + "…");
                 return;
             }
-            var selected = new HashSet<string>(SelectedBooks().Select(b => b.Id));
-            lastResults = run.Books;
-            ShowResults();
-            if (selected.Count > 0)
-                foreach (ListViewItem it in lvBooks.Items) it.Selected = selected.Contains(((Book)it.Tag).Id);
-            lblResults.Text = (run.Books.Count > 0 ? run.Books.Count + " rezultate până acum pentru „" + q + "”" : "Se caută „" + q + "”") +
-                              "  ·  se așteaptă " + string.Join(", ", waiting) + "…";
+            TabBooks(tab, run.Books);
+            TabLabel(tab, (run.Books.Count > 0 ? run.Books.Count + " rezultate până acum pentru „" + q + "”" : "Se caută „" + q + "”") +
+                              "  ·  se așteaptă " + string.Join(", ", waiting) + "…");
         }
 
         /// <param name="allowCorrection">Dacă nu e niciun rezultat, caută o variantă corectată („Liebniz” → „Leibniz”).</param>
@@ -916,66 +925,52 @@ namespace BookDownloader
             if (cmbLang.SelectedIndex > 0) count = 100;   // filtrul de limbă elimină o parte din rezultate
             var srcs = ddSources.CheckedKeys;
 
+            var tab = CurTab;
             BooksBusy(cts, "Caut „" + q + "”");
-            lnkSuggest.Visible = false;
-            suggestQuery = null;
-            lblResults.Text = "Se caută „" + q + "” …";
-            if (!lvBooks.Visible) booksEmpty.Text = "Se caută în " + srcs.Count + (srcs.Count == 1 ? " sursă…" : " surse…");
+            TabLink(tab, null, null);
+            TabLabel(tab, "Se caută „" + q + "” …");
+            if (!lvBooks.Visible) TabEmpty(tab, "Se caută în " + srcs.Count + (srcs.Count == 1 ? " sursă…" : " surse…"));
             SetStatus("Caut „" + q + "”…");
             var sw = Stopwatch.StartNew();
             try
             {
-                var run = await SearchAllSources(q, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(q, part, waiting));
+                var run = await SearchAllSources(q, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(tab, q, part, waiting));
                 string shown = q, suggestion = null;
                 if (run.Books.Count == 0 && allowCorrection)
                 {
                     // niciun rezultat: poate termenul e scris greșit
-                    lblResults.Text = "Niciun rezultat pentru „" + q + "”; caut o variantă corectată…";
+                    TabLabel(tab, "Niciun rezultat pentru „" + q + "”; caut o variantă corectată…");
                     suggestion = await Spelling.SuggestAsync(q, ct);
                     if (suggestion != null)
                     {
                         SetStatus("Caut „" + suggestion + "”…");
                         var sugg = suggestion;
-                        var second = await SearchAllSources(suggestion, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(sugg, part, waiting));
+                        var second = await SearchAllSources(suggestion, columns, topics, count, srcs, ct, (part, waiting) => ShowPartial(tab, sugg, part, waiting));
                         if (second.Books.Count > 0) { run = second; shown = suggestion; }
                     }
                 }
                 if (ct.IsCancellationRequested) return;
 
-                var selected = new HashSet<string>(SelectedBooks().Select(b => b.Id));
-                lastResults = run.Books;
-                ShowResults();
-                if (selected.Count > 0)
-                    foreach (ListViewItem it in lvBooks.Items) it.Selected = selected.Contains(((Book)it.Tag).Id);
+                TabBooks(tab, run.Books);
                 UpdateNetworkDots();
                 string info = run.Books.Count + " rezultate" + (shown != q ? " pentru „" + shown + "”" : "") + "  ·  " + string.Join(", ", run.Parts) +
                               (run.Mirror != null ? "  ·  " + run.Mirror : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
-                lblResults.Text = run.Books.Count == 0 ? "Niciun rezultat pentru „" + q + "”" : info;
-                if (shown != q)
-                {
-                    // am căutat varianta corectată: utilizatorul poate reveni la ce a scris
-                    lnkSuggest.Text = "Ai scris „" + q + "”: caută exact așa";
-                    suggestQuery = q;
-                    lnkSuggest.Visible = true;
-                }
-                else if (suggestion != null)
-                {
-                    lnkSuggest.Text = "Ai vrut să scrii „" + suggestion + "”?";
-                    suggestQuery = suggestion;
-                    lnkSuggest.Visible = true;
-                }
+                TabLabel(tab, run.Books.Count == 0 ? "Niciun rezultat pentru „" + q + "”" : info);
+                // am căutat varianta corectată: utilizatorul poate reveni la ce a scris
+                if (shown != q) TabLink(tab, "Ai scris „" + q + "”: caută exact așa", q);
+                else if (suggestion != null) TabLink(tab, "Ai vrut să scrii „" + suggestion + "”?", suggestion);
                 SetStatus((run.Books.Count == 0 ? "Niciun rezultat." : "Căutare terminată: " + info) + (run.Errors.Count > 0 ? "   (" + string.Join("; ", run.Errors) + ")" : ""));
-                if (lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
+                if (tab == CurTab && lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                lblResults.Text = "Căutarea a eșuat";
+                TabLabel(tab, "Căutarea a eșuat");
                 SetStatus("Căutarea a eșuat.");
                 MessageBox.Show(this, ex.Message + "\n\nVerifică conexiunea sau apasă „Actualizează” în pagina Oglinzi.", "Căutare eșuată",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { BooksIdle(cts); }
+            finally { tab.Empty = null; BooksIdle(cts); }
         }
 
         void ShowResults()
@@ -1366,16 +1361,27 @@ namespace BookDownloader
                         it.Name = SciHub.FileNameFor(id, meta);
                         BeginInvokeSafe(() => SciLog(id + "  →  " + meta.Describe()));
                     }
+                    // întâi PDF-ul liber de pe pagina articolului (revistă, depozitul universității), apoi Sci-Hub
+                    var urls = new List<string>();
+                    string landing = SciHub.IsDoi(id) ? "https://doi.org/" + id : id.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? id : null;
+                    if (landing != null)
+                    {
+                        it.Detail = "Caut PDF-ul liber pe pagina articolului…"; it.Notify();
+                        try { urls.AddRange(await LandingPdf.Find(landing, ct).ConfigureAwait(false)); }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
+                        if (urls.Count > 0) { string host = Http.HostOf(urls[0]); BeginInvokeSafe(() => SciLog(id + ": PDF liber pe pagina articolului (" + host + ")")); }
+                    }
                     it.Detail = "Caut PDF-ul pe Sci-Hub…"; it.Notify();
                     var res = await SciHub.Resolve(id, ct).ConfigureAwait(false);
-                    it.BrowserFallback = res.BrowserFallback ?? res.PageUrl;
-                    if (res.PdfUrl == null)
+                    it.BrowserFallback = res.BrowserFallback ?? res.PageUrl ?? landing;
+                    if (res.PdfUrl != null) { urls.Add(res.PdfUrl); BeginInvokeSafe(() => SciLog(id + ": PDF găsit pe " + res.Mirror)); }
+                    if (urls.Count == 0)
                     {
                         BeginInvokeSafe(() => SciLog(id + ": PDF negăsit. " + string.Join(" | ", res.Attempts)));
-                        throw new Exception("PDF negăsit pe nicio oglindă Sci-Hub");
+                        throw new Exception("PDF negăsit (nici pe pagina articolului, nici pe oglinzile Sci-Hub)");
                     }
-                    BeginInvokeSafe(() => SciLog(id + ": PDF găsit pe " + res.Mirror));
-                    return new List<string> { res.PdfUrl };
+                    return urls;
                 };
                 AddDownload(item);
                 SciLog(id + ": adăugat în Descărcări.");

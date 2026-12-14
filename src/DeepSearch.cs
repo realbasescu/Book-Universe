@@ -447,9 +447,10 @@ namespace BookDownloader
         }
 
         // ------------------------------------------------------------------ verificarea unui fișier (primii 64 KB)
-        class ProbeResult { public string Type, PdfTitle = "", FinalUrl; public long Size = -1; }
+        public class ProbeResult { public string Type, PdfTitle = "", FinalUrl; public long Size = -1; }
 
-        static async Task<ProbeResult> Probe(string url, CancellationToken ct)
+        /// <summary>Citește primii 64 KB ai unui link și spune ce fel de fișier e (pdf, epub…, „html”), sau null la eroare.</summary>
+        public static async Task<ProbeResult> Probe(string url, CancellationToken ct)
         {
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {

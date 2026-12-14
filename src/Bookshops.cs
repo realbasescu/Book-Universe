@@ -166,7 +166,8 @@ namespace BookDownloader
                 p.Postcode = Tag(tags, "addr:postcode");
                 p.Phone = First(tags, "phone", "contact:phone", "contact:mobile");
                 p.Website = NormalizeUrl(First(tags, "website", "contact:website", "url"));
-                p.Facebook = NormalizeUrl(Tag(tags, "contact:facebook"));
+                if (!Regex.IsMatch(p.Website, @"^https?://[^/\s]+\.[a-z]{2,}", RegexOptions.IgnoreCase)) p.Website = "";
+                p.Facebook = FacebookUrl(Tag(tags, "contact:facebook"));
                 p.Email = First(tags, "email", "contact:email");
                 p.Hours = Tag(tags, "opening_hours");
                 p.Note = Tag(tags, "description");
@@ -208,6 +209,60 @@ namespace BookDownloader
         {
             foreach (var k in keys) { string v = Tag(tags, k); if (v.Length > 0) return v.Split(';')[0].Trim(); }
             return "";
+        }
+
+        /// <summary>Pagina de Facebook: adresa completă sau doar numele paginii („LibrariaDorianGray”).</summary>
+        static string FacebookUrl(string v)
+        {
+            v = (v ?? "").Trim();
+            if (v.Length == 0) return "";
+            if (Regex.IsMatch(v, @"^(https?://)?([a-z0-9-]+\.)?(facebook|fb)\.com/", RegexOptions.IgnoreCase)) return NormalizeUrl(v);
+            v = v.TrimStart('@');
+            return Regex.IsMatch(v, @"^[A-Za-z0-9.\-]{3,}$") && !v.Contains("..") ? "https://www.facebook.com/" + v : "";
+        }
+
+        /// <summary>
+        /// Site-urile verificate (pe paginile lor, decembrie 2026) ale locurilor din OpenStreetMap care nu au unul acolo:
+        /// fragment din nume (fără diacritice) | oraș | site | tip (gol = cel din OpenStreetMap).
+        /// </summary>
+        static readonly string[][] KnownSites =
+        {
+            new[] { "galeriile cismigiu", "bucuresti", "https://galeriile-cismigiu.ro/", "anticariat" },
+            new[] { "anticariat academic", "cluj-napoca", "https://anticariat-academic.ro/", "anticariat" },
+            new[] { "radivon", "brasov", "https://anticariatradivon.ro/", "anticariat" },
+            new[] { "antic exlibris", "bucuresti", "", "anticariat" },
+            new[] { "bookstory", "cluj-napoca", "https://bookstory.ro/", "" },
+            new[] { "cartea de nisip", "timisoara", "https://librariacarteadenisip.ro/", "" },
+            new[] { "compas", "satu mare", "https://librariacompas.ro/", "" },
+            new[] { "viata crestina", "cluj-napoca", "https://viata-crestina.ro/", "" },
+            new[] { "agir", "bucuresti", "https://agir.ro/librarie/", "" },
+            new[] { "cu dichis", "popesti-leordeni", "https://librariacudichis.ro/", "" },
+            new[] { "pauline", "bucuresti", "https://pauline.ro/", "" },
+            new[] { "libmag", "bucuresti", "https://libmag.ro/", "" },
+            new[] { "universitaria", "constanta", "https://librariauniversitaria.ro/", "" },
+            new[] { "bookcity", "alba iulia", "https://bookcity.ro/", "" },
+            new[] { "bookcity", "iasi", "https://bookcity.ro/", "" },
+            new[] { "koinonia", "cluj-napoca", "https://koinonia.ro/", "" },
+            new[] { "koffer", "cluj-napoca", "https://koinonia.ro/", "" },
+            new[] { "librarul cu papion", "timisoara", "https://librarulcupapion.ro/", "" },
+            new[] { "tritonic", "bucuresti", "https://tritonic.ro/", "" },
+        };
+
+        static void ApplyKnownSites(List<MapPlace> list)
+        {
+            foreach (var p in list)
+            {
+                if (p.Source == "user") continue;
+                string n = StoreSearch.Fold(p.Name).Replace("-", " "), c = StoreSearch.Fold(p.City);
+                foreach (var k in KnownSites)
+                {
+                    if (c != k[1] || !WordIn(n, k[0])) continue;
+                    if (p.Website.Length == 0 && k[2].Length > 0) p.Website = k[2];
+                    if (k[3].Length > 0) p.Kind = k[3];
+                    break;
+                }
+                if (p.Name == "Anthony Frost English Bookshop" && p.Facebook.Length == 0) p.Facebook = "https://www.facebook.com/anthonyrfrost";
+            }
         }
 
         static string NormalizeUrl(string u)
@@ -674,6 +729,7 @@ namespace BookDownloader
                     });
                 }
             }
+            ApplyKnownSites(list);
             if (user != null) list.AddRange(user);
             return list;
         }

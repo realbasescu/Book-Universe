@@ -47,6 +47,194 @@ namespace BookDownloader
         }
     }
 
+    /// <summary>
+    /// Filtrul rezultatelor tematice: limba (cea declarată de catalog sau, lipsind, ghicită din titlu) trebuie să fie
+    /// una dintre limbile alese, iar titlul trebuie să conțină cuvintele temei (măcar jumătate) în una dintre formulări.
+    /// </summary>
+    public static class TopicFilter
+    {
+        static readonly Dictionary<string, string[]> Stop = new Dictionary<string, string[]>
+        {
+            { "ro", new[] { "si", "in", "de", "la", "cu", "pe", "din", "pentru", "a", "al", "ale", "ai", "o", "un", "una", "unei", "unui", "despre", "sau", "ca", "care", "ce", "este", "sunt", "lui", "lor", "intre", "prin", "spre", "fara", "asupra", "dupa", "catre", "le", "isi", "se" } },
+            { "en", new[] { "the", "of", "and", "in", "on", "for", "to", "a", "an", "with", "by", "from", "about", "at", "as", "is", "are", "into", "its", "their", "how", "what", "why", "or" } },
+            { "de", new[] { "der", "die", "das", "und", "in", "im", "von", "zu", "zur", "zum", "mit", "fur", "auf", "den", "dem", "des", "ein", "eine", "einer", "uber", "oder" } },
+            { "fr", new[] { "le", "la", "les", "de", "des", "du", "et", "en", "un", "une", "pour", "dans", "sur", "par", "avec", "au", "aux", "l", "d", "ou" } },
+            { "es", new[] { "el", "la", "los", "las", "de", "del", "y", "en", "un", "una", "para", "por", "con", "sobre", "o" } },
+            { "it", new[] { "il", "lo", "la", "i", "gli", "le", "di", "del", "della", "e", "in", "un", "una", "per", "con", "su", "da", "o" } },
+            { "pt", new[] { "o", "a", "os", "as", "de", "do", "da", "dos", "das", "e", "em", "um", "uma", "para", "por", "com", "sobre" } },
+        };
+
+        // cuvinte care apar aproape numai într-o limbă (pentru titlurile fără limbă declarată)
+        static readonly Dictionary<string, string[]> Marks = new Dictionary<string, string[]>
+        {
+            { "ro", new[] { "si", "din", "pentru", "despre", "unei", "unui", "lui", "catre", "asupra", "intre", "sau", "este", "sunt" } },
+            { "en", new[] { "the", "of", "and", "for", "with", "from", "how", "what", "why", "is", "are", "its", "their", "an" } },
+            { "fr", new[] { "le", "les", "des", "du", "et", "une", "pour", "dans", "sur", "avec", "aux", "nous", "vous", "est", "qui", "que", "au", "comment", "pourquoi", "quand", "sommes", "sont", "etre", "notre", "nos", "leur", "leurs", "ces", "cette", "pas", "ou", "malgre", "chez", "selon", "entre", "sans", "tout", "tous" } },
+            { "de", new[] { "der", "die", "das", "und", "fur", "mit", "von", "zur", "zum", "uber", "ein", "eine", "im", "ist", "wie" } },
+            { "es", new[] { "el", "los", "las", "del", "y", "para", "por", "como", "una", "sobre" } },
+            { "it", new[] { "il", "della", "delle", "degli", "gli", "per", "nel", "nella", "di", "dei" } },
+        };
+
+        /// <summary>Codul limbii („en”, „fr”…) din ce scrie catalogul: „eng”, „French”, „fre, eng”, „en-US”.</summary>
+        public static List<string> Codes(string raw)
+        {
+            var list = new List<string>();
+            foreach (var part in Regex.Split(raw ?? "", @"[,;/|]+"))
+            {
+                string t = StoreSearch.Fold(part).Trim();
+                if (t.Length == 0) continue;
+                t = t.Split('-', '_')[0];
+                string code = null;
+                foreach (var l in Lang.All)
+                    if (t == l.Code || t == l.Iso3 || t == StoreSearch.Fold(l.Name)) { code = l.Code; break; }
+                if (code == null)
+                {
+                    var names = new Dictionary<string, string> {
+                        { "english", "en" }, { "french", "fr" }, { "francais", "fr" }, { "german", "de" }, { "deutsch", "de" }, { "romanian", "ro" }, { "romana", "ro" },
+                        { "ron", "ro" }, { "spanish", "es" }, { "italian", "it" }, { "portuguese", "pt" }, { "russian", "ru" }, { "polish", "pl" },
+                        { "hungarian", "hu" }, { "dutch", "nl" }, { "czech", "cs" }, { "ukrainian", "uk" }, { "greek", "el" }, { "turkish", "tr" },
+                        { "swedish", "sv" }, { "latin", "la" }, { "fra", "fr" }, { "deu", "de" }, { "ces", "cs" }, { "nld", "nl" }, { "ell", "el" }, { "fre", "fr" } };
+                    names.TryGetValue(t, out code);
+                }
+                if (code != null && !list.Contains(code)) list.Add(code);
+            }
+            return list;
+        }
+
+        static string[] Words(string s) { return Regex.Split(StoreSearch.Fold(s ?? ""), @"[^a-z0-9]+").Where(w => w.Length > 0).ToArray(); }
+
+        /// <summary>Limba unui titlu, din cuvintele și literele lui; null când nu e clar.</summary>
+        public static string Guess(string title) { return Guess(title, null); }
+
+        /// <param name="ignore">Cuvintele temei („nous”), care nu spun nimic despre limba titlului.</param>
+        public static string Guess(string title, ICollection<string> ignore)
+        {
+            string t = title ?? "";
+            if (Regex.IsMatch(t, "[ășşțţĂȘŞȚŢ]")) return "ro";   // â și î apar și în franceză
+            if (Regex.IsMatch(t, "[äöüßÄÖÜ]")) return "de";
+            if (Regex.IsMatch(t, "[ñ¿¡]")) return "es";
+            if (Regex.IsMatch(t, "[èêçœÈÊÇŒëïÿ]")) return "fr";
+            var words = Words(t.Replace("’", "'").Replace("'", " ")).Where(w => ignore == null || !ignore.Contains(w)).ToArray();
+            var score = Marks.ToDictionary(kv => kv.Key, kv => words.Count(w => kv.Value.Contains(w)));
+            // é/à/ô… nu apar în română și engleză: un vot pentru limbile care le folosesc
+            if (Regex.IsMatch(t, "[éÉàÀôÔûÛù]")) { score["fr"] += 1; if (Regex.IsMatch(t, "[éÉ]")) { score["es"] += 1; } }
+            if (Regex.IsMatch(t, "[ìòÌÒ]")) score["it"] += 1;
+            var best = score.OrderByDescending(kv => kv.Value).ToList();
+            if (best[0].Value >= 1 && best[0].Value > best[1].Value && (best[0].Value >= 2 || words.Length <= 6)) return best[0].Key;
+            return null;
+        }
+
+        /// <summary>Cartea (sau articolul) e într-una din limbile alese? Necunoscut = da.</summary>
+        public static bool LangOk(string declared, string title, IList<string> langs) { return LangOk(declared, title, langs, null); }
+
+        public static bool LangOk(string declared, string title, IList<string> langs, ICollection<string> ignore)
+        {
+            if (langs == null || langs.Count == 0) return true;
+            var codes = Codes(declared);
+            string g = Guess(title, ignore);
+            // o revistă cu mai multe limbi („EN, FR”): decide limba titlului, dacă e una dintre ele
+            if (codes.Count > 1 && g != null && codes.Contains(g)) return langs.Contains(g);
+            if (codes.Count > 0) return codes.Any(langs.Contains);
+            if (g != null) return langs.Contains(g);
+            return !ForeignLetters(title, langs);
+        }
+
+        /// <summary>Cuvintele temei dintr-o formulare (fără cuvintele de legătură ale limbii ei).</summary>
+        public static List<string> Terms(TopicQuery v)
+        {
+            string[] stop;
+            var all = Stop.Values.SelectMany(x => x).ToArray();
+            if (!Stop.TryGetValue(v.Lang ?? "", out stop)) stop = all;
+            return Words(v.Text).Where(w => w.Length >= 2 && !stop.Contains(w)).Distinct().ToList();
+        }
+
+        // cuvântul apare ca început de cuvânt („neurostiint” se potrivește cu „neurostiintelor”)
+        static bool Has(string[] words, string term)
+        {
+            string stem = term.Length >= 7 ? term.Substring(0, Math.Max(5, term.Length - 3)) : term;
+            return words.Any(w => term.Length >= 5 ? w.StartsWith(stem) : w == term);
+        }
+
+        /// <summary>Partea din cuvintele temei care apare în titlu (cea mai bună dintre formulări).</summary>
+        public static double Score(string title, List<List<string>> variants)
+        {
+            return Score(title, variants, false);
+        }
+
+        /// <param name="weighted">Cuvintele lungi (specifice: „neuroștiințe”) cântăresc mai mult decât cele scurte („nous”).</param>
+        public static double Score(string title, List<List<string>> variants, bool weighted)
+        {
+            var words = Words(title);
+            double best = 0;
+            foreach (var terms in variants)
+            {
+                if (terms.Count == 0) continue;
+                double s = weighted ? terms.Where(t => Has(words, t)).Sum(t => (double)t.Length) / terms.Sum(t => (double)t.Length)
+                                    : terms.Count(t => Has(words, t)) / (double)terms.Count;
+                if (s > best) best = s;
+            }
+            return best;
+        }
+
+        // literele cu diacritice ale fiecărei limbi; o literă care nu e a niciuneia dintre limbile alese arată altă limbă
+        static readonly Dictionary<string, string> Letters = new Dictionary<string, string>
+        {
+            { "ro", "ăâîșşțţ" }, { "en", "" }, { "fr", "éèêëàâùûüôîïçœæÿ" }, { "es", "áéíóúñü" }, { "pt", "áâãàéêíóôõúç" },
+            { "it", "àèéìíòóùú" }, { "de", "äöüß" }, { "hu", "áéíóöőúüű" }, { "pl", "ąćęłńóśźż" }, { "cs", "áčďéěíňóřšťúůýž" },
+            { "nl", "éëïöü" }, { "sv", "åäö" }, { "tr", "çğıöşü" }, { "la", "" }, { "ru", "" }, { "uk", "" }, { "el", "" },
+        };
+
+        static bool ForeignLetters(string title, IList<string> langs)
+        {
+            string allowed = string.Concat(langs.Select(l => { string v; return Letters.TryGetValue(l, out v) ? v : ""; }));
+            foreach (char ch in (title ?? "").ToLowerInvariant())
+            {
+                if (ch < 0xC0 || !char.IsLetter(ch)) continue;
+                if (ch >= 0x370) return !langs.Any(l => l == "ru" || l == "uk" || l == "el");   // chirilică, greacă
+                if (allowed.IndexOf(ch) < 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Toate cuvintele temei la o temă de unul sau două cuvinte, două treimi la 3–4 cuvinte, jumătate la mai multe.</summary>
+        public static bool Relevant(double score, List<List<string>> variants)
+        {
+            int n = variants.Where(v => v.Count > 0).Select(v => v.Count).DefaultIfEmpty(1).Min();
+            return n <= 2 ? score >= 0.99 : n <= 4 ? score >= 0.66 : score >= 0.5 - 1e-9;
+        }
+
+        /// <summary>Articolele: la temă, doar cele pe temă; la titlu și autor, doar filtrul de limbă.</summary>
+        public static List<Article> Apply(List<Article> list, List<TopicQuery> variants, IList<string> langs, bool topic)
+        {
+            var terms = variants.Select(Terms).ToList();
+            var ignore = new HashSet<string>(terms.SelectMany(x => x));
+            return list.Select((a, i) => new { a, i, s = topic ? Score(a.Title + " " + a.Abstract, terms) : 1 })
+                       .Where(x => (!topic || Relevant(x.s, terms)) && LangOk(x.a.Language, x.a.Title, langs, ignore))
+                       .OrderByDescending(x => x.s >= 0.99 ? 1 : 0).ThenBy(x => x.i).Select(x => x.a).ToList();
+        }
+
+        /// <summary>Păstrează doar cărțile pe temă și în limbile alese; cele care conțin toate cuvintele temei vin primele.</summary>
+        public static List<Book> Apply(List<Book> books, List<TopicQuery> variants, IList<string> langs)
+        {
+            bool partial;
+            return Apply(books, variants, langs, out partial);
+        }
+
+        /// <param name="partial">Nicio carte n-a avut toate cuvintele temei: lista are cărțile cu o parte din ele (măcar jumătate).</param>
+        public static List<Book> Apply(List<Book> books, List<TopicQuery> variants, IList<string> langs, out bool partial)
+        {
+            var terms = variants.Select(Terms).ToList();
+            var ignore = new HashSet<string>(terms.SelectMany(x => x));
+            var scored = books.Select((b, i) => new { b, i, s = Score(b.Title, terms), w = Score(b.Title, terms, true) })
+                              .Where(x => LangOk(x.b.Language, x.b.Title, langs, ignore)).ToList();
+            var strict = scored.Where(x => Relevant(x.s, terms)).ToList();
+            partial = strict.Count == 0;
+            // nicio carte cu toată tema: cele cu partea ei cea mai specifică (cuvintele lungi), nu cu un cuvânt scurt și comun
+            if (partial) strict = scored.Where(x => x.w >= 0.6).ToList();
+            return strict.OrderByDescending(x => x.w).ThenBy(x => x.i).Select(x => x.b).ToList();
+        }
+    }
+
     /// <summary>O formulare a căutării într-o limbă.</summary>
     public class TopicQuery
     {
@@ -125,7 +313,10 @@ namespace BookDownloader
             catch (OperationCanceledException) { throw; }
             catch { }
             string src = SourceLang(text) ?? "";
-            list.Add(new TopicQuery { Lang = langs.Contains(src) ? src : (src.Length > 0 ? src : "ro"), Text = text, Original = true });
+            // textul scris de utilizator se caută în limba lui doar dacă e una dintre cele alese (altfel, de ex. „nous în
+            // neuroștiințe” recunoscut drept franceză, ar aduce cărți franțuzești); de obicei e româna
+            string own = langs.Contains(src) ? src : langs.Contains("ro") ? "ro" : langs.FirstOrDefault() ?? "ro";
+            list.Add(new TopicQuery { Lang = own, Text = text, Original = true });
             foreach (var t in tasks)
             {
                 if (t.Value.Status != TaskStatus.RanToCompletion || t.Value.Result == null) continue;
@@ -235,12 +426,13 @@ namespace BookDownloader
     /// <summary>Un articol găsit la căutare.</summary>
     public class Article
     {
-        public string Doi = "", Title = "", Venue = "", Language = "", Source = "", OaUrl, PageUrl, Note = "";
+        public string Doi = "", Title = "", Venue = "", Language = "", Source = "", OaUrl, PageUrl, Note = "", Abstract = "", Publisher = "";
         public List<string> Authors = new List<string>();
         public int? Year;
         public int Citations = -1;
         public int Rank;
-        public bool Verified;      // PDF verificat (căutarea avansată)
+        public bool Verified;      // PDF verificat (căutarea avansată sau verificarea din fundal)
+        public string Check;       // starea verificării din fundal („verific PDF…”)
         public string AuthorsText { get { return Authors.Count > 3 ? string.Join(", ", Authors.Take(3)) + " et al." : string.Join(", ", Authors); } }
         public string Key { get { return Doi.Length > 0 ? "doi:" + Doi.ToLowerInvariant() : "t:" + Discovery.Norm(Title); } }
     }
@@ -480,7 +672,7 @@ namespace BookDownloader
             string param = mode == 2 ? "query.author" : "query.bibliographic";
             string url = "https://api.crossref.org/works?" + param + "=" + Uri.EscapeDataString(q) + "&rows=" + rows +
                          "&filter=type:journal-article,type:proceedings-article,type:book-chapter,type:posted-content" +
-                         "&select=DOI,title,author,published,container-title,is-referenced-by-count,URL";
+                         "&select=DOI,title,author,published,container-title,is-referenced-by-count,URL,abstract,publisher";
             var root = await Api.GetJson(url, ct, 15, true, "Crossref").ConfigureAwait(false);
             var list = new List<Article>();
             int rank = 0;
@@ -489,7 +681,8 @@ namespace BookDownloader
                 var a = new Article
                 {
                     Doi = J.Str(it, "DOI"), Title = Clean(J.Strs(it, "title").FirstOrDefault()), Venue = Clean(J.Strs(it, "container-title").FirstOrDefault()),
-                    Language = J.Str(it, "language"), Source = "Crossref", Rank = rank++, PageUrl = "https://doi.org/" + J.Str(it, "DOI")
+                    Language = J.Str(it, "language"), Source = "Crossref", Rank = rank++, PageUrl = "https://doi.org/" + J.Str(it, "DOI"),
+                    Abstract = AbstractText(J.Str(it, "abstract")), Publisher = Clean(J.Str(it, "publisher"))
                 };
                 int c;
                 if (int.TryParse(J.Str(it, "is-referenced-by-count"), out c)) a.Citations = c;
@@ -514,7 +707,7 @@ namespace BookDownloader
                 var a = new Article
                 {
                     Doi = J.Str(it, "doi"), Title = Clean(J.Str(it, "title")), Venue = J.Str(it, "publisher"), Source = "CORE", Rank = rank++,
-                    Language = J.Str(J.Obj(it, "language"), "code"), Year = Year(J.Str(it, "yearPublished"))
+                    Language = J.Str(J.Obj(it, "language"), "code"), Year = Year(J.Str(it, "yearPublished")), Abstract = AbstractText(J.Str(it, "abstract"))
                 };
                 foreach (var au in J.Objs(it, "authors").Take(8)) a.Authors.Add(J.Str(au, "name"));
                 string dl = J.Str(it, "downloadUrl");
@@ -539,7 +732,8 @@ namespace BookDownloader
                 var a = new Article
                 {
                     Title = Clean(J.Str(bj, "title")), Venue = J.Str(J.Obj(bj, "journal"), "title"), Source = "DOAJ", Rank = rank++, Year = Year(J.Str(bj, "year")),
-                    Language = string.Join(", ", J.Strs(J.Obj(bj, "journal"), "language"))
+                    Language = string.Join(", ", J.Strs(J.Obj(bj, "journal"), "language")), Abstract = AbstractText(J.Str(bj, "abstract")),
+                    Publisher = Clean(J.Str(J.Obj(J.Obj(bj, "journal"), "publisher"), "name"))
                 };
                 foreach (var id in J.Objs(bj, "identifier")) if (J.Str(id, "type").ToLowerInvariant() == "doi") a.Doi = J.Str(id, "id");
                 foreach (var au in J.Objs(bj, "author").Take(8)) a.Authors.Add(J.Str(au, "name"));
@@ -573,6 +767,7 @@ namespace BookDownloader
                 int c;
                 if (int.TryParse(J.Str(it, "cited_by_count"), out c)) a.Citations = c;
                 a.Venue = J.Str(J.Obj(J.Obj(it, "primary_location"), "source"), "display_name");
+                a.Abstract = InvertedAbstract(J.Obj(it, "abstract_inverted_index"));
                 foreach (var au in J.Objs(it, "authorships").Take(8)) a.Authors.Add(J.Str(J.Obj(au, "author"), "display_name"));
                 string pdf = J.Str(J.Obj(it, "best_oa_location"), "pdf_url");
                 if (pdf.Length > 0) a.OaUrl = pdf;
@@ -580,6 +775,31 @@ namespace BookDownloader
                 if (a.Title.Length > 0) list.Add(a);
             }
             return list;
+        }
+
+        /// <summary>Rezumatul în text simplu (Crossref îl dă în JATS XML: &lt;jats:p&gt;…).</summary>
+        public static string AbstractText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string t = Regex.Replace(raw, @"<jats:title>\s*(abstract|rezumat|résumé|resumen|zusammenfassung)\s*</jats:title>", " ", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, @"</(jats:)?p>", "\n");
+            t = System.Net.WebUtility.HtmlDecode(Regex.Replace(t, "<[^>]+>", " "));
+            t = Regex.Replace(Regex.Replace(t, @"[ \t\r]+", " "), @"\s*\n\s*", "\n").Trim();
+            return t.Length > 4000 ? t.Substring(0, 4000) + "…" : t;
+        }
+
+        /// <summary>OpenAlex dă rezumatul ca index inversat (cuvânt → pozițiile lui).</summary>
+        static string InvertedAbstract(Dictionary<string, object> idx)
+        {
+            if (idx == null || idx.Count == 0) return "";
+            var words = new SortedDictionary<int, string>();
+            foreach (var kv in idx)
+            {
+                var pos = kv.Value as object[];
+                if (pos == null) continue;
+                foreach (var p in pos) { int i; if (int.TryParse(Convert.ToString(p, CultureInfo.InvariantCulture), out i)) words[i] = kv.Key; }
+            }
+            return AbstractText(string.Join(" ", words.Values));
         }
 
         static bool TitleHas(string title, string q)

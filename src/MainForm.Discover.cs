@@ -13,8 +13,49 @@ namespace BookDownloader
     /// <summary>Pagina Cărți: căutarea tematică, căutarea avansată și fișele din catalog (cărți fără fișier).</summary>
     public partial class MainForm
     {
-        List<Book> backResults;          // rezultatele la care duce „Înapoi”
-        string backLabel;
+        /// <summary>Starea unui mod al paginii Cărți (precisă, tematică, avansată): fiecare își păstrează căutarea și rezultatele.</summary>
+        class BookTab
+        {
+            public List<Book> Results = new List<Book>();
+            public List<Book> Back;                  // rezultatele la care duce „Înapoi”
+            public string BackLabel, BackLinkText, BackLinkQuery;
+            public string Label = "Rezultate", Empty, Query = "", Author = "";
+            public string LinkText, LinkQuery;       // „Ai vrut să scrii…?”, „← Înapoi…”
+            public bool Searched;                    // până la prima căutare rămâne textul de bun venit
+        }
+
+        readonly BookTab[] bookTabs = { new BookTab(), new BookTab(), new BookTab() };
+        BookTab CurTab { get { return bookTabs[bookMode]; } }
+        List<Book> lastResults { get { return CurTab.Results; } set { CurTab.Results = value; } }
+        bool booksSearched { get { return CurTab.Searched; } set { CurTab.Searched = value; } }
+
+        /// <summary>Rezultatele unui mod; dacă e cel afișat, lista se actualizează păstrând selecția.</summary>
+        void TabBooks(BookTab tab, List<Book> books)
+        {
+            if (tab != CurTab) { tab.Results = books; return; }
+            ShowKeepingSelection(books);
+        }
+
+        void TabLabel(BookTab tab, string text)
+        {
+            tab.Label = text;
+            if (tab == CurTab) lblResults.Text = text;
+        }
+
+        void TabEmpty(BookTab tab, string text)
+        {
+            tab.Empty = text;
+            if (tab == CurTab) booksEmpty.Text = text;
+        }
+
+        void TabLink(BookTab tab, string text, string query)
+        {
+            tab.LinkText = text;
+            tab.LinkQuery = query;
+            if (tab != CurTab) return;
+            if (text != null) lnkSuggest.Text = text;
+            lnkSuggest.Visible = text != null;
+        }
         CancellationTokenSource fileCheckCts, deepCts;
         readonly List<string> deepLog = new List<string>();
 
@@ -50,6 +91,8 @@ namespace BookDownloader
             foreach (ListViewItem it in lvBooks.Items)
                 if (it.Tag == b)
                 {
+                    it.SubItems[4].Text = b.FileSize;
+                    it.SubItems[5].Text = b.FileType;
                     it.SubItems[6].Text = AccessText(b);
                     lvBooks.Invalidate(it.Bounds);
                     if (it.Selected) UpdateBookInfo();
@@ -60,10 +103,11 @@ namespace BookDownloader
         void ShowKeepingSelection(List<Book> books)
         {
             var selected = new HashSet<Book>(SelectedBooks());
+            var ids = new HashSet<string>(selected.Where(b => b.Id != null).Select(b => b.Id));
             lastResults = books;
             ShowResults();
             if (selected.Count > 0)
-                foreach (ListViewItem it in lvBooks.Items) it.Selected = selected.Contains((Book)it.Tag);
+                foreach (ListViewItem it in lvBooks.Items) { var b = (Book)it.Tag; it.Selected = selected.Contains(b) || (b.Id != null && ids.Contains(b.Id)); }
         }
 
         // ------------------------------------------------------------------ butonul „Caută” / „Oprește” al paginii Cărți
@@ -114,19 +158,22 @@ namespace BookDownloader
             var cts = new CancellationTokenSource();
             searchCts = cts;
             var ct = cts.Token;
-            backResults = null;
-            lnkSuggest.Visible = false;
+            var tab = CurTab;
+            tab.Back = null;
+            TabLink(tab, null, null);
             BooksBusy(cts, "Căutare tematică: „" + q + "”");
-            lblResults.Text = "Traduc tema în limbile alese…";
+            TabLabel(tab, "Traduc tema în limbile alese…");
             SetStatus("Căutare tematică: „" + q + "”…");
-            if (!lvBooks.Visible) booksEmpty.Text = "Se traduce tema și se caută în cataloage…";
+            TabBooks(tab, new List<Book>());
+            TabEmpty(tab, "Se traduce tema și se caută în cataloage…");
             var sw = Stopwatch.StartNew();
             try
             {
-                var variants = await Translator.Expand(q, ddTopicLangs.CheckedKeys, ct);
+                var langs = ddTopicLangs.CheckedKeys.ToList();
+                var variants = await Translator.Expand(q, langs, ct);
                 ct.ThrowIfCancellationRequested();
                 string forms = string.Join("  ·  ", variants.Select(v => v.Text));
-                lblResults.Text = "Caut: " + forms;
+                TabLabel(tab, "Caut: " + forms);
 
                 // un loc fix pentru fiecare (formulare, catalog), ca ordinea să nu depindă de cine răspunde primul
                 var jobs = new List<KeyValuePair<string, Func<Task<List<Book>>>>>();
@@ -134,10 +181,10 @@ namespace BookDownloader
                 {
                     var vv = v;
                     var lang = Lang.Find(v.Lang);
-                    if (srcs.Contains("Crossref")) jobs.Add(Job("Crossref", () => Discovery.CrossrefBooks(vv.Text, 20, ct)));
-                    if (srcs.Contains("Google Books")) jobs.Add(Job("Google Books", () => Discovery.GoogleBooks(vv.Text, lang != null && lang.Code != "la" ? lang.Code : null, 20, ct)));
+                    if (srcs.Contains("Crossref")) jobs.Add(Job("Crossref", () => Discovery.CrossrefBooks(vv.Text, 40, ct)));
+                    if (srcs.Contains("Google Books")) jobs.Add(Job("Google Books", () => Discovery.GoogleBooks(vv.Text, lang != null && lang.Code != "la" ? lang.Code : null, 40, ct)));
                     if (srcs.Contains("Open Library")) jobs.Add(Job("Open Library", () => Discovery.OpenLibrary(vv.Text, "q", lang != null ? lang.Iso3 : null, 20, ct)));
-                    if (srcs.Contains("archive.org")) jobs.Add(Job("archive.org", () => Discovery.ArchiveTopic(vv.Text, 20, ct)));
+                    if (srcs.Contains("archive.org")) jobs.Add(Job("archive.org", () => Discovery.ArchiveTopic(vv.Text, 40, ct)));
                     if (srcs.Contains("LibGen")) jobs.Add(Job("LibGen", async () => (await LibGen.Search(vv.Text, "t", "l,f", 25, ct)).Books));
                     if (srcs.Contains("Gutenberg") && (vv.Original || vv.Lang == "en")) jobs.Add(Job("Gutenberg", async () => (await Discovery.Gutenberg(vv.Text, "q", ct)).Where(b => b.FileType == "epub").ToList()));
                 }
@@ -162,32 +209,73 @@ namespace BookDownloader
                             if (res == null) { if (!errors.Any(e => e.StartsWith(job.Key))) errors.Add(job.Key + ": " + err); return; }
                             slots[idx] = res;
                             int n; counts.TryGetValue(job.Key, out n); counts[job.Key] = n + res.Count;
-                            ShowKeepingSelection(Discovery.Interleave(slots.Where(x => x != null).ToList(), 400));
-                            lblResults.Text = lastResults.Count + " cărți până acum  ·  " + forms;
+                            var now = TopicFilter.Apply(Discovery.Interleave(slots.Where(x => x != null).ToList(), 400), variants, langs);
+                            TabBooks(tab, now);
+                            TabLabel(tab, now.Count + " cărți până acum  ·  " + forms);
                         });
                     }));
                 }
                 await Task.WhenAll(tasks);
                 await Task.Delay(50);   // rezultatele trimise cu BeginInvoke se aplică înainte de rezumat
                 ct.ThrowIfCancellationRequested();
-                var final = Discovery.Interleave(slots.Where(x => x != null).ToList(), 400);
-                ShowKeepingSelection(final);
-                string info = final.Count + " cărți despre „" + q + "”  ·  " + string.Join(", ", counts.Where(kv => kv.Value > 0).Select(kv => kv.Key + " " + kv.Value)) +
-                              "  ·  " + variants.Count + (variants.Count == 1 ? " limbă" : " limbi") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
-                lblResults.Text = final.Count == 0 ? "Nicio carte găsită pentru „" + q + "”" : info;
-                if (final.Count == 0) booksEmpty.Text = "Niciun rezultat.\nÎncearcă o formulare mai generală sau bifează mai multe limbi și cataloage.";
+                var all = Discovery.Interleave(slots.Where(x => x != null).ToList(), 400);
+                bool partial;
+                var final = TopicFilter.Apply(all, variants, langs, out partial);
+                int dropped = all.Count - final.Count;
+                TabBooks(tab, final);
+                string info = final.Count + (partial ? " cărți cu o parte din cuvintele temei „" + q + "” (niciuna nu le are pe toate)  ·  " : " cărți despre „" + q + "”  ·  ") + string.Join(", ", final.GroupBy(b => b.Source).OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count())) +
+                              "  ·  " + variants.Count + (variants.Count == 1 ? " limbă" : " limbi") +
+                              (dropped > 0 ? "  ·  " + dropped + " ascunse (altă temă sau altă limbă)" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+                TabLabel(tab, final.Count == 0 ? "Nicio carte găsită pentru „" + q + "”" : info);
+                TabEmpty(tab, final.Count == 0 ? (dropped > 0 ? "Niciun rezultat pe temă în limbile alese (" + dropped + " cărți ascunse: altă temă sau altă limbă).\nÎncearcă o formulare mai generală sau bifează mai multe limbi." : "Niciun rezultat.\nÎncearcă o formulare mai generală sau bifează mai multe limbi și cataloage.") : null);
                 SetStatus((final.Count == 0 ? "Niciun rezultat." : "Gata. Pentru fișele fără fișier verific acum dacă există fișiere pe LibGen.") +
                           (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
-                if (lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
+                if (tab == CurTab && lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
                 StartFileChecks(final.Where(b => b.Access != BookAccess.File && b.Access != BookAccess.Page).Take(15).ToList());
+                VerifyDirectFiles(final.Where(b => b.Source == "Google Books" && b.Access == BookAccess.File && b.DirectUrls.Count > 0).Take(15).ToList(), ct);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                lblResults.Text = "Căutarea tematică a eșuat";
+                TabLabel(tab, "Căutarea tematică a eșuat");
                 SetStatus("Căutarea tematică a eșuat: " + Http.Inner(ex).Message);
             }
-            finally { BooksIdle(cts); }
+            finally { if (tab.Empty != null && tab.Empty.StartsWith("Se traduce")) tab.Empty = null; BooksIdle(cts); }
+        }
+
+        /// <summary>
+        /// „Descărcabil” trebuie să fie adevărat: linkurile directe (Google Books dă linkuri care uneori duc la o pagină de
+        /// verificare sau de citire) se încearcă în fundal; cele care nu dau un fișier de carte devin „liber online”.
+        /// </summary>
+        void VerifyDirectFiles(List<Book> books, CancellationToken ct)
+        {
+            foreach (var b0 in books)
+            {
+                var b = b0;
+                string url = b.DirectUrls[0];
+                Task.Run(async () =>
+                {
+                    DeepSearch.ProbeResult p = null;
+                    try { p = await DeepSearch.Probe(url, ct).ConfigureAwait(false); } catch { }
+                    if (ct.IsCancellationRequested) return;
+                    BeginInvokeSafe(() =>
+                    {
+                        if (p != null && FileSafety.BookTypes.Contains(p.Type))
+                        {
+                            b.Note = "verificat: " + p.Type.ToUpperInvariant() + (p.Size > 0 ? ", " + DownloadItem.FormatSize(p.Size) : "");
+                            if (p.Size > 0) b.FileSize = DownloadItem.FormatSize(p.Size);
+                        }
+                        else
+                        {
+                            b.DirectUrls.Clear();
+                            b.FileType = "";
+                            b.Access = BookAccess.Free;
+                            b.Note = "Google Books nu oferă fișierul spre descărcare directă; se poate citi online";
+                        }
+                        RefreshBookRow(b);
+                    });
+                });
+            }
         }
 
         static KeyValuePair<string, Func<Task<List<Book>>>> Job(string name, Func<Task<List<Book>>> f)
@@ -278,32 +366,36 @@ namespace BookDownloader
             FindFilesFor(b);
         }
 
-        void RememberBack()
+        const string BackText = "← Înapoi la rezultatele anterioare";
+
+        void RememberBack(BookTab tab)
         {
-            if (backResults != null) return;
-            backResults = lastResults;
-            backLabel = lblResults.Text;
+            if (tab.Back != null) return;
+            tab.Back = tab.Results;
+            tab.BackLabel = tab.Label;
+            tab.BackLinkText = tab.LinkText;
+            tab.BackLinkQuery = tab.LinkQuery;
         }
 
         void ShowFilesView(Book b, List<Book> files)
         {
-            RememberBack();
+            var tab = CurTab;
+            RememberBack(tab);
             lastResults = files.ToList();
             ShowResults();
-            lblResults.Text = files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + ShortTitle(b.Title) + "”";
-            lnkSuggest.Text = "← Înapoi la rezultatele anterioare";
-            lnkSuggest.Visible = true;
+            TabLabel(tab, files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + ShortTitle(b.Title) + "”");
+            TabLink(tab, BackText, null);
             if (lvBooks.Items.Count > 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
         }
 
-        void GoBack()
+        void GoBack(BookTab tab)
         {
-            if (backResults == null) return;
-            lastResults = backResults;
-            backResults = null;
-            lnkSuggest.Visible = false;
-            ShowResults();
-            lblResults.Text = backLabel ?? "Rezultate";
+            if (tab.Back == null) return;
+            var back = tab.Back;
+            tab.Back = null;
+            TabLink(tab, tab.BackLinkText, tab.BackLinkQuery);
+            if (tab == CurTab) { lastResults = back; ShowResults(); } else tab.Results = back;
+            TabLabel(tab, tab.BackLabel ?? "Rezultate");
         }
 
         /// <summary>Caută fișierele unei cărți din catalog în toate sursele bifate.</summary>
@@ -313,12 +405,12 @@ namespace BookDownloader
             var cts = new CancellationTokenSource();
             searchCts = cts;
             var ct = cts.Token;
-            RememberBack();
+            var tab = CurTab;
+            RememberBack(tab);
             string title = ShortTitle(b.Title);
             string q = (title + " " + DeepSearch.Surname(b.Authors.FirstOrDefault())).Trim();
-            lnkSuggest.Text = "← Înapoi la rezultatele anterioare";
-            lnkSuggest.Visible = true;
-            lblResults.Text = "Caut fișierele pentru „" + title + "”…";
+            TabLink(tab, BackText, null);
+            TabLabel(tab, "Caut fișierele pentru „" + title + "”…");
             BooksBusy(cts, "Caut fișierele pentru „" + title + "”");
             var tok = StoreSearch.Tokens(title);
             Func<List<Book>, List<Book>> relevant = list => list.Where(x =>
@@ -333,30 +425,26 @@ namespace BookDownloader
                 if (srcs.Count == 0) srcs = BookSourceList.Select(x => x[0]).ToList();
                 var run = await SearchAllSources(q, "t,a,s,y,p,i", "l,f", 50, srcs, ct, (part, waiting) =>
                 {
-                    lastResults = relevant(part.Books);
-                    ShowResults();
+                    TabBooks(tab, relevant(part.Books));
                 });
                 ct.ThrowIfCancellationRequested();
                 var files = relevant(run.Books);
                 if (files.Count == 0)
                 {
                     // nu golim lista: revenim la rezultatele de dinainte și spunem ce s-a întâmplat
-                    GoBack();
-                    foreach (ListViewItem it in lvBooks.Items) if (((Book)it.Tag).Id == b.Id) { it.Selected = true; it.EnsureVisible(); break; }
+                    GoBack(tab);
+                    if (tab == CurTab) foreach (ListViewItem it in lvBooks.Items) if (((Book)it.Tag).Id == b.Id) { it.Selected = true; it.EnsureVisible(); break; }
                     SetStatus("Niciun fișier pentru „" + title + "” în bibliotecile online. Încearcă „Caută pe tot internetul” (clic-dreapta) sau pagina Disponibilitate.");
                     ShowNotice(GSearch, Theme.Warning, "Niciun fișier în bibliotecile online", "„" + title + "”: încearcă „Caută pe tot internetul” din meniul clic-dreapta.", () => ShowPage(pageBooks, navBooks));
                     return;
                 }
-                lastResults = files;
-                ShowResults();
-                lblResults.Text = files.Count == 0 ? "Niciun fișier pentru „" + title + "” în bibliotecile online"
-                                : files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + title + "”";
+                TabBooks(tab, files);
+                TabLabel(tab, files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + title + "”");
                 SetStatus(files.Count == 0 ? "Niciun fișier găsit. Încearcă „Căutare avansată pe internet” din meniul clic-dreapta sau verifică disponibilitatea în librării." : "Gata.");
-                if (files.Count == 0) booksEmpty.Text = "Cartea nu are fișiere în bibliotecile online.\nPoți încerca „Căutare avansată” (caută pe tot internetul) sau pagina Disponibilitate.";
-                if (lvBooks.Items.Count > 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
+                if (tab == CurTab && lvBooks.Items.Count > 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { lblResults.Text = "Căutarea fișierelor a eșuat"; SetStatus(Http.Inner(ex).Message); }
+            catch (Exception ex) { TabLabel(tab, "Căutarea fișierelor a eșuat"); SetStatus(Http.Inner(ex).Message); }
             finally { BooksIdle(cts); }
         }
 
@@ -405,16 +493,17 @@ namespace BookDownloader
             var cts = new CancellationTokenSource();
             deepCts = cts;
             var ct = cts.Token;
-            backResults = null;
-            lnkSuggest.Visible = false;
+            var tab = CurTab;
+            tab.Back = null;
+            TabLink(tab, null, null);
             deepLog.Clear();
             Action<string> log = line => deepLog.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
             log("Căutare avansată: „" + req.Title + "”" + (req.Author.Length > 0 ? " de " + req.Author : "") + "  ·  limbi: " +
                 (req.Langs.Count == 0 ? "doar originalul" : string.Join(", ", req.Langs)) + "  ·  " + (req.Thorough ? "completă" : "rapidă"));
             BooksBusy(cts, "Căutare avansată: „" + req.Title + "”");
-            lastResults = new List<Book>();
-            ShowResults();
-            booksEmpty.Text = "Caut în toate bibliotecile, apoi pe internet…\nRezultatele verificate apar aici pe măsură ce sunt găsite.";
+            TabBooks(tab, new List<Book>());
+            const string searching = "Caut în toate bibliotecile, apoi pe internet…\nRezultatele verificate apar aici pe măsură ce sunt găsite.";
+            TabEmpty(tab, searching);
             var sw = Stopwatch.StartNew();
             var precise = new List<Book>();
             var web = new List<Book>();
@@ -422,9 +511,9 @@ namespace BookDownloader
             Action refresh = () =>
             {
                 if (deepCts != cts) return;
-                ShowKeepingSelection(precise.Concat(web).ToList());
-                lblResults.Text = "Căutare avansată  ·  " + precise.Count + " în biblioteci, " + web.Count + " de pe internet  ·  " + prog.Queries + " interogări, " +
-                                  prog.Pages + " pagini și " + prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss");
+                TabBooks(tab, precise.Concat(web).ToList());
+                TabLabel(tab, "Căutare avansată  ·  " + precise.Count + " în biblioteci, " + web.Count + " de pe internet  ·  " + prog.Queries + " interogări, " +
+                              prog.Pages + " pagini și " + prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss"));
             };
             SetStatus("Căutare avansată pentru „" + req.Title + "”. Poate dura câteva minute; o poți opri oricând.");
             var titleTok = StoreSearch.Tokens(req.Title);
@@ -455,12 +544,12 @@ namespace BookDownloader
                 await Task.Delay(50);
                 refresh();
                 int verified = web.Count(b => b.Note.StartsWith("verificat"));
-                lblResults.Text = (precise.Count + web.Count) + " rezultate pentru „" + req.Title + "”  ·  " + precise.Count + " în biblioteci, " + web.Count +
-                                  " de pe internet (" + verified + " verificate)  ·  " + sw.Elapsed.ToString(@"m\:ss");
+                TabLabel(tab, (precise.Count + web.Count) + " rezultate pentru „" + req.Title + "”  ·  " + precise.Count + " în biblioteci, " + web.Count +
+                              " de pe internet (" + verified + " verificate)  ·  " + sw.Elapsed.ToString(@"m\:ss"));
                 log("Gata: " + precise.Count + " în biblioteci, " + web.Count + " de pe internet.");
                 if (precise.Count + web.Count == 0)
                 {
-                    booksEmpty.Text = "Nu am găsit nicio copie verificată.\nPoți deschide aceleași căutări în browser (Google, Yandex, Bing) cu butonul „Caută și în browser”.";
+                    TabEmpty(tab, "Nu am găsit nicio copie verificată.\nPoți deschide aceleași căutări în browser (Google, Yandex, Bing) cu butonul „Caută și în browser”.");
                     SetStatus("Nicio copie verificată. Vezi „Jurnalul căutării” pentru detalii.");
                     NotifyDone(navBooks, Tone.Warning, "Căutarea avansată s-a terminat", "Nicio copie verificată pentru „" + req.Title + "”.");
                 }
@@ -470,10 +559,11 @@ namespace BookDownloader
                     NotifyDone(navBooks, Tone.Success, "Căutarea avansată s-a terminat", (precise.Count + web.Count) + " rezultate pentru „" + req.Title + "”  ·  clic pentru a le vedea");
                 }
             }
-            catch (OperationCanceledException) { log("Oprită de utilizator."); lblResults.Text = "Căutarea avansată a fost oprită  ·  " + (precise.Count + web.Count) + " rezultate"; }
+            catch (OperationCanceledException) { log("Oprită de utilizator."); TabLabel(tab, "Căutarea avansată a fost oprită  ·  " + (precise.Count + web.Count) + " rezultate"); }
             catch (Exception ex) { log("Eroare: " + Http.Inner(ex).Message); SetStatus("Căutarea avansată a eșuat: " + Http.Inner(ex).Message); }
             finally
             {
+                if (tab.Empty == searching) tab.Empty = null;
                 if (deepCts == cts) deepCts = null;
                 BooksIdle(cts);
             }

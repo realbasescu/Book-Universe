@@ -48,10 +48,13 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
 .chip .n { color: var(--muted); font-size: 12px; }
 .count { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
 
-/* forme: anticariat = cerc, librărie = pătrat rotunjit */
-.shape { display: inline-block; width: 10px; height: 10px; background: var(--muted); }
-.shape.a { border-radius: 50%; }
-.shape.l { border-radius: 2px; }
+/* forme: anticariat = cerc, librărie = o carte deschisă */
+.shape { display: inline-block; width: 10px; height: 10px; background: var(--muted); border-radius: 50%; }
+.bk { display: inline-block; width: 15px; height: 12px; vertical-align: middle; overflow: visible; }
+.bk .p { fill: var(--muted); stroke: var(--bg); stroke-width: 1.3; stroke-linejoin: round; }
+.bk .s { fill: none; stroke: var(--bg); stroke-width: 1.3; }
+.bk.site .p { fill: var(--site); }
+.bk.nosite .p { fill: var(--nosite); }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .dot.site, .shape.site { background: var(--site); }
 .dot.nosite, .shape.nosite { background: var(--nosite); }
@@ -69,7 +72,17 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
 /* marcajele */
 .pin { width: 14px; height: 14px; border: 2px solid var(--bg); box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.35); transition: transform .12s; }
 .pin.a { border-radius: 50%; }
-.pin.l { border-radius: 3px; }
+/* librăria: cartea deschisă (SVG), cu aceleași culori și același contur ca cercul */
+.pinb { width: 22px; height: 18px; filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); transition: transform .12s; cursor: pointer; }
+.pinb svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.pinb .p { stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
+.pinb .s { fill: none; stroke: var(--bg); stroke-width: 1.4; }
+.pinb.site .p { fill: var(--site); }
+.pinb.nosite .p { fill: var(--nosite); }
+.pinb:hover { transform: scale(1.3); }
+.pinb.sel { transform: scale(1.5); }
+.pinb.sel .p { stroke: var(--text); stroke-width: 1.8; }
+.pinb.small { width: 17px; height: 14px; }
 .pin.site { background: var(--site); }
 .pin.nosite { background: var(--nosite); }
 .pin:hover { transform: scale(1.35); }
@@ -138,7 +151,7 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
   <div id="results"></div>
   <div class="chips">
     <button class="chip on" data-f="a"><i class="shape a"></i>Anticariate <span class="n" id="na"></span></button>
-    <button class="chip on" data-f="l"><i class="shape l"></i>Librării <span class="n" id="nl"></span></button>
+    <button class="chip on" data-f="l"><svg class="bk" viewBox="0 0 20 16"><path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 10 15.3C12.6 13.7 16 13.4 19 14.2V2.1C16 1.3 12.6 1.6 10 3.2Z"/><path class="s" d="M10 3.4V15"/></svg>Librării <span class="n" id="nl"></span></button>
     <button class="chip" data-f="site">Doar cu site</button>
   </div>
   <div class="count" id="count"></div>
@@ -147,7 +160,7 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
 <div id="legend" class="glass">
   <div><i class="dot site"></i>are site (se poate comanda online)</div>
   <div><i class="dot nosite"></i>fără site</div>
-  <div><i class="shape a"></i>anticariat &nbsp; <i class="shape l"></i>librărie</div>
+  <div><i class="shape a"></i>anticariat &nbsp; <svg class="bk" viewBox="0 0 20 16"><path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 10 15.3C12.6 13.7 16 13.4 19 14.2V2.1C16 1.3 12.6 1.6 10 3.2Z"/><path class="s" d="M10 3.4V15"/></svg>librărie</div>
   <div class="src" id="src"></div>
 </div>
 
@@ -195,7 +208,14 @@ var layer = L.layerGroup().addTo(map);
 function hasSite(p) { return !!p.web; }
 function visible(p) { return (p.k === "a" ? filt.a : filt.l) && (!filt.site || hasSite(p)); }
 
+// cartea deschisă: două pagini curbate și cotorul
+var BOOK = '<path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 10 15.3C12.6 13.7 16 13.4 19 14.2V2.1C16 1.3 12.6 1.6 10 3.2Z"/><path class="s" d="M10 3.4V15"/>';
+function book(cls) { return '<svg class="bk ' + cls + '" viewBox="0 0 20 16">' + BOOK + "</svg>"; }
+function shape(k, cls) { return k === "a" ? '<i class="shape a ' + cls + '"></i>' : book(cls); }
+
 function pinHtml(p, small) {
+  if (p.k !== "a")
+    return '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>";
   return '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
 }
 
@@ -238,8 +258,9 @@ function render() {
   var small = z < 11;
   singles.forEach(function (p) {
     var s = small ? 11 : 14, sel = p.id === selected;
+    var sz = p.k === "a" ? [s, s] : small ? [17, 14] : [22, 18];
     var m = L.marker([p.lat, p.lon], {
-      icon: L.divIcon({ className: "", html: pinHtml(p, small), iconSize: [s, s], iconAnchor: [s / 2, s / 2] }),
+      icon: L.divIcon({ className: "", html: pinHtml(p, small), iconSize: sz, iconAnchor: [sz[0] / 2, sz[1] / 2] }),
       keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1000 : 0
     });
     m.bindTooltip(esc(p.n) + (p.city ? ' <span style="color:var(--muted)">· ' + esc(p.city) + "</span>" : ""), { direction: "top", offset: [0, -8], className: "tip" });
@@ -278,7 +299,7 @@ function showCard(p) {
           : "Adăugat de tine";
   if (p.srcUrl) src += ' · <a href="' + esc(p.srcUrl) + '" title="' + esc(p.srcUrl) + '">' + (p.src === "osm" ? "adresă și program de pe pagina magazinului" : "pagina sursă") + "</a>";
   var h = '<div class="head">' +
-    '<span class="badge"><i class="shape ' + p.k + " " + (site ? "site" : "nosite") + '"></i>' + (p.k === "a" ? "Anticariat" : "Librărie") + "</span>" +
+    '<span class="badge">' + shape(p.k, site ? "site" : "nosite") + (p.k === "a" ? "Anticariat" : "Librărie") + "</span>" +
     '<span class="badge ' + (site ? "site" : "nosite") + '">' + (site ? "are site" : "fără site") + "</span>" +
     (p.store ? '<span class="badge" title="Se verifică în pagina Disponibilitate">în lista de magazine</span>' : "") +
     '<button class="close ico" title="Închide (Esc)" onclick="closeCard()">&#xE711;</button></div>' +
@@ -341,7 +362,7 @@ function drawHits() {
         (h.town.c ? "oraș" : "localitate") + (n ? " · " + n + " locuri în zonă" : " · niciun loc cunoscut în zonă") + "</span></div></div>";
     }
     var p = h.place;
-    return '<div class="res' + (i === hi ? " on" : "") + '" data-i="' + i + '"><span class="ico"><i class="shape ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + '"></i></span><div class="t"><b>' +
+    return '<div class="res' + (i === hi ? " on" : "") + '" data-i="' + i + '"><span class="ico">' + shape(p.k, hasSite(p) ? "site" : "nosite") + '</span><div class="t"><b>' +
       esc(p.n) + "</b><span>" + esc([p.st, p.city].filter(Boolean).join(", ") || (p.k === "a" ? "anticariat" : "librărie")) + "</span></div></div>";
   }).join("");
 }

@@ -37,12 +37,9 @@ namespace BookDownloader
             foreach (var c in new[] { searchCts, fileCheckCts, deepCts }) if (c != null) c.Cancel();
             txtQuery.Text = "";
             txtAuthor.Text = "";
-            backResults = null;
-            backLabel = null;
-            suggestQuery = null;
+            // golește doar modul afișat (precisă, tematică sau avansată); celelalte își păstrează rezultatele
+            bookTabs[bookMode] = new BookTab();
             lnkSuggest.Visible = false;
-            lastResults = new List<Book>();
-            booksSearched = false;
             ShowResults();
             lblResults.Text = "Rezultate";
             SetBookMode(bookMode);   // textul de bun venit al modului curent
@@ -54,6 +51,7 @@ namespace BookDownloader
         void ClearArticlesPage()
         {
             if (artCts != null) artCts.Cancel();
+            if (artCheckCts != null) artCheckCts.Cancel();
             if (artDeepCts != null) artDeepCts.Cancel();
             txtArtQuery.Text = "";
             txtArtAuthor.Text = "";
