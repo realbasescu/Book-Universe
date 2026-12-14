@@ -121,7 +121,11 @@ namespace BookDownloader
                                                    "&collection=" + coll + "&from=0", ct, ApiTimeout).ConfigureAwait(false);
                         if (!r.Ok || Http.IsChallenge(r)) throw new Exception(domain + ": " + (r.Error ?? "HTTP " + r.Status));
                         var root = Json().DeserializeObject(r.Body) as Dictionary<string, object>;
-                        foreach (var o in Arr(root, "books"))
+                        if (root == null) throw new Exception(domain + ": răspuns neașteptat");
+                        // API-ul pune cărțile în „result.books” (versiunile vechi: direct în „books”)
+                        var holder = root.ContainsKey("result") && root["result"] is Dictionary<string, object> ? (Dictionary<string, object>)root["result"] : root;
+                        if (!holder.ContainsKey("books")) throw new Exception(domain + ": răspuns fără listă de cărți");
+                        foreach (var o in Arr(holder, "books"))
                         {
                             var it = o as Dictionary<string, object>;
                             if (it == null) continue;
@@ -192,48 +196,112 @@ namespace BookDownloader
         }
 
         // ------------------------------------------------------------------ Anna's Archive / welib
-        static readonly Regex AnnaResult = new Regex("<a[^>]+href=\"/md5/([a-f0-9]{32})\"[^>]*>(.*?)</a>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
-
+        /// <summary>
+        /// Căutarea în Anna's Archive. Site-ul trece de obicei vizitatorii printr-o verificare automată (DDoS-Guard,
+        /// „Checking your browser…”), pe care un browser adevărat o trece singur în câteva secunde: atunci pagina se
+        /// încarcă în browserul intern, ca în Edge. O verificare care cere omului să rezolve ceva nu se ocolește.
+        /// </summary>
         public static async Task<List<Book>> SearchAnna(string query, CancellationToken ct)
         {
             var failures = new List<string>();
+            var tokens = StoreSearch.Tokens(query);
+            // după ISBN: numărul nu apare în titlu, deci rândurile nu se filtrează după cuvinte (Anna's caută ISBN-ul exact)
+            var filter = StoreSearch.IsIsbn(query) ? new List<string>() : tokens;
+            int rendered = 0;
             foreach (var domain in Mirrors.OrderedAnna())
             {
-                var r = await Http.GetText("https://" + domain + "/search?q=" + Uri.EscapeDataString(query.Trim()), ct, ApiTimeout).ConfigureAwait(false);
-                if (r.Error != null) { failures.Add(domain + ": " + r.Error); continue; }
-                if (!r.Ok || Http.IsChallenge(r)) { failures.Add(domain + ": verificare anti-bot"); continue; }
-                var books = new List<Book>();
-                var seen = new HashSet<string>();
-                foreach (Match m in AnnaResult.Matches(r.Body))
+                string url = "https://" + domain + "/search?q=" + Uri.EscapeDataString(query.Trim());
+                var r = await Http.GetText(url, ct, ApiTimeout).ConfigureAwait(false);
+                List<Book> books = r.Error == null && r.Ok && !Http.IsChallenge(r) ? ParseAnna(r.Body, domain, filter) : null;
+                if (books == null && r.Error == null && PageRenderer.Enabled && rendered < 2)
                 {
-                    string md5 = m.Groups[1].Value.ToLowerInvariant();
-                    string inner = m.Groups[2].Value;
-                    var h3 = Regex.Match(inner, "<h3[^>]*>(.*?)</h3>", RegexOptions.Singleline);
-                    string title = Html.Text(h3.Success ? h3.Groups[1].Value : inner);
-                    if (title.Length == 0 || !seen.Add(md5)) continue;
-                    var b = new Book { Id = md5, Title = title, Source = "Anna's Archive", Mirror = domain };
-                    var meta = Regex.Match(Html.Text(inner), @"\b(pdf|epub|mobi|azw3|djvu|fb2|cbz|cbr|txt|doc|rtf)\b", RegexOptions.IgnoreCase);
-                    if (meta.Success) b.FileType = meta.Value.ToLowerInvariant();
-                    var size = Regex.Match(Html.Text(inner), @"\d+(?:\.\d+)?\s?(?:KB|MB|GB)", RegexOptions.IgnoreCase);
-                    if (size.Success) b.FileSize = size.Value;
-                    var italic = Regex.Match(inner, "<div[^>]*italic[^>]*>(.*?)</div>", RegexOptions.Singleline);
-                    if (italic.Success) b.Authors.Add(Html.Text(italic.Groups[1].Value));
-                    books.Add(b);
+                    rendered++;
+                    var rr = await PageRenderer.Render(url, tokens, ct, TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                    if (rr.Error == null && rr.Ok) books = ParseAnna(rr.Body, domain, filter);
+                    if (books == null) { failures.Add(domain + ": " + (rr.Error ?? "verificare anti-bot (și în browserul intern)")); continue; }
                 }
+                if (books == null) { failures.Add(domain + ": " + (r.Error ?? (Http.IsChallenge(r) || !r.Ok ? "verificare anti-bot" : "pagină de rezultate necunoscută"))); continue; }
                 Mirrors.WorkingAnna = domain;
                 return books;
             }
             throw new Exception("Anna's Archive / welib cer verificare anti-bot sau nu răspund (" + string.Join("; ", failures.Take(3)) + ")");
         }
 
+        static readonly Regex AnnaRow = new Regex(@"<div class=""flex\s+pt-3 pb-3 border-b[^""]*"">", RegexOptions.IgnoreCase);
+        static readonly Regex AnnaTitle = new Regex(@"<a href=""/md5/([a-f0-9]{32})""[^>]*\bjs-vim-focus\b[^>]*>([\s\S]*?)</a>", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Rezultatele din pagina de căutare Anna's Archive (fiecare rând: titlu, autor, editură și linia „Italian [it] · PDF · 11.1MB · 2001”).
+        /// null = pagina nu e o pagină de rezultate (verificare, eroare). Banda cu descărcările recente de sus nu se ia în seamă,
+        /// iar rezultatele fără cuvintele căutate în titlu, autor sau numele fișierului (potriviri doar în descriere) se lasă deoparte.
+        /// </summary>
+        public static List<Book> ParseAnna(string html, string domain, List<string> tokens)
+        {
+            if (string.IsNullOrEmpty(html)) return null;
+            html = Regex.Replace(html, @"<!--[\s\S]*?-->", " ");
+            var starts = AnnaRow.Matches(html).Cast<Match>().Select(m => m.Index).ToList();
+            if (starts.Count == 0)
+            {
+                // fără rânduri: o pagină de rezultate goală are totuși lista (sau mesajul „nimic găsit”)
+                bool resultsPage = html.Contains("js-aarecord-list-outer") || Regex.IsMatch(html, @"No files found|Nu s-au găsit fișiere|0 results", RegexOptions.IgnoreCase);
+                if (!resultsPage) return null;
+                // pagina are rezultate, dar în altă formă: rândurile încep la linkul titlului
+                starts = AnnaTitle.Matches(html).Cast<Match>().Select(m => m.Index).ToList();
+            }
+            var books = new List<Book>();
+            var seen = new HashSet<string>();
+            for (int i = 0; i < starts.Count; i++)
+            {
+                int end = i + 1 < starts.Count ? starts[i + 1] : Math.Min(html.Length, starts[i] + 12000);
+                string row = html.Substring(starts[i], end - starts[i]);
+                var tm = AnnaTitle.Match(row);
+                if (!tm.Success) continue;
+                string md5 = tm.Groups[1].Value.ToLowerInvariant();
+                string title = Html.Text(tm.Groups[2].Value).Trim();
+                if (title.Length == 0 || !seen.Add(md5)) continue;
+                var b = new Book { Id = md5, Title = title, Source = "Anna's Archive", Mirror = domain };
+                var au = Regex.Match(row, @"<a[^>]*>\s*<span class=""[^""]*mdi--user-edit[^""]*""[^>]*></span>([\s\S]*?)</a>");
+                if (au.Success) { string a = Html.Text(au.Groups[1].Value).Trim(); if (a.Length > 0 && !a.Equals("Author Unknown", StringComparison.OrdinalIgnoreCase)) b.Authors.Add(a); }
+                var pub = Regex.Match(row, @"<a[^>]*>\s*<span class=""[^""]*mdi--company[^""]*""[^>]*></span>([\s\S]*?)</a>");
+                if (pub.Success) b.Publisher = Html.Text(pub.Groups[1].Value).Trim();
+                string path = Html.Text(Regex.Match(row, @"<div class=""[^""]*font-mono[^""]*"">([\s\S]*?)</div>").Groups[1].Value);
+                var meta = Regex.Match(row, @"<div class=""[^""]*font-semibold text-sm[^""]*"">([\s\S]*?)(?:<a\b|</div>)");
+                string line = meta.Success ? Html.Text(meta.Groups[1].Value) : "";
+                var codes = Regex.Matches(line, @"\[([a-z]{2,3})(?:-[A-Za-z]+)?\]").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+                b.Language = string.Join(", ", codes);
+                foreach (var part in line.Split('·').Select(x => x.Trim()))
+                {
+                    if (Regex.IsMatch(part, @"^(pdf|epub|mobi|azw3|djvu|fb2|cbz|cbr|txt|doc|docx|rtf|chm|lit)$", RegexOptions.IgnoreCase)) b.FileType = part.ToLowerInvariant();
+                    else if (Regex.IsMatch(part, @"^\d+(?:\.\d+)?\s?(?:KB|MB|GB)$", RegexOptions.IgnoreCase)) b.FileSize = part;
+                    else if (Regex.IsMatch(part, @"^(1[4-9]|20)\d\d$")) b.Year = int.Parse(part);
+                }
+                if (tokens.Count > 0)
+                {
+                    string f = StoreSearch.Fold(title + " " + b.AuthorsText + " " + b.Publisher + " " + path);
+                    int n = tokens.Count(t => StoreSearch.HasTerm(f, t));
+                    if (n < Math.Max(1, (int)Math.Ceiling(tokens.Count * 0.5))) continue;
+                }
+                books.Add(b);
+            }
+            return books;
+        }
+
         /// <summary>Linkurile externe de pe pagina /md5/ a Anna's Archive (când pagina se poate citi fără verificare).</summary>
         public static async Task<List<string>> AnnaLinks(string md5, CancellationToken ct)
         {
+            bool triedRender = false;
             foreach (var domain in Mirrors.OrderedAnna().Take(4))
             {
                 string page = "https://" + domain + "/md5/" + md5;
                 var r = await Http.GetText(page, ct, ApiTimeout).ConfigureAwait(false);
-                if (!r.Ok || Http.IsChallenge(r)) continue;
+                if (r.Error == null && (!r.Ok || Http.IsChallenge(r)) && PageRenderer.Enabled && !triedRender)
+                {
+                    // verificarea automată „Checking your browser…” trece singură în browserul intern
+                    triedRender = true;
+                    var rr = await PageRenderer.Render(page, new[] { md5.Substring(0, 8) }, ct, TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                    if (rr.Error == null && rr.Ok && rr.Body.Contains(md5)) r = rr;
+                }
+                if (!r.Ok || (Http.IsChallenge(r) && !r.Body.Contains("/md5/" + md5))) continue;
                 var urls = new List<string>();
                 foreach (Match m in Regex.Matches(r.Body, "href=\"([^\"]+)\"", RegexOptions.IgnoreCase))
                 {

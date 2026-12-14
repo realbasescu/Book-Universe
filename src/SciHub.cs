@@ -115,7 +115,7 @@ namespace BookDownloader
         public static async Task<ArticleMeta> GetMeta(string doi, CancellationToken ct)
         {
             if (!IsDoi(doi)) return null;
-            var r = await Http.GetText("https://api.crossref.org/works/" + Uri.EscapeDataString(doi), ct);
+            var r = await Discovery.CrossrefGet("https://api.crossref.org/works/" + Uri.EscapeDataString(doi), ct, TimeSpan.FromSeconds(30));
             if (!r.Ok) return null;
             try
             {

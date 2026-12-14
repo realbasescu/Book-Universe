@@ -54,6 +54,7 @@ namespace BookDownloader
         CancellationTokenSource searchCts;
         Panel detailBody;
         Label detailEmpty, dTitle, dAuthors, dMd5;
+        DetailPane bookPane;
         Label dYear, dLang, dFormat, dSize, dPublisher;
         Panel dMetaRows;
         NeonButton dDownload, dLinks, dOpen, dCopy;
@@ -100,7 +101,8 @@ namespace BookDownloader
             RestoreWindowPlacement();
             Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) wasMaximized = WindowState == FormWindowState.Maximized; };
             KeyPreview = true;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            // iconița ferestrei și a barei de activități urmează tema (cea din .exe e neutră)
+            ApplyThemeIcon();
             HandleCreated += (s, e) => { Theme.DarkTitleBar(this); PageRenderer.Attach(this); };
 
             SuspendLayout();
@@ -176,6 +178,98 @@ namespace BookDownloader
             return page;
         }
 
+        // ================================================================ panoul de detalii din dreapta, care se poate ascunde
+        /// <summary>
+        /// Primul clic pe un rând arată detaliile în dreapta; încă un clic pe același rând (sau ✕) le ascunde, iar lista
+        /// se lărgește (coloana titlului ia locul). Un clic pe alt rând, sau din nou pe același, le arată la loc.
+        /// Dublu-clicul (descărcarea) nu ascunde panoul.
+        /// </summary>
+        sealed class DetailPane
+        {
+            public Control Pane, Gap;
+            public ListViewItem Last;
+            System.Windows.Forms.Timer pending;
+            int scheduledAt, lastDouble = int.MinValue / 2;
+
+            public bool Collapsed { get { return !Pane.Visible; } }
+
+            public void Show()
+            {
+                Cancel();
+                if (Pane.Visible) return;
+                Pane.Visible = true;
+                Gap.Visible = true;
+            }
+
+            public void Hide()
+            {
+                Cancel();
+                if (!Pane.Visible) return;
+                Pane.Visible = false;
+                Gap.Visible = false;
+            }
+
+            public void DoubleClicked() { lastDouble = Environment.TickCount; Cancel(); }
+
+            /// <summary>Ascunde după durata unui dublu-clic, dacă între timp nu a venit unul.</summary>
+            public void HideSoon()
+            {
+                Cancel();
+                scheduledAt = Environment.TickCount;
+                pending = new System.Windows.Forms.Timer { Interval = SystemInformation.DoubleClickTime + 20 };
+                pending.Tick += (s, e) =>
+                {
+                    bool dbl = lastDouble - scheduledAt >= -SystemInformation.DoubleClickTime;
+                    Cancel();
+                    if (!dbl) Hide();
+                };
+                pending.Start();
+            }
+
+            void Cancel()
+            {
+                if (pending == null) return;
+                pending.Stop();
+                pending.Dispose();
+                pending = null;
+            }
+        }
+
+        DetailPane MakeDetailPane(ListView lv, Control pane, Control gap)
+        {
+            var d = new DetailPane { Pane = pane, Gap = gap };
+            lv.MouseClick += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0) return;
+                var it = lv.GetItemAt(e.X, e.Y);
+                if (it == null) return;
+                if (d.Collapsed) { d.Show(); d.Last = it; return; }
+                if (it == d.Last && lv.SelectedItems.Count == 1 && it.Selected) d.HideSoon();
+                else d.Last = it;
+            };
+            lv.MouseDoubleClick += (s, e) => d.DoubleClicked();
+            lv.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape && !d.Collapsed) { d.Hide(); e.Handled = true; } };
+            return d;
+        }
+
+        /// <summary>Butonul mic ✕ din colțul panoului de detalii.</summary>
+        Label CloseX(string tip, Action onClick)
+        {
+            var x = new Label
+            {
+                Dock = DockStyle.Right, Width = S(26), Text = GCancel, Font = Theme.IconsSmall, ForeColor = Theme.Muted, BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, UseMnemonic = false, AccessibleName = tip, AccessibleRole = AccessibleRole.PushButton
+            };
+            x.MouseEnter += (s, e) => x.ForeColor = Theme.Accent;
+            x.MouseLeave += (s, e) => x.ForeColor = Theme.Muted;
+            x.Click += (s, e) => onClick();
+            themeHooks.Add(() => x.ForeColor = Theme.Muted);
+            closeTips.SetToolTip(x, tip);
+            return x;
+        }
+
+        readonly ToolTip closeTips = new ToolTip();
+
         static Label Caption(string text)
         {
             var l = Theme.MakeLabel(text.ToUpperInvariant(), Theme.SmallBold, Theme.Muted);
@@ -212,15 +306,14 @@ namespace BookDownloader
             var side = new Panel { Dock = DockStyle.Left, Width = S(236), BackColor = Theme.Sidebar };
 
             var brand = new Panel { Dock = DockStyle.Top, Height = S(96), BackColor = Theme.Sidebar };
-            Bitmap logo = null;
-            try { using (var ico = new Icon(Icon, S(40), S(40))) logo = ico.ToBitmap(); } catch { }
             brand.Paint += (s, e) =>
             {
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 int x = S(22), y = S(26);
-                if (logo != null) g.DrawImage(logo, new Rectangle(x, y, S(40), S(40)));
+                if (brandLogo == null) try { brandLogo = AppIcon.Draw(S(40), Theme.IconColors()); } catch { }
+                if (brandLogo != null) g.DrawImage(brandLogo, new Rectangle(x, y, S(40), S(40)));
                 TextRenderer.DrawText(g, "Book Downloader", Theme.H2, new Point(x + S(50), y - S(1)), Theme.Text);
                 TextRenderer.DrawText(g, Theme.Current.Tagline, Theme.SmallBold, new Rectangle(x + S(51), y + S(23), brand.Width - x - S(56), S(18)), Theme.Accent,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -507,7 +600,9 @@ namespace BookDownloader
             lvBooks.Visible = false;
 
             var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-            Stack(body, detail, Gap(DockStyle.Right, 16), listCard);
+            var gap = Gap(DockStyle.Right, 16);
+            Stack(body, detail, gap, listCard);
+            bookPane = MakeDetailPane(lvBooks, detail, gap);
 
             Stack(page, header, search, Gap(DockStyle.Top, 16), body);
             SetBookMode(0);
@@ -687,13 +782,13 @@ namespace BookDownloader
                 case "Sci-Hub": return Theme.Accent2;
                 case "MotW": case "Memory of the World": return Theme.Success;
                 case "Randombook": return Theme.Warning;
-                case "Anna's Archive": return Theme.Hex(0xFB7185);
-                case "archive.org": case "Internet Archive": return Theme.Hex(0x60A5FA);
-                case "Gutenberg": case "Wikisource": return Theme.Hex(0x4ADE80);
-                case "Open Library": case "Google Books": case "Crossref": return Theme.Hex(0xC084FC);
-                case "Europeana": return Theme.Hex(0xFACC15);
-                case "Web": return Theme.Hex(0xFB923C);
-                case "Convertor": return Theme.Hex(0x2DD4BF);
+                case "Anna's Archive": return Theme.Ink(0xFB7185);
+                case "archive.org": case "Internet Archive": return Theme.Ink(0x60A5FA);
+                case "Gutenberg": case "Wikisource": return Theme.Ink(0x4ADE80);
+                case "Open Library": case "Google Books": case "Crossref": return Theme.Ink(0xC084FC);
+                case "Europeana": return Theme.Ink(0xFACC15);
+                case "Web": return Theme.Ink(0xFB923C);
+                case "Convertor": return Theme.Ink(0x2DD4BF);
                 case "CORE": case "DOAJ": case "OpenAlex": return Theme.Success;
                 default: return Theme.Accent;
             }
@@ -718,11 +813,11 @@ namespace BookDownloader
         {
             switch ((ext ?? "").ToLowerInvariant())
             {
-                case "pdf": return Theme.Hex(0xFB7185);
+                case "pdf": return Theme.Ink(0xFB7185);
                 case "epub": return Theme.Success;
                 case "mobi": case "azw3": case "azw": return Theme.Warning;
                 case "djvu": return Theme.Accent2;
-                case "fb2": return Theme.Hex(0x60A5FA);
+                case "fb2": return Theme.Ink(0x60A5FA);
                 default: return Theme.Accent;
             }
         }
@@ -737,11 +832,14 @@ namespace BookDownloader
             var emptyIcon = new Label { Dock = DockStyle.Top, Height = S(120), Font = Theme.IconsHuge, ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f), Text = GBook, TextAlign = ContentAlignment.BottomCenter, BackColor = Theme.Surface };
             themeHooks.Add(() => emptyIcon.ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f));
             var emptyWrap = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
-            Stack(emptyWrap, emptyIcon, detailEmpty);
+            var emptyTop = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
+            emptyTop.Controls.Add(CloseX("Ascunde panoul de detalii", () => bookPane.Hide()));
+            Stack(emptyWrap, emptyTop, emptyIcon, detailEmpty);
 
             detailBody = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Visible = false };
             var tag = Caption("Detalii carte");
             var tagP = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
+            tagP.Controls.Add(CloseX("Ascunde detaliile (sau clic din nou pe carte)", () => bookPane.Hide()));
             tagP.Controls.Add(tag);
             dTitle = Wrapped("", Theme.Title, Theme.Text);
             dAuthors = Wrapped("", Theme.UI, Theme.Accent);
@@ -831,7 +929,8 @@ namespace BookDownloader
             if (srcs.Contains("MotW")) add("MotW", () => Sources.SearchMotw(q, columns, ct), 25);
             if (srcs.Contains("Randombook")) add("Randombook", () => Sources.SearchRandombook(q, topics, ct), 25);
             if (srcs.Contains("archive.org")) add("archive.org", () => Sources.SearchArchive(q, columns, count, ct), 25);
-            if (srcs.Contains("Anna's")) add("Anna's", () => Sources.SearchAnna(q, ct), 30);
+            // Anna's Archive trece de obicei prin verificarea automată a browserului intern (până la ~25 s)
+            if (srcs.Contains("Anna's")) add("Anna's", () => Sources.SearchAnna(q, ct), 60);
             if (srcs.Contains("Gutenberg")) add("Gutenberg", () => Discovery.Gutenberg(q, field, ct), 20);
             if (srcs.Contains("Open Library")) add("Open Library", () => Discovery.OpenLibrary(q, field, null, Math.Min(count, 40), ct), 20);
             if (srcs.Contains("Wikisource") && (field == "t" || field == "q")) add("Wikisource", () => WikisourceAll(q, field == "t", ct), 20);
@@ -982,10 +1081,10 @@ namespace BookDownloader
             foreach (var b in lastResults)
             {
                 if (ext != null && !string.Equals(b.FileType, ext, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!Languages.Matches(b.Language, lang)) continue;
+                if (!Languages.Matches(string.IsNullOrEmpty(b.Language) ? TopicFilter.Guess(b.Title) ?? "" : b.Language, lang)) continue;
                 var it = new ListViewItem(new[]
                 {
-                    b.Title, b.AuthorsText, b.Year.HasValue ? b.Year.Value.ToString() : "", b.Language,
+                    b.Title, b.AuthorsText, b.Year.HasValue ? b.Year.Value.ToString() : "", Languages.DisplayFor(b.Language, b.Title, false),
                     b.FileSize, b.FileType, AccessText(b), b.Source == "Web" ? b.Mirror : ShortSource(b.Source)
                 });
                 it.Tag = b;
@@ -1012,7 +1111,7 @@ namespace BookDownloader
             {
                 case 1: key = b => b.AuthorsText; break;
                 case 2: key = b => b.Year ?? 0; break;
-                case 3: key = b => b.Language; break;
+                case 3: key = b => Languages.DisplayFor(b.Language, b.Title, false); break;
                 case 4: key = b => ParseSize(b.FileSize); break;
                 case 5: key = b => b.FileType; break;
                 case 6: key = b => AccessText(b); break;
@@ -1050,7 +1149,8 @@ namespace BookDownloader
                 dTitle.Text = b.Title;
                 dAuthors.Text = b.Authors.Count > 0 ? b.AuthorsText : "Autor necunoscut";
                 dYear.Text = b.Year.HasValue ? b.Year.Value.ToString() : "—";
-                dLang.Text = string.IsNullOrEmpty(b.Language) ? "—" : b.Language;
+                string dl = Languages.DisplayFor(b.Language, b.Title, true);
+                dLang.Text = dl.Length > 0 ? dl : "—";
                 dFormat.Text = string.IsNullOrEmpty(b.FileType) ? "—" : b.FileType.ToUpperInvariant();
                 dFormat.ForeColor = FormatColor(b.FileType);
                 dSize.Text = string.IsNullOrEmpty(b.FileSize) ? "—" : b.FileSize;
@@ -1245,6 +1345,20 @@ namespace BookDownloader
         /// Schimbă tema din mers: fiecare culoare și font al temei vechi e înlocuit cu cel din aceeași poziție a temei noi,
         /// în tot arborele de controale; ce se desenează manual citește oricum culorile curente.
         /// </summary>
+        Bitmap brandLogo;
+
+        /// <summary>Iconița ferestrei și sigla din meniul lateral, în culorile temei curente.</summary>
+        void ApplyThemeIcon()
+        {
+            try
+            {
+                var old = Icon;
+                Icon = AppIcon.MakeIcon(Theme.IconColors());
+                if (brandLogo != null) { brandLogo.Dispose(); brandLogo = null; }
+            }
+            catch { try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { } }
+        }
+
         void ApplyTheme(string key)
         {
             var next = Theme.Find(key);
@@ -1270,6 +1384,7 @@ namespace BookDownloader
             foreach (var h in themeHooks) { try { h(); } catch { } }
             btnTheme.Text = "Temă: " + Theme.Current.Name;
             FillThemeCombo();
+            ApplyThemeIcon();
             ResumeLayout(true);
             foreach (var lv in new[] { lvBooks, lvStores, lvArticles, lvDownloads, lvMirrors, lvProviders }) lv.FitColumn();
             Theme.DarkTitleBar(this);
@@ -1681,7 +1796,7 @@ namespace BookDownloader
             {
                 int x = 0;
                 foreach (var it in new[] { new object[] { "UP", Theme.Success, "funcționează" }, new object[] { "PROTECTED", Theme.Warning, "merge, cu verificare anti-bot" },
-                                           new object[] { "DEGRADED", Theme.Hex(0xFB923C), "probleme parțiale" }, new object[] { "DOWN", Theme.Danger, "căzut" } })
+                                           new object[] { "DEGRADED", Theme.Ink(0xFB923C), "probleme parțiale" }, new object[] { "DOWN", Theme.Danger, "căzut" } })
                 {
                     var cell = new Rectangle(x - S(10), S(10), S(300), S(26));
                     DarkListView.Pill(e.Graphics, cell, (string)it[0], (Color)it[1]);
@@ -1803,7 +1918,7 @@ namespace BookDownloader
             {
                 case "UP": return Theme.Success;
                 case "PROTECTED": return Theme.Warning;
-                case "DEGRADED": case "COLLECTING": return Theme.Hex(0xFB923C);
+                case "DEGRADED": case "COLLECTING": return Theme.Ink(0xFB923C);
                 case "DOWN": return Theme.Danger;
                 default: return Theme.Muted;
             }

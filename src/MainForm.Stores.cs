@@ -172,7 +172,7 @@ namespace BookDownloader
                 if (e.ColumnIndex == 4 && r.Status == StoreStatus.Found && r.KindText.Length > 0)
                 {
                     string k = r.KindText;
-                    DarkListView.Pill(e.Graphics, e.Bounds, k, k.StartsWith("Ebook") ? Theme.Accent : k.StartsWith("Audio") ? Theme.Accent2 : Theme.Hex(0x60A5FA));
+                    DarkListView.Pill(e.Graphics, e.Bounds, k, k.StartsWith("Ebook") ? Theme.Accent : k.StartsWith("Audio") ? Theme.Accent2 : Theme.Ink(0x60A5FA));
                     return true;
                 }
                 return false;
@@ -462,10 +462,10 @@ namespace BookDownloader
             {
                 case StoreStatus.Found:
                     if (r.Available) { c = Theme.Success; return "DISPONIBIL"; }
-                    if (r.StockUnknown) { c = Theme.Hex(0x2DD4BF); return "STOC NECUNOSCUT"; }
+                    if (r.StockUnknown) { c = Theme.Ink(0x2DD4BF); return "STOC NECUNOSCUT"; }
                     c = Theme.Warning; return "STOC EPUIZAT";
                 case StoreStatus.NotFound: c = Theme.Muted; return "NU ARE";
-                case StoreStatus.Blocked: c = Theme.Hex(0xFB923C); return "BLOCAT → BROWSER";
+                case StoreStatus.Blocked: c = Theme.Ink(0xFB923C); return "BLOCAT → BROWSER";
                 case StoreStatus.Unverifiable: c = Theme.Accent2; return "DE VERIFICAT";
                 case StoreStatus.BrowserOnly: c = Theme.Accent2; return "DOAR ÎN BROWSER";
                 case StoreStatus.Error: c = Theme.Danger; return "EROARE";

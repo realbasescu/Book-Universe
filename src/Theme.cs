@@ -22,6 +22,7 @@ namespace BookDownloader
         public bool Flat;                  // butoane și accente cu culoare plină, fără gradient
         public bool SerifHeads;            // titluri cu serife, nu îngroșate
         public float HeadScale = 1f;       // mărimea titlurilor (1 = normală)
+        public int IconBadge = -1;         // culoarea insignei din iconiță, dacă diferă de Accent2 (-1 = automată)
     }
 
     /// <summary>
@@ -146,6 +147,20 @@ namespace BookDownloader
                 UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
                 HeadFonts = new[] { "Georgia", "Cambria", "Times New Roman" }, MonoFonts = new[] { "Cascadia Mono", "Consolas" },
                 HeadStyle = FontStyle.Regular, Radius = 0.75f, Tagline = "BIBLIOTECĂ  ·  ANTICARIAT"
+            },
+            new Palette
+            {
+                // după sci-hub: hârtie (îngălbenită, ca să nu orbească), text gri-închis, roșu-închis (#8B0000) la butoane și titluri,
+                // galben-muștar (#E8A202) la evidențieri, litere de mașină de scris, colțuri abia rotunjite, fără gradient
+                Key = "scihub", Name = "Sci-Hub", Description = "hârtie veche, roșu-închis și muștar, litere de mașină de scris",
+                // hârtie îngălbenită, nu albă: aceeași estetică, mai puțin luminoasă
+                Bg = 0xDEDAD0, Sidebar = 0xD5D0C4, Surface = 0xE9E5DC, SurfaceAlt = 0xE3DFD5, Surface2 = 0xDCD7CC,
+                Hover = 0xD2CBBD, Border = 0xB9B2A3, Text = 0x2B2824, TextSoft = 0x3A3631, Muted = 0x66605A,
+                Accent = 0x8B0000, Accent2 = 0x9A6600, Selection = 0xE6CF96, Success = 0x2E7D32, Warning = 0x9A6700,
+                Danger = 0xB71C1C, OnAccent = 0xFFFFFF, Flat = true,
+                UiFonts = new[] { "Segoe UI" }, UiBoldFonts = new[] { "Segoe UI Semibold" },
+                HeadFonts = new[] { "Courier New", "Courier Prime" }, MonoFonts = new[] { "Consolas", "Cascadia Mono" },
+                HeadStyle = FontStyle.Bold, SerifHeads = true, Radius = 0.35f, UiSize = 9.5f, Tagline = "emanciparea cunoașterii", IconBadge = 0xE8A202
             },
         };
 
@@ -289,6 +304,61 @@ namespace BookDownloader
 
         public static Color Hex(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
+        /// <summary>
+        /// O culoare de semnalizare (sursă, format, stare) lizibilă pe tema curentă: pe temele închise rămâne cum e,
+        /// pe cele deschise se închide până are contrast suficient cu fundalul cardurilor (pastelurile nu se văd pe alb).
+        /// </summary>
+        public static Color Ink(int rgb)
+        {
+            var c = Hex(rgb);
+            if (IsDark) return c;
+            for (int i = 0; i < 12 && Contrast(c, Surface) < 4.2; i++) c = Mix(c, Color.Black, 0.12f);
+            return c;
+        }
+
+        static double Lin(int v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+
+        /// <summary>
+        /// Culorile iconiței pentru tema curentă. Temele închise: plăcuța în nuanța fundalului, cu margine și insignă
+        /// în culoarea de accent. Temele deschise: plăcuța în culoarea de accent (închisă), insigna în a doua culoare.
+        /// </summary>
+        public static AppIcon.Colors IconColors()
+        {
+            Color white = Color.FromArgb(0xFA, 0xF8, 0xF3);
+            var c = new AppIcon.Colors { Page = white };
+            if (IsDark)
+            {
+                c.TileTop = Mix(Surface2, Accent, 0.14f);
+                c.TileBottom = Mix(Sidebar, Color.Black, 0.2f);
+                c.Edge = Color.FromArgb(170, Mix(Accent, Color.White, 0.25f));
+                c.PageShade = Mix(white, Accent, 0.16f);
+                c.Lines = Mix(Accent, Surface, 0.25f);
+                c.Badge = Accent;
+                c.Arrow = Luma(Accent) > 0.55 ? Mix(Sidebar, Color.Black, 0.3f) : Color.White;
+            }
+            else
+            {
+                Color ink = Luma(Accent) < 0.45 ? Accent : Text;
+                Color second = Current != null && Current.Flat && Accent2.ToArgb() == Accent.ToArgb() ? Text : Accent2;
+                c.TileTop = Mix(ink, Color.White, 0.12f);
+                c.TileBottom = Mix(ink, Color.Black, 0.3f);
+                c.Edge = Color.FromArgb(120, Color.White);
+                c.PageShade = Mix(white, second, 0.18f);
+                c.Lines = Mix(ink, white, 0.45f);
+                c.Badge = Current != null && Current.IconBadge >= 0 ? Hex(Current.IconBadge) : second;
+                c.Arrow = Luma(c.Badge) > 0.6 ? c.TileBottom : Color.White;
+            }
+            c.BadgeEdge = c.TileBottom;
+            return c;
+        }
+
+        /// <summary>Raportul de contrast WCAG dintre două culori (1–21).</summary>
+        public static double Contrast(Color a, Color b)
+        {
+            double la = 0.2126 * Lin(a.R) + 0.7152 * Lin(a.G) + 0.0722 * Lin(a.B), lb = 0.2126 * Lin(b.R) + 0.7152 * Lin(b.G) + 0.0722 * Lin(b.B);
+            return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        }
+
         public static Color Mix(Color a, Color b, float t)
         {
             return Color.FromArgb(255, (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
@@ -341,6 +411,10 @@ namespace BookDownloader
             EventHandler apply = (s, e) => { try { SetWindowTheme(c.Handle, IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } };
             if (c.IsHandleCreated) apply(c, EventArgs.Empty);
             c.HandleCreated += apply;
+            // la schimbarea temei (deschisă ↔ închisă) barele de derulare trec și ele pe noua culoare
+            Action again = () => { if (!c.IsDisposed && c.IsHandleCreated) { apply(c, EventArgs.Empty); c.Invalidate(true); } };
+            Changed += again;
+            c.Disposed += (s, e) => Changed -= again;
         }
 
         public static void Cue(TextBox t, string text)
@@ -727,6 +801,8 @@ namespace BookDownloader
         public Func<DrawListViewSubItemEventArgs, bool> CustomCell;
         public int FillColumn = -1;
         ListViewItem hot;
+        HeaderPainter header;
+        bool fitting;
 
         public DarkListView()
         {
@@ -744,6 +820,70 @@ namespace BookDownloader
             Theme.DarkScrollbars(this);
             // rânduri mai înalte și aerisite
             SmallImageList = new ImageList { ImageSize = new Size(1, Theme.S(30)) };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var h = SendMessage(Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);   // LVM_GETHEADER
+            if (h != IntPtr.Zero) { header = new HeaderPainter(this); header.AssignHandle(h); }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (header != null) { header.ReleaseHandle(); header = null; }
+            base.OnHandleDestroyed(e);
+        }
+
+        // o coloană îngustată de mână: coloana care umple (titlul) ia spațiul rămas, ca să nu rămână un gol la dreapta
+        protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e)
+        {
+            base.OnColumnWidthChanged(e);
+            int col = FillColumn >= 0 ? FillColumn : Columns.Count - 1;
+            if (!fitting && e.ColumnIndex != col && IsHandleCreated) FitColumn();
+            if (header != null) header.Repaint();
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, ref RECT l);
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr h, IntPtr r, bool erase);
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+        /// <summary>
+        /// Antetul listei: coloanele se desenează în OnDrawColumnHeader, dar zona goală de după ultima coloană o desenează
+        /// Windows, în alb. O acoperim cu culoarea temei după fiecare desenare.
+        /// </summary>
+        sealed class HeaderPainter : NativeWindow
+        {
+            readonly DarkListView owner;
+            public HeaderPainter(DarkListView o) { owner = o; }
+
+            public void Repaint() { if (Handle != IntPtr.Zero) InvalidateRect(Handle, IntPtr.Zero, true); }
+
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (m.Msg != 0x000F && m.Msg != 0x0014) return;   // WM_PAINT, WM_ERASEBKGND
+                try
+                {
+                    RECT client;
+                    if (!GetClientRect(Handle, out client)) return;
+                    int right = 0;
+                    for (int i = 0; i < owner.Columns.Count; i++)
+                    {
+                        var r = new RECT();
+                        if (SendMessage(Handle, 0x1207, (IntPtr)i, ref r) != IntPtr.Zero) right = Math.Max(right, r.Right);   // HDM_GETITEMRECT
+                    }
+                    if (right >= client.Right) return;
+                    using (var g = Graphics.FromHwnd(Handle))
+                    {
+                        using (var b = new SolidBrush(Theme.Sidebar)) g.FillRectangle(b, right, 0, client.Right - right, client.Bottom);
+                        using (var p = new Pen(Theme.Border)) g.DrawLine(p, right, client.Bottom - 1, client.Right, client.Bottom - 1);
+                    }
+                }
+                catch { }
+            }
         }
 
         protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
@@ -806,7 +946,10 @@ namespace BookDownloader
             int others = 0;
             for (int i = 0; i < Columns.Count; i++) if (i != col) others += Columns[i].Width;
             int w = ClientSize.Width - others - 1;
-            Columns[col].Width = Math.Max(Theme.S(140), w);
+            fitting = true;
+            try { Columns[col].Width = Math.Max(Theme.S(140), w); }
+            finally { fitting = false; }
+            if (header != null) header.Repaint();
         }
 
         protected override void WndProc(ref Message m)

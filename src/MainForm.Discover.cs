@@ -81,7 +81,7 @@ namespace BookDownloader
             if (t == "descărcabil" || t == "fișier verificat" || Regex.IsMatch(t, @"^\d+ fișier")) return Theme.Success;
             if (t == "fișier probabil") return Theme.Warning;
             if (t == "liber online" || t == "pagină web") return Theme.Accent;
-            if (t == "împrumut online") return Theme.Hex(0xFB923C);
+            if (t == "împrumut online") return Theme.Ink(0xFB923C);
             if (t.StartsWith("caut")) return Theme.Accent2;
             return Theme.Muted;
         }
@@ -91,6 +91,7 @@ namespace BookDownloader
             foreach (ListViewItem it in lvBooks.Items)
                 if (it.Tag == b)
                 {
+                    it.SubItems[3].Text = Languages.DisplayFor(b.Language, b.Title, false);
                     it.SubItems[4].Text = b.FileSize;
                     it.SubItems[5].Text = b.FileType;
                     it.SubItems[6].Text = AccessText(b);
@@ -166,6 +167,7 @@ namespace BookDownloader
             SetStatus("Căutare tematică: „" + q + "”…");
             TabBooks(tab, new List<Book>());
             TabEmpty(tab, "Se traduce tema și se caută în cataloage…");
+            Discovery.CrossrefFellBack = false;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -200,7 +202,8 @@ namespace BookDownloader
                     {
                         List<Book> res = null;
                         string err = null;
-                        try { res = await Capped(job.Value(), job.Key == "LibGen" ? 40 : 20, ct).ConfigureAwait(false); }
+                        // Crossref răspunde la o cerere pe secundă: cererile lui stau la rând, apoi trec la rezerva OpenAlex
+                        try { res = await Capped(job.Value(), job.Key == "LibGen" ? 40 : job.Key == "Crossref" ? 50 : 20, ct).ConfigureAwait(false); }
                         catch (OperationCanceledException) { if (ct.IsCancellationRequested) return; err = "timp expirat"; }
                         catch (Exception ex) { err = Http.Inner(ex).Message; }
                         BeginInvokeSafe(() =>
@@ -229,6 +232,7 @@ namespace BookDownloader
                 TabLabel(tab, final.Count == 0 ? "Nicio carte găsită pentru „" + q + "”" : info);
                 TabEmpty(tab, final.Count == 0 ? (dropped > 0 ? "Niciun rezultat pe temă în limbile alese (" + dropped + " cărți ascunse: altă temă sau altă limbă).\nÎncearcă o formulare mai generală sau bifează mai multe limbi." : "Niciun rezultat.\nÎncearcă o formulare mai generală sau bifează mai multe limbi și cataloage.") : null);
                 SetStatus((final.Count == 0 ? "Niciun rezultat." : "Gata. Pentru fișele fără fișier verific acum dacă există fișiere pe LibGen.") +
+                          (Discovery.CrossrefFellBack ? "  Crossref a fost ocupat: o parte din căutări au mers la rezerva lui, OpenAlex." : "") +
                           (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
                 if (tab == CurTab && lvBooks.Items.Count > 0 && lvBooks.SelectedItems.Count == 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
                 StartFileChecks(final.Where(b => b.Access != BookAccess.File && b.Access != BookAccess.Page).Take(15).ToList());
@@ -341,7 +345,7 @@ namespace BookDownloader
             Func<Book, bool> same = x =>
             {
                 string ft = StoreSearch.Fold(x.Title);
-                int n = titleTok.Count(t => ft.Contains(t));
+                int n = titleTok.Count(t => StoreSearch.HasTerm(ft, t));
                 return n >= Math.Max(1, (int)Math.Ceiling(titleTok.Count * 0.8)) && (surname.Length < 3 || StoreSearch.Fold(x.AuthorsText).Contains(surname));
             };
             var found = new List<Book>();
@@ -417,7 +421,7 @@ namespace BookDownloader
             {
                 if (x.Access != BookAccess.File) return false;   // doar rezultate cu fișier, nu alte fișe de catalog
                 string f = StoreSearch.Fold(x.Title);
-                return tok.Count(t => f.Contains(t)) >= Math.Max(1, (int)Math.Ceiling(tok.Count * 0.7));
+                return tok.Count(t => StoreSearch.HasTerm(f, t)) >= Math.Max(1, (int)Math.Ceiling(tok.Count * 0.7));
             }).ToList();
             try
             {
@@ -508,19 +512,28 @@ namespace BookDownloader
             var precise = new List<Book>();
             var web = new List<Book>();
             var prog = new DeepSearch.Progress();
+            Action label = () =>
+            {
+                if (deepCts != cts) return;
+                TabLabel(tab, "Căutare avansată  ·  " + precise.Count + " în biblioteci, " + web.Count + " de pe internet  ·  " + prog.Queries + " interogări, " +
+                              prog.Pages + " pagini și " + prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss"));
+            };
             Action refresh = () =>
             {
                 if (deepCts != cts) return;
                 TabBooks(tab, precise.Concat(web).ToList());
-                TabLabel(tab, "Căutare avansată  ·  " + precise.Count + " în biblioteci, " + web.Count + " de pe internet  ·  " + prog.Queries + " interogări, " +
-                              prog.Pages + " pagini și " + prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss"));
+                label();
             };
+            // cronometrul curge secundă cu secundă, nu doar când se termină o etapă
+            var clock = new System.Windows.Forms.Timer { Interval = 1000 };
+            clock.Tick += (s, e) => label();
+            clock.Start();
             SetStatus("Căutare avansată pentru „" + req.Title + "”. Poate dura câteva minute; o poți opri oricând.");
             var titleTok = StoreSearch.Tokens(req.Title);
             Func<List<Book>, List<Book>> relevant = list => list.Where(x =>
             {
                 string f = StoreSearch.Fold(x.Title);
-                return titleTok.Count(t => f.Contains(t)) >= Math.Max(1, (int)Math.Ceiling(titleTok.Count * 0.7));
+                return titleTok.Count(t => StoreSearch.HasTerm(f, t)) >= Math.Max(1, (int)Math.Ceiling(titleTok.Count * 0.7));
             }).ToList();
             try
             {
@@ -563,6 +576,8 @@ namespace BookDownloader
             catch (Exception ex) { log("Eroare: " + Http.Inner(ex).Message); SetStatus("Căutarea avansată a eșuat: " + Http.Inner(ex).Message); }
             finally
             {
+                clock.Stop();
+                clock.Dispose();
                 if (tab.Empty == searching) tab.Empty = null;
                 if (deepCts == cts) deepCts = null;
                 BooksIdle(cts);

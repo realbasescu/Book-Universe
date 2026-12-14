@@ -171,6 +171,7 @@ namespace BookDownloader
             var seen = new HashSet<string>();
             var titleTok = StoreSearch.Tokens(r.Title);
             int n = 0;
+            var found = new List<Book>();
             foreach (var h in J.Objs(hits, "hits"))
             {
                 var f = J.Obj(h, "fields");
@@ -189,9 +190,49 @@ namespace BookDownloader
                 if (y.Success) b.Year = int.Parse(y.Value);
                 b.Language = string.Join(", ", J.Strs(f, "language"));
                 b.Authors.AddRange(J.Strs(f, "creator").Take(2));
-                onHit(b);
+                found.Add(b);
             }
+            // căutarea în text nu dă limba, formatele și editura: le iau din metadatele fiecărui document, dintr-o singură cerere
+            await ArchiveMetadata(found, ct).ConfigureAwait(false);
+            foreach (var b in found) onHit(b);
             log("archive.org (căutare în textul cărților): " + seen.Count + " documente");
+        }
+
+        /// <summary>Completează limba, editura și formatul real (PDF, EPUB, DjVu) ale cărților de pe archive.org.</summary>
+        public static async Task ArchiveMetadata(List<Book> books, CancellationToken ct)
+        {
+            var ids = books.Where(b => b.Id != null && b.Id.StartsWith("ia:")).Select(b => b.Id.Substring(3)).Distinct().ToList();
+            for (int i = 0; i < ids.Count; i += 50)
+            {
+                var chunk = ids.Skip(i).Take(50).ToList();
+                string q = "identifier:(" + string.Join(" OR ", chunk.Select(x => "\"" + x.Replace("\"", "") + "\"")) + ")";
+                try
+                {
+                    var res = await Api.Get("https://archive.org/advancedsearch.php?q=" + Uri.EscapeDataString(q) +
+                                            "&fl%5B%5D=identifier&fl%5B%5D=language&fl%5B%5D=publisher&fl%5B%5D=format&fl%5B%5D=access-restricted-item&rows=" + chunk.Count + "&output=json",
+                                            ct, 20, false).ConfigureAwait(false);
+                    if (!res.Ok) continue;
+                    var docs = J.Objs(J.Obj(Api.Json(res.Body) as Dictionary<string, object>, "response"), "docs");
+                    foreach (var d in docs)
+                    {
+                        string id = J.Str(d, "identifier");
+                        foreach (var b in books.Where(x => x.Id == "ia:" + id))
+                        {
+                            string lang = string.Join(", ", J.Strs(d, "language"));
+                            if (lang.Length > 0) b.Language = lang;
+                            if (string.IsNullOrEmpty(b.Publisher)) b.Publisher = J.Strs(d, "publisher").FirstOrDefault() ?? "";
+                            var formats = J.Strs(d, "format").ToList();
+                            bool restricted = J.Str(d, "access-restricted-item") == "true";
+                            string type = formats.Any(x => x == "Text PDF" || x == "PDF") ? "pdf" : formats.Contains("EPUB") ? "epub" : formats.Contains("DjVu") ? "djvu" : "";
+                            if (restricted) { b.Access = BookAccess.Borrow; b.FileType = ""; }
+                            else if (type.Length > 0) b.FileType = type;
+                            else if (formats.Count > 0) { b.Access = BookAccess.Page; b.FileType = ""; }   // doar imagini sau text brut: se citește pe site
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; }
+                catch { }
+            }
         }
 
         static async Task Europeana(DeepRequest r, Action<Book> onHit, Action<string> log, CancellationToken ct)
@@ -214,7 +255,7 @@ namespace BookDownloader
                     Language = string.Join(", ", J.Strs(it, "dcLanguage")), InfoUrl = page, Access = BookAccess.Page, FileType = "",
                     Note = "bibliotecă europeană: " + (J.Strs(it, "dataProvider").FirstOrDefault() ?? "")
                 };
-                b.Authors.AddRange(J.Strs(it, "dcCreator").Where(x => !x.StartsWith("http")).Distinct().Take(2));
+                b.Authors.AddRange(J.Strs(it, "dcCreator").Where(x => !x.StartsWith("http") && !x.StartsWith("#")).Distinct().Take(2));   // „#agentOf:…” = trimitere internă, nu nume
                 var y = Regex.Match(J.Strs(it, "year").FirstOrDefault() ?? "", @"\d{4}");
                 if (y.Success) b.Year = int.Parse(y.Value);
                 if (file != null && FileExt.IsMatch(file)) { b.DirectUrls.Add(file); b.StrictWeb = true; b.Access = BookAccess.File; b.FileType = FileExt.Match(file).Groups[1].Value.ToLowerInvariant(); }
@@ -322,7 +363,7 @@ namespace BookDownloader
         {
             if (tokens.Count == 0) return 1;
             string f = StoreSearch.Fold(text ?? "").Replace('_', ' ').Replace('-', ' ').Replace('.', ' ').Replace('+', ' ');
-            int n = tokens.Count(t => Regex.IsMatch(f, @"(?<![a-z0-9])" + Regex.Escape(t)));
+            int n = tokens.Count(t => Regex.IsMatch(f, @"(?<![a-z0-9])" + Regex.Escape(t)) || StoreSearch.HasTerm(f, t) && StoreSearch.Tokens(f).Any(w => StoreSearch.SimilarWords(w, t)));
             return (double)n / tokens.Count;
         }
 

@@ -155,7 +155,7 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 6;
+        const int CatalogVersion = 7;
         // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor;
         // versiunea 5: scoase Bookhub (blog cultural, nu librărie) și căutarea Google (o face butonul „Caută pe Google”);
         // versiunea 6: adresele de căutare noi (Libris, CLB, Cartepedia, Librex, Polirom, Humanitas, Vremea, Maremagnum, B&N), Decitre s-a închis
@@ -216,8 +216,8 @@ namespace BookDownloader
             EdRo + "|Paralela 45|https://www.edituraparalela45.ro/catalogsearch/result/?q={q}|",
             EdRo + "|ALL|https://www.all.ro/catalogsearch/result/?q={q}|",
             EdRo + "|Vremea|https://www.edituravremea.ro/colectii1?search=true&keyword={q}&limitstart=0&option=com_virtuemart&view=category&virtuemart_category_id=0|",
-            EdRo + "|Cartea Românească|https://www.cartearomaneasca.ro/|",
-            EdRo + "|Grupul Editorial Art|https://www.editura-art.ro/|",
+            EdRo + "|Cartea Românească|https://www.cartearomaneasca.ro/info/search/{q}|",
+            EdRo + "|Grupul Editorial Art|https://www.editura-art.ro/info/search/{q}|",
             // ---- carte nouă, străinătate
             NewWorld + "|Amazon.com|https://www.amazon.com/s?k={q+}&i=stripbooks|",
             NewWorld + "|Amazon.de|https://www.amazon.de/s?k={q+}&i=stripbooks|",
@@ -421,26 +421,66 @@ namespace BookDownloader
             @"(?<![a-z0-9])(?:rezultat\w*|cautat\w*|cautare\w*|cauta|cautati|search\w*|results?|showing|suche\w*|gesucht|ergebnis\w*|treffer|recherche\w*|resultat\w*|ricerca|risultat\w*|busqueda|resultados?|zoek\w*|keywords?|termen\w*|pentru|dupa|for|nach|pour|per|para|instead|vrut|mean|meinten|vouliez|intendevi|quisiste)" +
             @"[^a-z0-9]{0,6}(?:[a-z0-9]+[^a-z0-9]{1,3})?$");
 
-        /// <summary>Caută cuvântul ca întreg (cu sufixe scurte); noEcho = ignoră aparițiile care sunt doar ecoul căutării.</summary>
+        /// <summary>Caută cuvântul ca întreg (cu sufixe scurte) sau într-o formă apropiată; noEcho = ignoră aparițiile care sunt doar ecoul căutării.</summary>
         static bool ContainsWord(string folded, string token, bool noEcho)
+        {
+            return ExactWord(folded, token, noEcho) || SimilarWord(folded, token, noEcho);
+        }
+
+        /// <summary>Cuvântul ca întreg, cu sufixe scurte (eminescu → eminescu's, herbert → herberts, carte → cartea).</summary>
+        static bool ExactWord(string folded, string token, bool noEcho)
         {
             int i = 0;
             while ((i = folded.IndexOf(token, i, StringComparison.Ordinal)) >= 0)
             {
                 bool startOk = i == 0 || !char.IsLetterOrDigit(folded[i - 1]);
-                // permitem sufixe scurte (eminescu → eminescu's, herbert → herberts, carte → cartea)
                 int end = i + token.Length;
                 int extra = 0;
                 while (end + extra < folded.Length && char.IsLetter(folded[end + extra])) extra++;
-                if (startOk && extra <= 2)
-                {
-                    if (!noEcho) return true;
-                    int from = Math.Max(0, i - 40);
-                    if (!EchoBefore.IsMatch(folded.Substring(from, i - from))) return true;
-                }
+                if (startOk && extra <= 2 && (!noEcho || !IsEcho(folded, i))) return true;
                 i = end;
             }
             return false;
+        }
+
+        static bool IsEcho(string folded, int i)
+        {
+            int from = Math.Max(0, i - 40);
+            return EchoBefore.IsMatch(folded.Substring(from, i - from));
+        }
+
+        static readonly Regex WordRx = new Regex(@"[\p{L}\p{N}]+");
+
+        /// <summary>
+        /// Același cuvânt cu altă terminație: o altă formă gramaticală sau aceeași operă în altă limbă
+        /// („monadologia” – „Monadologie”, „istoria” – „istorii”, „Leibniz” – „Leibnitz”, „Eminescu” – „Eminescului”).
+        /// Doar pentru cuvinte lungi (cel puțin 6 litere), cu rădăcina comună de cel puțin 6 litere și terminații scurte,
+        /// ca „romania” să nu se potrivească cu „romantic” și nici „povestea” cu „povestiri”.
+        /// </summary>
+        public static bool SimilarWords(string w, string t)
+        {
+            if (t.Length < 6 || w.Length < 5 || w == t) return w == t;
+            if (!t.All(char.IsLetter) || !w.All(char.IsLetter)) return false;
+            int l = 0, max = Math.Min(w.Length, t.Length);
+            while (l < max && w[l] == t[l]) l++;
+            int tw = w.Length - l, tt = t.Length - l;
+            return l >= Math.Max(6, t.Length - 2) && tw <= 3 && tt <= 2 && tw + tt <= 4;
+        }
+
+        static bool SimilarWord(string folded, string token, bool noEcho)
+        {
+            if (token.Length < 6 || folded.Length < 5) return false;
+            string stem = token.Substring(0, 6);
+            if (folded.IndexOf(stem, StringComparison.Ordinal) < 0) return false;
+            foreach (Match m in WordRx.Matches(folded))
+                if (SimilarWords(m.Value, token) && (!noEcho || !IsEcho(folded, m.Index))) return true;
+            return false;
+        }
+
+        /// <summary>Textul (deja trecut prin Fold) conține termenul: ca parte dintr-un cuvânt, ca întreg sau într-o formă apropiată.</summary>
+        public static bool HasTerm(string folded, string token)
+        {
+            return folded.Contains(token) || SimilarWord(folded, token, false);
         }
 
         // ------------------------------------------------------------------ căutare
@@ -518,7 +558,7 @@ namespace BookDownloader
             else
             {
                 r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
-                if (r.Status == 404 && store.HasTemplate && !(r.Body != null && r.Body.Length < 600))
+                if (r.Status == 404 && store.HasTemplate && !(r.Body != null && r.Body.Length < 600) && !SoftNotFound(r))
                 {
                     // adresa de căutare s-a schimbat: încercăm formularul de pe prima pagină
                     string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
@@ -542,7 +582,7 @@ namespace BookDownloader
             {
                 res.Ms = sw.ElapsedMilliseconds;
                 if (r.Error != null) { res.Status = StoreStatus.Error; res.Message = r.Error; return res; }
-                if (rendered && r.Status == 404 && !rediscovered && !RenderedChallenge(r))
+                if (rendered && r.Status == 404 && !rediscovered && !RenderedChallenge(r) && !SoftNotFound(r))
                 {
                     // adresa de căutare nu mai există: caut formularul de pe prima pagină și încerc din nou
                     rediscovered = true;
@@ -567,7 +607,7 @@ namespace BookDownloader
                                 : "protejat de verificare anti-bot; deschide în browser";
                     return res;
                 }
-                if (!r.Ok)
+                if (!r.Ok && !SoftNotFound(r))
                 {
                     res.Status = StoreStatus.Error;
                     res.Message = r.Status >= 500 ? "site-ul nu răspunde acum (HTTP " + r.Status + "); încearcă mai târziu" : "HTTP " + r.Status;
@@ -649,6 +689,15 @@ namespace BookDownloader
             }
         }
 
+        /// <summary>
+        /// Unele magazine (Librăria Delfin) răspund cu 404 la o căutare fără rezultate, dar cu pagina întreagă și mesajul
+        /// „Căutarea nu a dat niciun rezultat”: e un „nu are”, nu o eroare.
+        /// </summary>
+        static bool SoftNotFound(HttpResult r)
+        {
+            return r.Error == null && (r.Status == 404 || r.Status == 410) && (r.Body ?? "").Length > 5000 && NoResults(r.Body);
+        }
+
         static string RomanianAscii(string q)
         {
             var sb = new StringBuilder(q.Length);
@@ -726,14 +775,14 @@ namespace BookDownloader
         {
             if (tokens.Count == 0) return false;
             string t = VisibleText(html);
-            return tokens.All(x => t.Contains(x));
+            return tokens.All(x => HasTerm(t, x));
         }
 
         static bool MentionsQuery(string html, List<string> tokens)
         {
             if (tokens.Count == 0) return true;
             string folded = Fold(html);
-            return tokens.Any(t => folded.Contains(t));
+            return tokens.Any(t => HasTerm(folded, t));
         }
 
         static int PriceCount(string html)
@@ -868,8 +917,8 @@ namespace BookDownloader
                                                       RegexOptions.IgnoreCase);
         static readonly Regex PriceRx = new Regex(
             // „45 99 lei”: zecimalele scrise ca exponent (<sup>99</sup>), ca la eMAG
-            // (și „10.<span>00</span> Lei” → „10. 00 Lei”)
-            @"(?:(?<n3>\d{1,3}(?:\.\d{3})*)(?:[.,]\s|\s[.,]?)(?<d3>\d{2})\s?(?<c3>lei|ron)(?![a-z]))" +
+            // (și „10.<span>00</span> Lei” → „10. 00 Lei”, „596<sup>,00</sup> Lei” → „596 , 00 Lei”)
+            @"(?:(?<n3>\d{1,3}(?:\.\d{3})*)(?:\s?[.,]\s|\s[.,]?\s?)(?<d3>\d{2})\s?(?<c3>lei|ron)(?![a-z]))" +
             @"|(?:(?<c>€|£|\$|US\$|EUR|USD|GBP|RON|CHF)\s?(?<n>\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2})?))" +
             @"|(?:(?<n2>\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s?(?<c2>lei|ron|€|eur|£|\$|usd|gbp|chf|zł|kč)(?![a-z]))",
             RegexOptions.IgnoreCase);
@@ -987,6 +1036,9 @@ namespace BookDownloader
                 else ok = hasInAnchor >= 1 && score >= (tokens.Count <= 2 ? 0.99 : 0.66) && (hasInAnchor >= tokens.Count || productLike);
                 if (!ok) continue;
                 an.Score = score + (hasInAnchor > 0 ? 0.2 * hasInAnchor / tokens.Count : 0);
+                // cuvintele găsite doar într-o formă apropiată („Monadologie” pentru „monadologia”) trec după potrivirile exacte
+                int approx = tokens.Count(t => !ExactWord(own, t, true) && SimilarWord(own, t, true));
+                if (approx > 0) an.Score -= 0.15 * approx / tokens.Count;
                 an.InAnchor = hasInAnchor > 0;
                 an.Window = after;
                 int blockStart = Math.Max(prevEnd, an.Start - 700), blockEnd = Math.Min(Math.Max(nextProduct, an.End), an.End + 3000);
@@ -1248,6 +1300,18 @@ namespace BookDownloader
             return tokens.Count >= 4 ? n >= Math.Ceiling(tokens.Count * 0.8) : n == tokens.Count;
         }
 
+        /// <summary>
+        /// Ca HasAll, dar pentru titlu: cel mult un cuvânt (sau jumătate, la titluri lungi) poate fi doar asemănător
+        /// („copilăria” pentru „copilărie”); altfel „Cartea amintirilor — din copilăria…” ar trece drept „Amintiri din copilărie”.
+        /// </summary>
+        static bool HasTitle(string text, List<string> tokens)
+        {
+            if (!HasAll(text, tokens)) return false;
+            string f = Fold(text);
+            int fuzzy = tokens.Count(t => !ExactWord(f, t, false) && SimilarWord(f, t, false));
+            return fuzzy <= (tokens.Count <= 2 ? 1 : tokens.Count / 2);
+        }
+
         /// <summary>Partea din titlu care e chiar titlul (fără autorul scris în el, când se poate deosebi).</summary>
         static string TitlePart(StoreHit h)
         {
@@ -1273,6 +1337,8 @@ namespace BookDownloader
             if (q.Mode == StoreQuery.Anywhere) return hits;
             var tt = Tokens(q.Title);
             var at = Tokens(q.Author);
+            // unele magazine (Librăria Eminescu) nu afișează deloc autorii în listă: atunci autorul nu poate fi verificat
+            bool noAuthors = at.Count > 0 && hits.Count > 0 && hits.All(x => x.Author.Length == 0);
             return hits.Where(h =>
             {
                 string titlePart = TitlePart(h);
@@ -1287,8 +1353,15 @@ namespace BookDownloader
                     authorOk = inNameSide || (h.Author.Length == 0 && !inTitle && HasAll(h.Context, at));
                 }
                 if (q.Mode == StoreQuery.AuthorOnly) return authorOk;
-                bool titleOk = HasAll(titlePart, tt);
+                bool titleOk = HasTitle(titlePart, tt);
                 if (q.Mode == StoreQuery.TitleOnly) return titleOk;
+                if (titleOk && !authorOk && !HasAll(h.Title + " " + h.Context, at) && noAuthors &&
+                    Fold(titlePart).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length <= tt.Count + 4)
+                {
+                    if (h.Detail.IndexOf("autorul", StringComparison.Ordinal) < 0)
+                        h.Detail = (h.Detail.Length > 0 ? h.Detail + "; " : "") + "magazinul nu afișează autorul; verifică pe pagina cărții";
+                    return true;
+                }
                 return titleOk && (authorOk || HasAll(h.Title + " " + h.Context, at));
             }).ToList();
         }

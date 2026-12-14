@@ -73,35 +73,19 @@ namespace BookDownloader
             { "de", new[] { "der", "die", "das", "und", "fur", "mit", "von", "zur", "zum", "uber", "ein", "eine", "im", "ist", "wie" } },
             { "es", new[] { "el", "los", "las", "del", "y", "para", "por", "como", "una", "sobre" } },
             { "it", new[] { "il", "della", "delle", "degli", "gli", "per", "nel", "nella", "di", "dei" } },
+            { "pt", new[] { "do", "da", "dos", "das", "em", "com", "uma", "pelo", "pela", "nao", "ao", "aos" } },
         };
 
         /// <summary>Codul limbii („en”, „fr”…) din ce scrie catalogul: „eng”, „French”, „fre, eng”, „en-US”.</summary>
         public static List<string> Codes(string raw)
         {
-            var list = new List<string>();
-            foreach (var part in Regex.Split(raw ?? "", @"[,;/|]+"))
-            {
-                string t = StoreSearch.Fold(part).Trim();
-                if (t.Length == 0) continue;
-                t = t.Split('-', '_')[0];
-                string code = null;
-                foreach (var l in Lang.All)
-                    if (t == l.Code || t == l.Iso3 || t == StoreSearch.Fold(l.Name)) { code = l.Code; break; }
-                if (code == null)
-                {
-                    var names = new Dictionary<string, string> {
-                        { "english", "en" }, { "french", "fr" }, { "francais", "fr" }, { "german", "de" }, { "deutsch", "de" }, { "romanian", "ro" }, { "romana", "ro" },
-                        { "ron", "ro" }, { "spanish", "es" }, { "italian", "it" }, { "portuguese", "pt" }, { "russian", "ru" }, { "polish", "pl" },
-                        { "hungarian", "hu" }, { "dutch", "nl" }, { "czech", "cs" }, { "ukrainian", "uk" }, { "greek", "el" }, { "turkish", "tr" },
-                        { "swedish", "sv" }, { "latin", "la" }, { "fra", "fr" }, { "deu", "de" }, { "ces", "cs" }, { "nld", "nl" }, { "ell", "el" }, { "fre", "fr" } };
-                    names.TryGetValue(t, out code);
-                }
-                if (code != null && !list.Contains(code)) list.Add(code);
-            }
-            return list;
+            // „mul” (mai multe limbi) nu decide nimic: rămâne titlul
+            return Languages.Codes(raw).Where(c => c != "mul").ToList();
         }
 
         static string[] Words(string s) { return Regex.Split(StoreSearch.Fold(s ?? ""), @"[^a-z0-9]+").Where(w => w.Length > 0).ToArray(); }
+
+        static readonly Regex RoEnding = new Regex(@"(?:ului|ilor|elor|iunea|iunii|tatea|tatii|urile|urilor|ismul)$");
 
         /// <summary>Limba unui titlu, din cuvintele și literele lui; null când nu e clar.</summary>
         public static string Guess(string title) { return Guess(title, null); }
@@ -110,15 +94,23 @@ namespace BookDownloader
         public static string Guess(string title, ICollection<string> ignore)
         {
             string t = title ?? "";
+            // ce e între paranteze e adesea traducerea titlului („Sobre los fundamentos… (On the Foundations…)”)
+            string bare = Regex.Replace(t, @"\([^)]*\)|\[[^\]]*\]", " ");
+            if (Regex.IsMatch(bare, @"\p{L}{3}")) t = bare;
             if (Regex.IsMatch(t, "[ășşțţĂȘŞȚŢ]")) return "ro";   // â și î apar și în franceză
             if (Regex.IsMatch(t, "[äöüßÄÖÜ]")) return "de";
             if (Regex.IsMatch(t, "[ñ¿¡]")) return "es";
-            if (Regex.IsMatch(t, "[èêçœÈÊÇŒëïÿ]")) return "fr";
+            if (Regex.IsMatch(t, "[ãõÃÕ]")) return "pt";
+            if (Regex.IsMatch(t, "[èêœÈÊŒëïÿ]")) return "fr";
             var words = Words(t.Replace("’", "'").Replace("'", " ")).Where(w => ignore == null || !ignore.Contains(w)).ToArray();
             var score = Marks.ToDictionary(kv => kv.Key, kv => words.Count(w => kv.Value.Contains(w)));
             // é/à/ô… nu apar în română și engleză: un vot pentru limbile care le folosesc
             if (Regex.IsMatch(t, "[éÉàÀôÔûÛù]")) { score["fr"] += 1; if (Regex.IsMatch(t, "[éÉ]")) { score["es"] += 1; } }
+            if (Regex.IsMatch(t, "[çÇ]")) { score["fr"] += 1; score["pt"] += 1; }
+            if (Regex.IsMatch(t, "[íóúáÍÓÚÁ]")) { score["es"] += 1; score["pt"] += 1; }
             if (Regex.IsMatch(t, "[ìòÌÒ]")) score["it"] += 1;
+            // titlurile românești scrise fără diacritice („Ascensiunea si posteritatea”): terminațiile articolului hotărât
+            score["ro"] += words.Count(w => w.Length >= 7 && RoEnding.IsMatch(w));
             var best = score.OrderByDescending(kv => kv.Value).ToList();
             if (best[0].Value >= 1 && best[0].Value > best[1].Value && (best[0].Value >= 2 || words.Length <= 6)) return best[0].Key;
             return null;
@@ -374,7 +366,10 @@ namespace BookDownloader
         public static async Task<Dictionary<string, object>> GetJson(string url, CancellationToken ct, int seconds, bool appUa, string name)
         {
             var r = await Get(url, ct, seconds, appUa).ConfigureAwait(false);
-            if (r.Status == 429) throw new Exception(name + ": limita zilnică a serviciului e atinsă");
+            // Google Books nu mai dă nimic fără cheie (cota zilnică fără cheie e 0, nu doar consumată)
+            if (r.Status == 429 && name == "Google Books" && Regex.IsMatch(r.Body ?? "", @"""quota_limit_value""\s*:\s*""0"""))
+                throw new Exception("Google Books: serviciul cere acum o cheie API gratuită (Setări → chei API)");
+            if (r.Status == 429) throw new Exception(name + (name == "OpenAlex" || name == "Google Books" ? ": limita zilnică de cereri fără cheie e atinsă (Setări → chei API)" : ": prea multe cereri; încearcă din nou peste un minut"));
             if (!r.Ok) throw new Exception(name + ": " + (r.Error ?? "HTTP " + r.Status));
             var d = Json(r.Body) as Dictionary<string, object>;
             if (d == null) throw new Exception(name + ": răspuns neașteptat");
@@ -463,12 +458,103 @@ namespace BookDownloader
         static string Clean(string s) { return Regex.Replace(Html.Text(s ?? ""), @"\s+", " ").Trim(); }
 
         // ------------------------------------------------------------------ cărți: cataloage
-        /// <summary>Cărți academice (Crossref: cărți, monografii, volume colective) pe o temă.</summary>
+        // ------------------------------------------------------------------ Crossref: o cerere pe rând
+        // Fără cont, Crossref primește o singură cerere odată și cel mult una pe secundă (antetele x-concurrency-limit: 1,
+        // x-rate-limit-limit: 1). Căutarea tematică întreabă în mai multe limbi deodată, așa că cererile stau la rând aici;
+        // un răspuns 429 („prea multe cereri”) se reîncearcă după pauza cerută. Ce nu încape în timpul dat merge la rezervă (OpenAlex).
+        static readonly SemaphoreSlim crossrefGate = new SemaphoreSlim(1);
+        static DateTime crossrefNext = DateTime.MinValue;
+
+        /// <summary>O cerere către api.crossref.org, la rând cu celelalte. maxWait: cât poate sta la coadă cu totul.</summary>
+        public static async Task<HttpResult> CrossrefGet(string url, CancellationToken ct, TimeSpan maxWait)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            HttpResult r = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                var left = maxWait - sw.Elapsed;
+                if (left <= TimeSpan.Zero || !await crossrefGate.WaitAsync(left, ct).ConfigureAwait(false))
+                    return new HttpResult { Status = 429, Error = "prea multe cereri la rând (Crossref răspunde la una pe secundă)" };
+                try
+                {
+                    var wait = crossrefNext - DateTime.UtcNow;
+                    if (wait > TimeSpan.Zero) await Task.Delay(wait, ct).ConfigureAwait(false);
+                    r = await Api.Get(url, ct, 20, true).ConfigureAwait(false);
+                    crossrefNext = DateTime.UtcNow.AddMilliseconds(r.Status == 429 ? 2500 : 1050);
+                }
+                finally { crossrefGate.Release(); }
+                if (r.Status != 429 && !(r.Status >= 500 && attempt == 0)) return r;
+            }
+            return r;
+        }
+
+        static async Task<Dictionary<string, object>> CrossrefJson(string url, CancellationToken ct, TimeSpan maxWait)
+        {
+            var r = await CrossrefGet(url, ct, maxWait).ConfigureAwait(false);
+            if (r.Status == 429) throw new Exception("Crossref: " + (r.Error ?? "prea multe cereri; încearcă din nou peste un minut"));
+            if (!r.Ok) throw new Exception("Crossref: " + (r.Error ?? "HTTP " + r.Status));
+            var d = Api.Json(r.Body) as Dictionary<string, object>;
+            if (d == null) throw new Exception("Crossref: răspuns neașteptat");
+            return d;
+        }
+
+        /// <summary>Spune dacă ultima căutare a folosit rezerva OpenAlex în locul Crossref (pentru bara de stare).</summary>
+        public static volatile bool CrossrefFellBack;
+
+        /// <summary>
+        /// Cărți academice (Crossref: cărți, monografii, volume colective) pe o temă. Când Crossref nu răspunde
+        /// (limita de cereri, server căzut), aceleași cărți se caută în OpenAlex, care preia datele Crossref.
+        /// </summary>
         public static async Task<List<Book>> CrossrefBooks(string q, int rows, CancellationToken ct)
         {
+            Exception first;
+            try { return await CrossrefBooksOnly(q, rows, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; first = new Exception("Crossref: timp expirat"); }
+            catch (Exception ex) { first = ex; }
+            try
+            {
+                var alt = await OpenAlexBooks(q, rows, ct).ConfigureAwait(false);
+                CrossrefFellBack = true;
+                return alt;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex2) { throw new Exception(first.Message + "; rezerva OpenAlex: " + Regex.Replace(ex2.Message, @"^OpenAlex:\s*", "")); }
+        }
+
+        /// <summary>Cărți academice din OpenAlex (rezerva pentru Crossref): cărți, monografii, volume, cu DOI și limbă.</summary>
+        public static async Task<List<Book>> OpenAlexBooks(string q, int rows, CancellationToken ct)
+        {
+            string url = "https://api.openalex.org/works?per-page=" + Math.Min(50, rows) + "&search=" + Uri.EscapeDataString(q) +
+                         "&filter=" + Uri.EscapeDataString("type:book") +
+                         "&select=id,doi,display_name,publication_year,language,authorships,primary_location,ids" +
+                         (OpenAlexKey.Length > 0 ? "&api_key=" + Uri.EscapeDataString(OpenAlexKey) : "");
+            var root = await Api.GetJson(url, ct, 15, true, "OpenAlex").ConfigureAwait(false);
+            var books = new List<Book>();
+            int rank = 0;
+            foreach (var it in J.Objs(root, "results"))
+            {
+                string title = Clean(J.Str(it, "display_name"));
+                if (title.Length == 0) continue;
+                string doi = Regex.Replace(J.Str(it, "doi"), @"^https?://doi\.org/", "");
+                var src = J.Obj(J.Obj(it, "primary_location"), "source");
+                var b = new Book
+                {
+                    Id = doi.Length > 0 ? "doi:" + doi : "oa:" + J.Str(it, "id"), Title = title, Source = "Crossref", Note = "prin OpenAlex (rezerva pentru Crossref)",
+                    Publisher = J.Str(src, "host_organization_name"), Language = J.Str(it, "language"),
+                    Access = BookAccess.Catalog, InfoUrl = doi.Length > 0 ? "https://doi.org/" + doi : J.Str(it, "id"), Rank = rank++, FileType = "",
+                    Year = Year(J.Str(it, "publication_year"))
+                };
+                foreach (var au in J.Objs(it, "authorships").Take(4)) b.Authors.Add(J.Str(J.Obj(au, "author"), "display_name"));
+                books.Add(b);
+            }
+            return books;
+        }
+
+        static async Task<List<Book>> CrossrefBooksOnly(string q, int rows, CancellationToken ct)
+        {
             string url = "https://api.crossref.org/works?query.bibliographic=" + Uri.EscapeDataString(q) + "&rows=" + rows +
-                         "&filter=type:book,type:monograph,type:edited-book,type:reference-book&select=DOI,title,subtitle,author,editor,published,ISBN,publisher,URL";
-            var root = await Api.GetJson(url, ct, 15, true, "Crossref").ConfigureAwait(false);
+                         "&filter=type:book,type:monograph,type:edited-book,type:reference-book";   // fără select: „language” nu se poate cere prin select, dar vine în înregistrarea întreagă
+            var root = await CrossrefJson(url, ct, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             var books = new List<Book>();
             int rank = 0;
             foreach (var it in J.Objs(J.Obj(root, "message"), "items"))
@@ -667,13 +753,31 @@ namespace BookDownloader
         }
 
         // ------------------------------------------------------------------ articole
+        /// <summary>Articole din Crossref; când Crossref nu răspunde (limita de cereri), aceleași căutări merg la OpenAlex.</summary>
         public static async Task<List<Article>> CrossrefArticles(string q, int mode, int rows, CancellationToken ct)
+        {
+            Exception first;
+            try { return await CrossrefArticlesOnly(q, mode, rows, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; first = new Exception("Crossref: timp expirat"); }
+            catch (Exception ex) { first = ex; }
+            try
+            {
+                var alt = await OpenAlexArticles(q, mode, null, rows, ct).ConfigureAwait(false);
+                foreach (var a in alt) { a.Source = "Crossref"; a.Note = (a.Note.Length > 0 ? a.Note + " · " : "") + "prin OpenAlex (rezerva pentru Crossref)"; }
+                CrossrefFellBack = true;
+                return alt;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex2) { throw new Exception(first.Message + "; rezerva OpenAlex: " + Regex.Replace(ex2.Message, @"^OpenAlex:\s*", "")); }
+        }
+
+        static async Task<List<Article>> CrossrefArticlesOnly(string q, int mode, int rows, CancellationToken ct)
         {
             string param = mode == 2 ? "query.author" : "query.bibliographic";
             string url = "https://api.crossref.org/works?" + param + "=" + Uri.EscapeDataString(q) + "&rows=" + rows +
                          "&filter=type:journal-article,type:proceedings-article,type:book-chapter,type:posted-content" +
-                         "&select=DOI,title,author,published,container-title,is-referenced-by-count,URL,abstract,publisher";
-            var root = await Api.GetJson(url, ct, 15, true, "Crossref").ConfigureAwait(false);
+                         "&select=DOI,title,author,published,container-title,is-referenced-by-count,URL,abstract,publisher";   // „language” nu e permis în select (HTTP 400)
+            var root = await CrossrefJson(url, ct, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             var list = new List<Article>();
             int rank = 0;
             foreach (var it in J.Objs(J.Obj(root, "message"), "items"))
@@ -699,7 +803,7 @@ namespace BookDownloader
         public static async Task<List<Article>> CoreArticles(string q, int mode, int rows, CancellationToken ct)
         {
             string query = mode == 1 ? "title:\"" + q + "\"" : mode == 2 ? "authors:\"" + q + "\"" : q;
-            var root = await Api.GetJson("https://api.core.ac.uk/v3/search/works?q=" + Uri.EscapeDataString(query) + "&limit=" + rows, ct, 20, false, "CORE").ConfigureAwait(false);
+            var root = await Api.GetJson("https://api.core.ac.uk/v3/search/works/?q=" + Uri.EscapeDataString(query) + "&limit=" + rows, ct, 35, false, "CORE").ConfigureAwait(false);
             var list = new List<Article>();
             int rank = 0;
             foreach (var it in J.Objs(root, "results"))
@@ -806,7 +910,7 @@ namespace BookDownloader
         {
             var toks = StoreSearch.Tokens(q);
             string f = StoreSearch.Fold(title);
-            return toks.Count == 0 || toks.Count(t => f.Contains(t)) >= Math.Max(1, (int)Math.Ceiling(toks.Count * 0.75));
+            return toks.Count == 0 || toks.Count(t => StoreSearch.HasTerm(f, t)) >= Math.Max(1, (int)Math.Ceiling(toks.Count * 0.75));
         }
 
         // ------------------------------------------------------------------ amestecarea rezultatelor

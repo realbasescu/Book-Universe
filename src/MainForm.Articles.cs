@@ -24,6 +24,7 @@ namespace BookDownloader
         ToggleSwitch tglArtOpenOnly;
         DarkListView lvArticles;
         Panel artDetailBody, artMetaRows;
+        DetailPane artPane;
         Label artDetailEmpty, adTitle, adAuthors, adYear, adVenue, adLang, adCites, adDoi, adAccess, adAbstract;
         NeonButton adDownload, adOpen;
         List<Article> artResults = new List<Article>();
@@ -207,7 +208,9 @@ namespace BookDownloader
             var detail = new Card { Dock = DockStyle.Right, Width = S(340), Padding = new Padding(S(20), S(18), S(20), S(18)) };
             BuildArticleDetail(detail);
             var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-            Stack(body, detail, Gap(DockStyle.Right, 16), listCard);
+            var gap = Gap(DockStyle.Right, 16);
+            Stack(body, detail, gap, listCard);
+            artPane = MakeDetailPane(lvArticles, detail, gap);
             Stack(view, search, Gap(DockStyle.Top, 12), body);
             UpdateArticleCue();
             return view;
@@ -224,10 +227,13 @@ namespace BookDownloader
             var emptyIcon = new Label { Dock = DockStyle.Top, Height = S(120), Font = Theme.IconsHuge, ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f), Text = GArticle, TextAlign = ContentAlignment.BottomCenter, BackColor = Theme.Surface };
             themeHooks.Add(() => emptyIcon.ForeColor = Theme.Mix(Theme.Accent, Theme.Surface, 0.35f));
             var emptyWrap = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
-            Stack(emptyWrap, emptyIcon, artDetailEmpty);
+            var emptyTop = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
+            emptyTop.Controls.Add(CloseX("Ascunde panoul de detalii", () => artPane.Hide()));
+            Stack(emptyWrap, emptyTop, emptyIcon, artDetailEmpty);
 
             artDetailBody = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Visible = false };
             var tagP = new Panel { Dock = DockStyle.Top, Height = S(26), BackColor = Theme.Surface };
+            tagP.Controls.Add(CloseX("Ascunde detaliile (sau clic din nou pe articol)", () => artPane.Hide()));
             tagP.Controls.Add(Caption("Detalii articol"));
             adTitle = Wrapped("", Theme.Title, Theme.Text);
             adAuthors = Wrapped("", Theme.UI, Theme.Accent);
@@ -289,12 +295,8 @@ namespace BookDownloader
         /// <summary>Numele limbii („en” → Engleză), din ce declară sursa sau, lipsind, ghicită din titlu.</summary>
         static string ArticleLanguage(Article a)
         {
-            var codes = TopicFilter.Codes(a.Language);
-            bool guessed = false;
-            if (codes.Count == 0) { string g = TopicFilter.Guess(a.Title); if (g != null) { codes.Add(g); guessed = true; } }
-            if (codes.Count == 0) return a.Language.Length > 0 ? a.Language : "—";
-            string names = string.Join(", ", codes.Select(c => { var l = Lang.Find(c); return l != null ? l.Name : c; }));
-            return guessed ? names + " (după titlu)" : names;
+            string d = Languages.DisplayFor(a.Language, a.Title, true);
+            return d.Length > 0 ? d : "—";
         }
 
         void SetArticleMode(int m)
@@ -485,6 +487,7 @@ namespace BookDownloader
             artJob = BeginJob("Caut articole: „" + q + "”", navArticles, btnArtSearch);
             btnArtSearch.Text = "Oprește";
             lblArtResults.Text = field == 0 ? "Traduc tema în limbile alese…" : "Caut…";
+            Discovery.CrossrefFellBack = false;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -517,7 +520,8 @@ namespace BookDownloader
                         try
                         {
                             var t = job.Value();
-                            if (await Task.WhenAny(t, Task.Delay(25000, ct)).ConfigureAwait(false) != t) throw new TimeoutException("timp expirat");
+                            // Crossref răspunde la o cerere pe secundă: cererile lui stau la rând, apoi trec la rezerva OpenAlex
+                            if (await Task.WhenAny(t, Task.Delay(job.Key == "Crossref" ? 50000 : 25000, ct)).ConfigureAwait(false) != t) throw new TimeoutException("timp expirat");
                             res = await t.ConfigureAwait(false);
                         }
                         catch (OperationCanceledException) { if (ct.IsCancellationRequested) return; err = "timp expirat"; }
@@ -548,7 +552,8 @@ namespace BookDownloader
                       (variants.Count > 1 ? "  ·  " + variants.Count + " limbi" : "") +
                       (hidden > 0 ? "  ·  " + hidden + " ascunse (" + (field == 0 ? "altă temă sau altă limbă" : "altă limbă") + ")" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
                 if (artResults.Count == 0) artEmpty.Text = "Niciun rezultat.\nÎncearcă o formulare mai generală, alte limbi sau alte surse.";
-                SetStatus((artResults.Count == 0 ? "Niciun rezultat." : "Gata.") + (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
+                SetStatus((artResults.Count == 0 ? "Niciun rezultat." : "Gata.") + (Discovery.CrossrefFellBack ? "  Crossref a fost ocupat: o parte din căutări au mers la rezerva lui, OpenAlex." : "") +
+                          (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
                 if (lvArticles.Items.Count > 0 && lvArticles.SelectedItems.Count == 0) { lvArticles.Items[0].Selected = true; lvArticles.Focus(); }
                 StartArticleChecks(artResults.Take(60).ToList());
             }
@@ -804,13 +809,22 @@ namespace BookDownloader
             var sw = Stopwatch.StartNew();
             var prog = new DeepSearch.Progress();
             var seen = new HashSet<string>();
+            Action label = () =>
+            {
+                if (artDeepCts != cts) return;
+                lblArtResults.Text = "Căutare avansată  ·  " + artResults.Count + " rezultate  ·  " + prog.Queries + " interogări, " + prog.Pages + " pagini și " +
+                                     prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss");
+            };
             Action refresh = () =>
             {
                 if (artDeepCts != cts) return;
                 ShowArticles();
-                lblArtResults.Text = "Căutare avansată  ·  " + artResults.Count + " rezultate  ·  " + prog.Queries + " interogări, " + prog.Pages + " pagini și " +
-                                     prog.Files + " fișiere verificate  ·  " + sw.Elapsed.ToString(@"m\:ss");
+                label();
             };
+            // cronometrul curge secundă cu secundă, nu doar când se termină o etapă
+            var clock = new System.Windows.Forms.Timer { Interval = 1000 };
+            clock.Tick += (s, e) => label();
+            clock.Start();
             SetStatus("Căutare avansată pentru „" + req.Title + "”. Poate dura câteva minute; o poți opri oricând.");
             try
             {
@@ -841,6 +855,8 @@ namespace BookDownloader
             catch (Exception ex) { log("Eroare: " + Http.Inner(ex).Message); SetStatus("Căutarea avansată a eșuat: " + Http.Inner(ex).Message); }
             finally
             {
+                clock.Stop();
+                clock.Dispose();
                 if (artDeepCts == cts)
                 {
                     artDeepCts = null;

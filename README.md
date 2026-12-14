@@ -25,7 +25,13 @@ Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Rele
 | Oglinzi (Ctrl+6) | Stările de pe open-slum.org, testul oglinzilor și vitezele învățate ale providerilor de descărcare. |
 | Setări (Ctrl+7) | Folderul de descărcare, descărcări simultane, tema (și tema personalizată), verificarea MD5, comutarea pe servere mai rapide, lista de magazine, chei API opționale (Google Books, OpenAlex). |
 
-**Teme** (butonul din stânga jos sau Ctrl+T): *Neon* (albastru-noapte), *Terminal* (negru, culori aprinse cu contrast mare, butoane plate), *Academic* (gri-maroniu cald, accent teracotă, titluri cu serife) și *Personalizată* (Setări → Aspect → „Personalizează…”: cinci culori, fontul textului și al titlurilor, mărimea textului, butoane plate, colțuri drepte; aplicația arată contrastul ales).
+**Teme** (butonul din stânga jos sau Ctrl+T): *Neon* (albastru-noapte), *Terminal* (negru, culori aprinse cu contrast mare, butoane plate), *Academic* (gri-maroniu cald, accent teracotă, titluri cu serife), *Sci-Hub* (hârtie veche, mai puțin luminoasă, roșu-închis și muștar, titluri cu litere de mașină de scris) și *Personalizată* (Setări → Aspect → „Personalizează…”: cinci culori, fontul textului și al titlurilor, mărimea textului, butoane plate, colțuri drepte; aplicația arată contrastul ales). Iconița aplicației (din bara de titlu, bara de activități și meniul lateral) își ia culorile din tema aleasă; cea din installer și scurtătură e neutră (grafit și alb), potrivită pe orice fundal.
+
+**Panoul de detalii** (Cărți, Articole): primul clic pe un rând arată detaliile în dreapta; încă un clic pe același rând, ✕ din colțul panoului sau Esc îl ascunde, iar lista se lărgește ca titlurile să se vadă întregi. Dublu-clicul (descărcarea) nu ascunde panoul. Când îngustezi o coloană, coloana titlului ia spațiul rămas.
+
+**Limba** cărților și articolelor apare scrisă complet, în română (Italiană, Spaniolă, Franceză…), oricum ar fi notată de sursă („ita”, „it”, „Italian”, „spa”, „es-ES”…). Când sursa nu o declară, aplicația o deduce din titlu și o marchează „(după titlu)”.
+
+**Crossref fără limită**: Crossref primește o cerere pe secundă fără cheie; aplicația le pune la coadă. Dacă Crossref tot refuză (limită atinsă sau serviciu căzut), căutarea tematică de cărți și căutarea de articole trec automat pe OpenAlex, care indexează aceleași DOI-uri; rezultatele apar cu nota „prin OpenAlex (rezerva pentru Crossref)”.
 
 ### Cum se asigură descărcarea
 
@@ -108,6 +114,7 @@ Scriptul compilează, urcă codul pe GitHub și creează release-ul `vX.Y.Z` cu 
 | `src/MainForm.Feedback.cs` | Cum vorbește aplicația cu utilizatorul: bara de stare cu iconiță și culoare, operațiile din fundal (butoane și pagini care se rotesc), notificările, câmpurile semnalate cu roșu. |
 | `src/Locations.cs` | Regiunile și orașele pentru filtrul de locație. |
 | `src/Theme.cs` | Temele (inclusiv cea personalizată) și controalele desenate manual. |
+| `src/AppIcon.cs` | Iconița aplicației, desenată în cod: varianta neutră (installer) și cea în culorile temei. `tools/make-icon.ps1` regenerează `assets/app.ico` și imaginea installerului. |
 | `src/Controls.cs` | Controale noi: selectorul de mod și lista derulantă cu bife. |
 | `src/LandingPdf.cs` | PDF-ul de pe pagina unui articol: metadatele `citation_pdf_url`, linkurile de depozit (DSpace, OJS), API-ul DSpace 7 și pagina randată de browserul intern. |
 | `src/PageRenderer.cs` | Browserul intern ascuns (WebView2) pentru paginile de căutare ale magazinelor care nu se pot citi cu o cerere simplă. |
