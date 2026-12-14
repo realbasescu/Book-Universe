@@ -1833,7 +1833,7 @@ namespace BookDownloader
         Panel BuildMirrorsPage()
         {
             Panel header;
-            var page = NewPage("Oglinzi și servere", "Starea bibliotecilor online (după open-slum.org) și viteza fiecărui server de descărcare, măsurată de aplicație.", out header);
+            var page = NewPage("Oglinzi și servere", "Site-urile de pe care aplicația caută și descarcă cărți și articole: starea după open-slum.org, testul aplicației (are întâietate) și viteza serverelor.", out header);
 
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Bg, WrapContents = false };
             btnRefreshMirrors = new NeonButton("Actualizează stările", GRefresh, ButtonKind.Primary);
@@ -1869,7 +1869,7 @@ namespace BookDownloader
                 if (e.ColumnIndex == 3 && e.SubItem.Text.Length > 0)
                 {
                     string t = e.SubItem.Text;
-                    Color c = t.StartsWith("OK") ? Theme.Success : t.Contains("anti-bot") ? Theme.Warning : Theme.Danger;
+                    Color c = t.StartsWith("OK, dar") || t.Contains("anti-bot") || t.Contains("limită") ? Theme.Warning : t.StartsWith("OK") ? Theme.Success : Theme.Danger;
                     TextRenderer.DrawText(e.Graphics, t, Theme.UI, new Rectangle(e.Bounds.X + S(10), e.Bounds.Y, e.Bounds.Width - S(14), e.Bounds.Height), c,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                     return true;
@@ -1965,6 +1965,18 @@ namespace BookDownloader
             lvProviders.FitColumn();
         }
 
+        /// <summary>Culoarea unei oglinzi: după testul aplicației, dacă există, altfel după open-slum.</summary>
+        static Color HealthColor(string domain)
+        {
+            switch (Mirrors.ProbedState(domain))
+            {
+                case "OK": return Theme.Success;
+                case "SLOW": return Theme.Warning;
+                case "FAIL": return Theme.Danger;
+                default: return StatusColor(Mirrors.StatusOf(domain));
+            }
+        }
+
         static Color StatusColor(string s)
         {
             switch (s)
@@ -1986,12 +1998,16 @@ namespace BookDownloader
                 new KeyValuePair<string, List<string>>("Anna's Archive", Mirrors.Anna), new KeyValuePair<string, List<string>>("Randombook", Mirrors.Randombook),
                 new KeyValuePair<string, List<string>>("Memory of the World", Mirrors.Motw), new KeyValuePair<string, List<string>>("Welib", Mirrors.Welib),
                 new KeyValuePair<string, List<string>>("Z-Library", Mirrors.ZLib),
+                new KeyValuePair<string, List<string>>("Anna's Archive (fișiere)", Mirrors.AnnaFiles),
             };
             foreach (var kv in known)
                 foreach (var d in kv.Value)
                     if (!rows.Any(r => r.Domain == d)) rows.Add(new MirrorInfo { Service = kv.Key, Domain = d, Status = "—" });
-            // întâi ce folosește aplicația, apoi restul
-            return rows.OrderBy(r => Mirrors.UsedFor(r.Domain) == "doar link (browser)" ? 1 : 0).ToList();
+            // sursele pe care open-slum nu le urmărește (API-uri de cărți și articole)
+            foreach (var o in Mirrors.Others)
+                if (!rows.Any(r => r.Domain == o.Domain)) rows.Add(new MirrorInfo { Service = o.Service, Domain = o.Domain, Status = "—", Link = o.Link });
+            // cărți, apoi articole, apoi căutarea amplă; la sfârșit ce aplicația doar deschide în browser
+            return rows.Select((r, i) => new { r, i }).OrderBy(x => Mirrors.Category(x.r.Domain)).ThenBy(x => x.i).Select(x => x.r).ToList();
         }
 
         void FillMirrorList()
@@ -2004,7 +2020,7 @@ namespace BookDownloader
                 string probe;
                 probeResults.TryGetValue(m.Domain, out probe);
                 var it = new ListViewItem(new[] { m.Service, m.Domain, m.Status, probe ?? "", used }) { Tag = m };
-                if (used == "doar link (browser)") it.ForeColor = Theme.Muted;
+                if (used == Mirrors.LinkOnly) it.ForeColor = Theme.Muted;
                 lvMirrors.Items.Add(it);
             }
             lvMirrors.EndUpdate();
@@ -2016,8 +2032,8 @@ namespace BookDownloader
         {
             string lg = Mirrors.OrderedLibGen().First();
             string sh = Mirrors.OrderedSciHub().First();
-            dotLibGen.Set("LibGen", lg, Mirrors.WorkingLibGen == lg ? Theme.Success : StatusColor(Mirrors.StatusOf(lg)));
-            dotSciHub.Set("Sci-Hub", sh, Mirrors.WorkingSciHub == sh ? Theme.Success : StatusColor(Mirrors.StatusOf(sh)));
+            dotLibGen.Set("LibGen", lg, Mirrors.WorkingLibGen == lg ? Theme.Success : HealthColor(lg));
+            dotSciHub.Set("Sci-Hub", sh, Mirrors.WorkingSciHub == sh ? Theme.Success : HealthColor(sh));
             dotSlum.Set("SLUM", Mirrors.LastUpdate.HasValue ? "actualizat " + Mirrors.LastUpdate.Value.ToString("HH:mm") : "neactualizat",
                 Mirrors.LastUpdate.HasValue ? Theme.Accent : Theme.Muted);
         }
@@ -2051,8 +2067,8 @@ namespace BookDownloader
             var job = BeginJob("Testez oglinzile", navMirrors, btnProbeMirrors);
             try
             {
-                var domains = Mirrors.LibGen.Concat(Mirrors.SciHub).Concat(Mirrors.Anna).Concat(Mirrors.Welib)
-                                     .Concat(Mirrors.Randombook).Concat(Mirrors.Motw).Distinct().ToList();
+                var domains = Mirrors.LibGen.Concat(Mirrors.SciHub).Concat(Mirrors.Anna).Concat(Mirrors.Welib).Concat(Mirrors.AnnaFiles)
+                                     .Concat(Mirrors.Randombook).Concat(Mirrors.Motw).Concat(Mirrors.Others.Select(o => o.Domain)).Distinct().ToList();
                 var tasks = domains.Select(async d =>
                 {
                     string r = await Mirrors.Probe(d, CancellationToken.None);
