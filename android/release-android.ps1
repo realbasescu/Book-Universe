@@ -58,8 +58,12 @@ $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:LOCALAPPDATA\An
 $bt = Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object { [version]($_.Name -replace '[^\d.].*$', '') } -Descending | Select-Object -First 1
 if ($bt) {
     $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-    & (Join-Path $bt.FullName "apksigner.bat") verify $built
-    if ($LASTEXITCODE -ne 0) { throw "APK-ul nu este semnat corect." }
+    # apksigner scrie avertismente Java pe stderr; în PowerShell 5.1 ar apărea ca erori, deși verificarea reușește
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & (Join-Path $bt.FullName "apksigner.bat") verify $built 2>$null
+    $signed = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if (-not $signed) { throw "APK-ul nu este semnat corect." }
 }
 
 New-Item -ItemType Directory -Force (Join-Path $root "dist") | Out-Null
