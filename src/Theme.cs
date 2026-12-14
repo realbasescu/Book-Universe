@@ -383,13 +383,21 @@ namespace BookDownloader
 
         public string Glyph { get { return glyph; } set { glyph = value; Fit(); Invalidate(); } }
 
+        bool busy;
+        /// <summary>Lucrează în fundal: în locul iconiței se rotește un cerc (butonul rămâne apăsabil, de obicei ca „Oprește”).</summary>
+        public bool Busy
+        {
+            get { return busy; }
+            set { if (busy == value) return; busy = value; Spinner.Attach(this, value); Fit(); Invalidate(); }
+        }
+
         public int ExtraWidth;
         public Color TextColor = Color.Empty;   // culoare proprie pentru textul butoanelor Ghost/Secondary (ex. „Salvată” în verde)
 
         public void Fit()
         {
             int w = TextRenderer.MeasureText(Text ?? "", Font).Width + Theme.S(28) + ExtraWidth;
-            if (!string.IsNullOrEmpty(glyph)) w += Theme.S(string.IsNullOrEmpty(Text) ? 6 : 24);
+            if (!string.IsNullOrEmpty(glyph) || busy) w += Theme.S(string.IsNullOrEmpty(Text) ? 6 : 24);
             Width = w;
         }
 
@@ -438,7 +446,14 @@ namespace BookDownloader
 
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
             int x = Theme.S(14);
-            if (!string.IsNullOrEmpty(glyph))
+            if (busy)
+            {
+                float d = Theme.Sf(15);
+                float cx = string.IsNullOrEmpty(Text) ? (Width - d) / 2f : x + Theme.Sf(1.5f);
+                Spinner.Draw(g, new RectangleF(cx, (Height - d) / 2f, d, d), fg, Theme.Sf(2));
+                x += Theme.S(24);
+            }
+            else if (!string.IsNullOrEmpty(glyph))
             {
                 var gr = new Rectangle(x, 0, Theme.S(18), Height);
                 if (string.IsNullOrEmpty(Text)) gr = new Rectangle(0, 0, Width, Height);
@@ -491,6 +506,25 @@ namespace BookDownloader
         public readonly TextBox Box;
         readonly string glyph;
         bool focused;
+        int flashStart = -1;   // Environment.TickCount când a început semnalul roșu („câmpul ăsta trebuie completat”)
+        const int FlashMs = 1800;
+
+        /// <summary>Marchează scurt câmpul cu roșu: aici lipsește ceva.</summary>
+        public void Flash()
+        {
+            flashStart = Environment.TickCount;
+            Spinner.Attach(this, true);
+            Invalidate();
+        }
+
+        float FlashLevel()
+        {
+            if (flashStart < 0) return 0;
+            int t = unchecked(Environment.TickCount - flashStart);
+            if (t >= FlashMs) { flashStart = -1; Spinner.Attach(this, false); return 0; }
+            // trei pulsuri care se sting
+            return (float)((0.55 + 0.45 * Math.Cos(t / 1000.0 * Math.PI * 4)) * (1 - (double)t / FlashMs));
+        }
 
         public InputBox(string glyph, bool multiline)
         {
@@ -533,7 +567,13 @@ namespace BookDownloader
             using (var path = Theme.Round(r, Theme.Sf(9)))
             {
                 using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
-                if (focused)
+                float fl = FlashLevel();
+                if (fl > 0)
+                {
+                    using (var b = new SolidBrush(Color.FromArgb((int)(40 * fl), Theme.Danger))) g.FillPath(b, path);
+                    using (var p = new Pen(Theme.Mix(Theme.Border, Theme.Danger, Math.Min(1f, 0.4f + fl)), 1.8f)) g.DrawPath(p, path);
+                }
+                else if (focused)
                 {
                     using (var p = new Pen(Theme.AccentBrush(r, 1f), 1.6f)) g.DrawPath(p, path);
                 }
@@ -811,7 +851,14 @@ namespace BookDownloader
     {
         public string Glyph;
         public string Badge;
-        bool active, hover;
+        bool active, hover, busy;
+
+        /// <summary>Pagina lucrează în fundal (căutare, actualizare): un cerc care se rotește lângă nume.</summary>
+        public bool Busy
+        {
+            get { return busy; }
+            set { if (busy == value) return; busy = value; Spinner.Attach(this, value); Invalidate(); }
+        }
 
         public NavButton(string text, string glyph)
         {
@@ -865,6 +912,11 @@ namespace BookDownloader
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, Text, active ? Theme.UIBold : Theme.UI, new Rectangle(Theme.S(58), 0, Width - Theme.S(100), Height), fg,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            if (busy && string.IsNullOrEmpty(Badge))
+            {
+                float d = Theme.Sf(14);
+                Spinner.Draw(g, new RectangleF(Width - Theme.Sf(24) - d, (Height - d) / 2f, d, d), Theme.Accent, Theme.Sf(2));
+            }
             if (!string.IsNullOrEmpty(Badge))
             {
                 Size ts = TextRenderer.MeasureText(Badge, Theme.SmallBold);
@@ -913,6 +965,183 @@ namespace BookDownloader
             TextRenderer.DrawText(g, Caption, Theme.SmallBold, new Rectangle(x, 0, Theme.S(60), Height), Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
             TextRenderer.DrawText(g, Text, Theme.Small, new Rectangle(x + Theme.S(58), 0, Width - x - Theme.S(62), Height), Theme.TextSoft,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // ==================================================================== animația comună: cercul care se rotește
+    /// <summary>
+    /// Un singur timer pentru toate animațiile mici (butoane ocupate, pagini care lucrează, bara de stare, câmpuri semnalate):
+    /// pornește doar cât timp le folosește cineva.
+    /// </summary>
+    public static class Spinner
+    {
+        static Timer timer;
+        static readonly System.Collections.Generic.HashSet<Control> users = new System.Collections.Generic.HashSet<Control>();
+        public static float Angle;
+
+        public static void Attach(Control c, bool on)
+        {
+            if (on) users.Add(c); else users.Remove(c);
+            if (timer == null)
+            {
+                timer = new Timer { Interval = 40 };
+                timer.Tick += (s, e) =>
+                {
+                    Angle = (Angle + 14) % 360;
+                    foreach (var u in users.ToList())
+                        if (u.IsDisposed) users.Remove(u); else if (u.Visible) u.Invalidate();
+                    if (users.Count == 0) timer.Stop();
+                };
+            }
+            if (users.Count > 0 && !timer.Enabled) timer.Start();
+        }
+
+        public static void Draw(Graphics g, RectangleF r, Color color, float width)
+        {
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rr = new RectangleF(r.X + width / 2, r.Y + width / 2, r.Width - width, r.Height - width);
+            using (var track = new Pen(Color.FromArgb(55, color), width)) g.DrawEllipse(track, rr);
+            using (var p = new Pen(color, width) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, rr, Angle, 100);
+            g.SmoothingMode = old;
+        }
+    }
+
+    public enum Tone { Info, Busy, Success, Warning, Error }
+
+    // ==================================================================== bara de stare: mesaj cu iconiță și culoare + activitatea din fundal
+    public class StatusBarView : Control
+    {
+        Tone tone = Tone.Info;
+        string activity = "";
+        int flashStart = -1;
+        Rectangle activityRect;
+        bool hoverActivity;
+        public bool Working;          // există operații în curs (altfel un mesaj „Busy” rămas se arată ca Info)
+        public event EventHandler ActivityClick;
+
+        public StatusBarView()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Font = Theme.Small;
+            Text = "Gata.";
+        }
+
+        public Tone Tone { get { return tone; } }
+
+        Font underFont;
+        Font UnderFont()
+        {
+            if (underFont == null || underFont.Size != Font.Size) underFont = new Font(Font, FontStyle.Underline);
+            return underFont;
+        }
+
+        public void Show(string text, Tone t)
+        {
+            Text = text ?? "";
+            tone = t;
+            if (t == Tone.Error || t == Tone.Warning || t == Tone.Success) flashStart = Environment.TickCount;
+            Sync();
+            Invalidate();
+        }
+
+        /// <summary>Textul din dreapta („Caut în 84 de magazine” / „3 operații în curs”); gol = nimic în fundal.</summary>
+        public string Activity
+        {
+            get { return activity; }
+            set { activity = value ?? ""; Working = activity.Length > 0; Sync(); Invalidate(); }
+        }
+
+        bool Flashing { get { return flashStart >= 0 && unchecked(Environment.TickCount - flashStart) < 2200; } }
+
+        void Sync() { Spinner.Attach(this, Working || Flashing); }
+
+        public static string GlyphOf(Tone t)
+        {
+            switch (t)
+            {
+                case Tone.Success: return "\uE73E";
+                case Tone.Warning: return "\uE7BA";
+                case Tone.Error: return "\uEA39";
+                default: return "\uE946";
+            }
+        }
+
+        public static Color ColorOf(Tone t)
+        {
+            switch (t)
+            {
+                case Tone.Success: return Theme.Success;
+                case Tone.Warning: return Theme.Warning;
+                case Tone.Error: return Theme.Danger;
+                case Tone.Busy: return Theme.Accent;
+                default: return Theme.Muted;
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool h = activity.Length > 0 && activityRect.Contains(e.Location);
+            if (h != hoverActivity) { hoverActivity = h; Cursor = h ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseLeave(EventArgs e) { hoverActivity = false; Cursor = Cursors.Default; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (activity.Length > 0 && activityRect.Contains(e.Location)) { var h = ActivityClick; if (h != null) h(this, EventArgs.Empty); }
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Sidebar);
+            var t = tone == Tone.Busy && !Working ? Tone.Info : tone;
+            Color c = ColorOf(t);
+            if (Flashing)
+            {
+                double k = unchecked(Environment.TickCount - flashStart) / 2200.0;
+                using (var b = new SolidBrush(Color.FromArgb((int)(46 * (1 - k)), c))) g.FillRectangle(b, ClientRectangle);
+            }
+            else if (flashStart >= 0) { flashStart = -1; Sync(); }
+            using (var p = new Pen(Theme.Border)) g.DrawLine(p, 0, 0, Width, 0);
+            if (Working)
+            {
+                // linia care curge pe marginea de sus: ceva se lucrează în fundal
+                float seg = Math.Max(Theme.Sf(80), Width / 5f);
+                float x = (Environment.TickCount % 1600) / 1600f * (Width + seg) - seg;
+                var lr = new RectangleF(x, 0, seg, Theme.Sf(2));
+                using (var b = new LinearGradientBrush(new RectangleF(x - 1, 0, seg + 2, 2), Color.FromArgb(0, Theme.Accent), Theme.Accent, LinearGradientMode.Horizontal))
+                {
+                    var blend = new ColorBlend(3) { Colors = new[] { Color.FromArgb(0, Theme.Accent), Theme.Accent, Color.FromArgb(0, Theme.GradEnd) }, Positions = new[] { 0f, 0.5f, 1f } };
+                    b.InterpolationColors = blend;
+                    g.FillRectangle(b, lr);
+                }
+            }
+            int left = Theme.S(14);
+            float d = Theme.Sf(13);
+            var ir = new RectangleF(left, (Height - d) / 2f, d, d);
+            if (t == Tone.Busy) Spinner.Draw(g, ir, c, Theme.Sf(1.8f));
+            else TextRenderer.DrawText(g, GlyphOf(t), Theme.IconsSmall, Rectangle.Round(new RectangleF(ir.X - 2, 0, d + 4, Height)), c,
+                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            int right = Width - Theme.S(14);
+            activityRect = Rectangle.Empty;
+            // aceeași operație ca mesajul din stânga: nu o mai repetăm în dreapta
+            bool same = activity.Length > 0 && Text.TrimEnd('…', '.').StartsWith(activity, StringComparison.CurrentCultureIgnoreCase);
+            if (activity.Length > 0 && !same)
+            {
+                int tw = Math.Min(TextRenderer.MeasureText(activity, Font).Width, Width / 2);
+                int aw = tw + Theme.S(24);
+                activityRect = new Rectangle(right - aw, 0, aw, Height);
+                Spinner.Draw(g, new RectangleF(activityRect.X, (Height - d) / 2f, d, d), Theme.Accent, Theme.Sf(1.8f));
+                TextRenderer.DrawText(g, activity, hoverActivity ? UnderFont() : Font,
+                    new Rectangle(activityRect.X + Theme.S(20), 0, tw + Theme.S(4), Height), Theme.Accent,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                right = activityRect.X - Theme.S(16);
+            }
+            Color fg = t == Tone.Error ? Theme.Danger : t == Tone.Warning ? Theme.Warning : t == Tone.Info ? Theme.Muted : Theme.TextSoft;
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(left + Theme.S(20), 0, Math.Max(10, right - left - Theme.S(20)), Height), fg,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 }

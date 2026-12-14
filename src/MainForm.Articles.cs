@@ -25,6 +25,7 @@ namespace BookDownloader
         DarkListView lvArticles;
         List<Article> artResults = new List<Article>();
         CancellationTokenSource artCts, artDeepCts;
+        object artJob;
         int artMode, artSortCol = -1;
         bool artSortAsc = true;
 
@@ -124,7 +125,11 @@ namespace BookDownloader
             artAuthorGap.Visible = false;
             btnArtSearch = new NeonButton("Caută", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnArtSearch.Fit();
-            btnArtSearch.Click += (s, e) => DoArticleSearch();
+            btnArtSearch.Click += (s, e) =>
+            {
+                if (artCts != null && artDeepCts == null) { artCts.Cancel(); SetStatus("Căutarea articolelor a fost oprită."); }
+                else DoArticleSearch();
+            };
             EscClears(txtArtQuery, ClearArticlesPage);
             EscClears(txtArtAuthor, ClearArticlesPage);
             Stack(row1, btnArtSearch, Gap(DockStyle.Right, 8), ClearButton(ClearArticlesPage), Gap(DockStyle.Right, 10), txtArtAuthor, artAuthorGap, txtArtQuery);
@@ -339,7 +344,7 @@ namespace BookDownloader
         async void SearchArticles()
         {
             string q = txtArtQuery.Text.Trim();
-            if (q.Length == 0) { txtArtQuery.Box.Focus(); return; }
+            if (q.Length == 0) { Nudge(txtArtQuery, "Scrie tema, titlul articolului sau autorul."); return; }
             if (SciHub.IsDoi(SciHub.NormalizeId(q)))
             {
                 txtDois.Text = SciHub.NormalizeId(q);
@@ -348,14 +353,15 @@ namespace BookDownloader
                 return;
             }
             var srcs = ddArtSources.CheckedKeys;
-            if (srcs.Count == 0) { SetStatus("Bifează cel puțin o sursă în lista „Surse”."); return; }
+            if (srcs.Count == 0) { SetStatus("Bifează cel puțin o sursă în lista „Surse”.", Tone.Warning); return; }
             if (artCts != null) artCts.Cancel();
             var cts = new CancellationTokenSource();
             artCts = cts;
             var ct = cts.Token;
             int field = cmbArtField.SelectedIndex;   // 0 temă, 1 titlu, 2 autor
-            btnArtSearch.Enabled = false;
-            btnArtSearch.Text = "Caut…";
+            if (artJob != null) EndJob(artJob);
+            artJob = BeginJob("Caut articole: „" + q + "”", navArticles, btnArtSearch);
+            btnArtSearch.Text = "Oprește";
             lblArtResults.Text = field == 0 ? "Traduc tema în limbile alese…" : "Caut…";
             var sw = Stopwatch.StartNew();
             try
@@ -426,7 +432,8 @@ namespace BookDownloader
                 if (artCts == cts)
                 {
                     artCts = null;
-                    btnArtSearch.Enabled = true;
+                    EndJob(artJob);
+                    artJob = null;
                     btnArtSearch.Text = "Caută";
                 }
             }
@@ -546,7 +553,7 @@ namespace BookDownloader
         {
             if (artDeepCts != null) { artDeepCts.Cancel(); SetStatus("Căutarea avansată a fost oprită."); return; }
             var req = ArticleDeepRequest();
-            if (req.Title.Length == 0) { txtArtQuery.Box.Focus(); return; }
+            if (req.Title.Length == 0) { Nudge(txtArtQuery, "Scrie titlul articolului pe care îl cauți pe internet."); return; }
             if (artCts != null) artCts.Cancel();
             var cts = new CancellationTokenSource();
             artDeepCts = cts;
@@ -555,8 +562,9 @@ namespace BookDownloader
             Action<string> log = line => deepLog.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
             log("Căutare avansată de articol: „" + req.Title + "”" + (req.Author.Length > 0 ? " de " + req.Author : "") + "  ·  limbi: " +
                 (req.Langs.Count == 0 ? "doar originalul" : string.Join(", ", req.Langs)) + "  ·  " + (req.Thorough ? "completă" : "rapidă"));
+            if (artJob != null) EndJob(artJob);
+            artJob = BeginJob("Căutare avansată de articol: „" + req.Title + "”", navArticles, btnArtSearch);
             btnArtSearch.Text = "Oprește";
-            btnArtSearch.Glyph = GCancel;
             btnArtSearch.Enabled = true;
             artResults = new List<Article>();
             ShowArticles();
@@ -604,8 +612,9 @@ namespace BookDownloader
                 if (artDeepCts == cts)
                 {
                     artDeepCts = null;
+                    EndJob(artJob);
+                    artJob = null;
                     btnArtSearch.Text = "Caută";
-                    btnArtSearch.Glyph = GSearch;
                     btnArtSearch.Enabled = true;
                 }
             }

@@ -128,11 +128,15 @@ namespace BookDownloader
     /// </summary>
     public class CheckDropDown : Control
     {
-        public class Option { public string Key, Text, Hint; public bool Checked; }
+        /// <summary>Separate = opțiune pusă sub o linie, în afara listei principale (nu o schimbă „Bifează tot” / ClearText).</summary>
+        public class Option { public string Key, Text, Hint; public bool Checked, Separate; }
         public readonly List<Option> Options = new List<Option>();
         public string Caption = "";
         public Func<CheckDropDown, string> Summary;   // textul afișat; implicit „X din Y”
         public event EventHandler CheckedChanged;
+        public string ClearText;                     // dacă e dat: un singur rând care debifează tot, în locul „Bifează tot / Debifează tot”
+        public string EmptyText = "Nicio opțiune";
+        public bool Dim;                             // rezumatul cu gri: filtrul nu restrânge nimic acum   // arătat în meniu când lista principală e goală
         readonly ContextMenuStrip menu;
         bool hover, open;
         int closedAt;          // Environment.TickCount la închiderea meniului
@@ -163,6 +167,11 @@ namespace BookDownloader
             Options.Add(new Option { Key = key, Text = text, Checked = isChecked, Hint = hint });
         }
 
+        public void AddSeparate(string key, string text, bool isChecked, string hint)
+        {
+            Options.Add(new Option { Key = key, Text = text, Checked = isChecked, Hint = hint, Separate = true });
+        }
+
         public List<string> CheckedKeys { get { return Options.Where(o => o.Checked).Select(o => o.Key).ToList(); } }
 
         public void SetChecked(IEnumerable<string> keys)
@@ -191,10 +200,20 @@ namespace BookDownloader
             menu.BackColor = Theme.Surface2;
             menu.ForeColor = Theme.Text;
             menu.Font = Theme.UI;
-            foreach (var o in Options)
+            menu.ShowItemToolTips = true;
+            Action<bool, bool> setAll = (value, separateToo) =>
+            {
+                foreach (ToolStripItem it in menu.Items)
+                {
+                    var m = it as ToolStripMenuItem;
+                    var o = m == null ? null : m.Tag as Option;
+                    if (o != null && (separateToo || !o.Separate)) m.Checked = value;
+                }
+            };
+            Action<Option> addItem = o =>
             {
                 var opt = o;
-                var mi = new ToolStripMenuItem(o.Text) { Checked = o.Checked, CheckOnClick = true, ForeColor = Theme.Text, ToolTipText = o.Hint, Padding = new Padding(Theme.S(2), Theme.S(3), Theme.S(8), Theme.S(3)) };
+                var mi = new ToolStripMenuItem(o.Text) { Checked = o.Checked, CheckOnClick = true, ForeColor = Theme.Text, ToolTipText = o.Hint, Tag = o, Padding = new Padding(Theme.S(2), Theme.S(3), Theme.S(8), Theme.S(3)) };
                 mi.CheckedChanged += (s, e) =>
                 {
                     opt.Checked = mi.Checked;
@@ -203,16 +222,37 @@ namespace BookDownloader
                     if (h != null) h(this, EventArgs.Empty);
                 };
                 menu.Items.Add(mi);
+            };
+            var main = Options.Where(o => !o.Separate).ToList();
+            foreach (var o in main) addItem(o);
+            if (main.Count == 0) menu.Items.Add(new ToolStripMenuItem(EmptyText) { Enabled = false });
+            var extra = Options.Where(o => o.Separate).ToList();
+            if (extra.Count > 0 && main.Count > 0)
+            {
+                menu.Items.Add(new ToolStripSeparator());
+                foreach (var o in extra) addItem(o);
             }
             menu.Items.Add(new ToolStripSeparator());
-            var all = new ToolStripMenuItem("Bifează tot") { ForeColor = Theme.TextSoft };
-            all.Click += (s, e) => { foreach (ToolStripItem it in menu.Items) { var m = it as ToolStripMenuItem; if (m != null && m.CheckOnClick) m.Checked = true; } };
-            var none = new ToolStripMenuItem("Debifează tot") { ForeColor = Theme.TextSoft };
-            none.Click += (s, e) => { foreach (ToolStripItem it in menu.Items) { var m = it as ToolStripMenuItem; if (m != null && m.CheckOnClick) m.Checked = false; } };
+            if (main.Count > 0)
+            {
+                if (ClearText != null)
+                {
+                    var clear = new ToolStripMenuItem(ClearText) { ForeColor = Theme.TextSoft };
+                    clear.Click += (s, e) => setAll(false, false);
+                    menu.Items.Add(clear);
+                }
+                else
+                {
+                    var all = new ToolStripMenuItem("Bifează tot") { ForeColor = Theme.TextSoft };
+                    all.Click += (s, e) => setAll(true, false);
+                    var none = new ToolStripMenuItem("Debifează tot") { ForeColor = Theme.TextSoft };
+                    none.Click += (s, e) => setAll(false, false);
+                    menu.Items.Add(all);
+                    menu.Items.Add(none);
+                }
+            }
             var done = new ToolStripMenuItem("Gata") { ForeColor = Theme.Accent };
             done.Click += (s, e) => menu.Close(ToolStripDropDownCloseReason.CloseCalled);
-            menu.Items.Add(all);
-            menu.Items.Add(none);
             menu.Items.Add(done);
             open = true;
             Invalidate();
@@ -247,7 +287,7 @@ namespace BookDownloader
             g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
             using (var b = new SolidBrush(hover && !active ? Theme.Mix(Theme.Surface2, Theme.Hover, 0.6f) : Theme.Surface2)) g.FillRectangle(b, r);
             int aw = SystemInformation.VerticalScrollBarWidth + Theme.S(4);
-            TextRenderer.DrawText(g, DisplayText, Font, new Rectangle(Theme.S(8), 0, r.Width - aw - Theme.S(10), r.Height), Enabled ? Theme.Text : Theme.Muted,
+            TextRenderer.DrawText(g, DisplayText, Font, new Rectangle(Theme.S(8), 0, r.Width - aw - Theme.S(10), r.Height), Enabled && !Dim ? Theme.Text : Theme.TextSoft,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "", Theme.IconsSmall, new Rectangle(r.Width - aw - 1, 1, aw, r.Height - 2), active || hover ? Theme.Accent : Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

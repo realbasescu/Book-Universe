@@ -33,11 +33,11 @@ namespace BookDownloader
         readonly List<ContextMenuStrip> menus = new List<ContextMenuStrip>();
         readonly List<Action> themeHooks = new List<Action>();   // controale cu culori derivate (amestecuri), recalculate la schimbarea temei
         StatusDot dotLibGen, dotSciHub, dotSlum;
-        Label lblStatus;
         Card toast;
         Label toastTitle, toastText, toastIcon;
         System.Windows.Forms.Timer toastTimer;
         string toastFile;
+        Action toastAction;
 
         // Cărți
         InputBox txtQuery;
@@ -114,12 +114,13 @@ namespace BookDownloader
             pageDownloads = BuildDownloadsPage();
             pageMirrors = BuildMirrorsPage();
             pageSettings = BuildSettingsPage();
+            ConfirmSettingChanges(pageSettings);
             content.Controls.AddRange(new Control[] { pageBooks, pageStores, pageArticles, pageMap, pageDownloads, pageMirrors, pageSettings });
 
             var sidebar = BuildSidebar();
             var divider = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Theme.Border };
-            var statusBar = BuildStatusBar();
-            Stack(this, statusBar, sidebar, divider, content);
+            var bar = BuildStatusBar();
+            Stack(this, bar, sidebar, divider, content);
             BuildToast();
             ResumeLayout(true);
 
@@ -194,7 +195,6 @@ namespace BookDownloader
             l.Height = TextRenderer.MeasureText(l.Text ?? "", l.Font, new Size(w, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + S(extra);
         }
 
-        void SetStatus(string text) { lblStatus.Text = text; }
 
         void BeginInvokeSafe(Action a)
         {
@@ -276,15 +276,6 @@ namespace BookDownloader
             return side;
         }
 
-        Panel BuildStatusBar()
-        {
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = S(28), BackColor = Theme.Sidebar };
-            bar.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
-            lblStatus = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Muted, Font = Theme.Small, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(14), 0, 0, 0), Text = "Gata.", UseMnemonic = false };
-            bar.Controls.Add(lblStatus);
-            return bar;
-        }
-
         void BuildToast()
         {
             toast = new Card { Width = S(360), Height = S(78), Glow = true, Fill = Theme.Surface2, Visible = false, Padding = new Padding(S(14), S(12), S(14), S(10)), Cursor = Cursors.Hand };
@@ -293,15 +284,30 @@ namespace BookDownloader
             toastTitle = new Label { Dock = DockStyle.Top, Height = S(24), Font = Theme.UIBold, ForeColor = Theme.Text, BackColor = Color.Transparent, UseMnemonic = false, AutoEllipsis = true };
             toastText = new Label { Dock = DockStyle.Fill, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Color.Transparent, UseMnemonic = false, AutoEllipsis = true };
             Stack(toast, toastIcon, toastTitle, toastText);
-            EventHandler click = (s, e) => { toast.Visible = false; if (toastFile != null && File.Exists(toastFile)) OpenUrl(toastFile); else ShowPage(pageDownloads, navDownloads); };
+            EventHandler click = (s, e) =>
+            {
+                toast.Visible = false;
+                if (toastAction != null) toastAction();
+                else if (toastFile != null && File.Exists(toastFile)) OpenUrl(toastFile);
+                else ShowPage(pageDownloads, navDownloads);
+            };
             foreach (Control c in new Control[] { toast, toastIcon, toastTitle, toastText }) c.Click += click;
             Controls.Add(toast);
             toastTimer = new System.Windows.Forms.Timer { Interval = 5000 };
             toastTimer.Tick += (s, e) => { toastTimer.Stop(); toast.Visible = false; };
         }
 
+        /// <summary>Notificare care, la clic, face ce spune action (de ex. deschide pagina cu rezultatul).</summary>
+        void ShowNotice(string glyph, Color color, string title, string text, Action action)
+        {
+            ShowToast(glyph, color, title, text, null);
+            toastAction = action ?? (() => { });
+        }
+
         void ShowToast(string glyph, Color color, string title, string text, string file)
         {
+            toastAction = null;
+            toastTimer.Interval = color == Theme.Danger || color == Theme.Warning ? 9000 : 5000;   // ce a mers prost rămâne mai mult pe ecran
             toastIcon.Text = glyph;
             toastIcon.ForeColor = color;
             toastTitle.Text = title;
@@ -381,7 +387,7 @@ namespace BookDownloader
             authorGap.Visible = false;
             btnSearch = new NeonButton("Caută", GSearch, ButtonKind.Primary) { Dock = DockStyle.Right, ExtraWidth = S(16) };
             btnSearch.Fit();
-            btnSearch.Click += (s, e) => DoSearch();
+            btnSearch.Click += (s, e) => { if (booksJobCts != null) StopBooksSearch(); else DoSearch(); };
             EscClears(txtQuery, ClearBooksPage);
             EscClears(txtAuthor, ClearBooksPage);
             Stack(row1, btnSearch, Gap(DockStyle.Right, 8), ClearButton(ClearBooksPage), Gap(DockStyle.Right, 10), txtAuthor, authorGap, txtQuery);
@@ -898,10 +904,11 @@ namespace BookDownloader
         /// <param name="allowCorrection">Dacă nu e niciun rezultat, caută o variantă corectată („Liebniz” → „Leibniz”).</param>
         async Task DoSearchAsync(string q, bool allowCorrection)
         {
-            if (q.Length == 0) { txtQuery.Box.Focus(); return; }
+            if (q.Length == 0) { Nudge(txtQuery, "Scrie ce cauți: titlul, autorul sau ISBN-ul."); return; }
             if (searchCts != null) searchCts.Cancel();
-            searchCts = new CancellationTokenSource();
-            var ct = searchCts.Token;
+            var cts = new CancellationTokenSource();
+            searchCts = cts;
+            var ct = cts.Token;
 
             string columns = LibGen.Columns[cmbColumn.SelectedIndex][1];
             string topics = LibGen.Topics[cmbTopic.SelectedIndex][1];
@@ -909,9 +916,7 @@ namespace BookDownloader
             if (cmbLang.SelectedIndex > 0) count = 100;   // filtrul de limbă elimină o parte din rezultate
             var srcs = ddSources.CheckedKeys;
 
-            btnSearch.Enabled = false;
-            btnSearch.Text = "Caut…";
-            UseWaitCursor = true;
+            BooksBusy(cts, "Caut „" + q + "”");
             lnkSuggest.Visible = false;
             suggestQuery = null;
             lblResults.Text = "Se caută „" + q + "” …";
@@ -970,15 +975,7 @@ namespace BookDownloader
                 MessageBox.Show(this, ex.Message + "\n\nVerifică conexiunea sau apasă „Actualizează” în pagina Oglinzi.", "Căutare eșuată",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally
-            {
-                if (!ct.IsCancellationRequested)
-                {
-                    btnSearch.Enabled = true;
-                    btnSearch.Text = "Caută";
-                    UseWaitCursor = false;
-                }
-            }
+            finally { BooksIdle(cts); }
         }
 
         void ShowResults()
@@ -1185,7 +1182,7 @@ namespace BookDownloader
             if (sel.Count == 0) return;
             var b = sel[0];
             SetStatus("Caut linkurile pentru „" + b.Title + "”…");
-            UseWaitCursor = true;
+            var job = BeginJob("Caut linkurile pentru „" + b.Title + "”", navBooks, dLinks);
             try
             {
                 var links = await Sources.ResolveAll(b, CancellationToken.None);
@@ -1206,14 +1203,14 @@ namespace BookDownloader
                 foreach (var p in links.BrowserPages.Distinct()) lines.Add("  " + p);
                 if (links.Notes.Count > 0) { lines.Add(""); lines.Add("Surse interogate:"); foreach (var n in links.Notes) lines.Add("  " + n); }
                 ShowTextDialog("Linkuri de descărcare", string.Join(Environment.NewLine, lines));
-                SetStatus("Gata.");
+                SetStatus(ordered.Count + (ordered.Count == 1 ? " link direct găsit" : " linkuri directe găsite") + " pentru „" + b.Title + "”.", ordered.Count > 0 ? Tone.Success : Tone.Warning);
             }
             catch (Exception ex)
             {
-                SetStatus("Nu am găsit linkuri.");
+                SetStatus("Nu am găsit linkuri: " + Http.Inner(ex).Message, Tone.Error);
                 MessageBox.Show(this, ex.Message, "Linkuri", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { UseWaitCursor = false; }
+            finally { EndJob(job); }
         }
 
         void ShowTextDialog(string title, string text)
@@ -1349,7 +1346,7 @@ namespace BookDownloader
         void SciDownload()
         {
             var ids = SciIds();
-            if (ids.Count == 0) { txtDois.Box.Focus(); return; }
+            if (ids.Count == 0) { Nudge(txtDois, "Scrie unul sau mai multe DOI-uri (câte unul pe rând)."); return; }
             foreach (var id0 in ids)
             {
                 string id = id0;
@@ -1390,8 +1387,8 @@ namespace BookDownloader
         async void SciInfo()
         {
             var ids = SciIds();
-            if (ids.Count == 0) { txtDois.Box.Focus(); return; }
-            btnSciInfo.Enabled = false;
+            if (ids.Count == 0) { Nudge(txtDois, "Scrie unul sau mai multe DOI-uri (câte unul pe rând)."); return; }
+            var job = BeginJob("Caut metadatele la Crossref", navArticles, btnSciInfo);
             try
             {
                 foreach (var id in ids)
@@ -1401,13 +1398,13 @@ namespace BookDownloader
                     SciLog(id + ": " + (meta == null ? "nu am găsit metadate la Crossref." : meta.Describe()));
                 }
             }
-            finally { btnSciInfo.Enabled = true; }
+            finally { EndJob(job); }
         }
 
         void SciBrowser()
         {
             var ids = SciIds();
-            if (ids.Count == 0) { txtDois.Box.Focus(); return; }
+            if (ids.Count == 0) { Nudge(txtDois, "Scrie unul sau mai multe DOI-uri (câte unul pe rând)."); return; }
             string mirror = Mirrors.OrderedSciHub().First();
             foreach (var id in ids.Take(5)) OpenUrl("https://" + mirror + "/" + id);
         }
@@ -1853,27 +1850,31 @@ namespace BookDownloader
 
         async Task RefreshMirrors(bool showErrors)
         {
-            btnRefreshMirrors.Enabled = false;
+            if (btnRefreshMirrors.Busy) return;
             lblMirrorsInfo.Text = "Citesc open-slum.org…";
+            var job = BeginJob("Actualizez lista de oglinzi", navMirrors, btnRefreshMirrors);
             try
             {
                 var list = await Mirrors.RefreshFromOpenSlum(CancellationToken.None);
                 lblMirrorsInfo.Text = "Actualizat la " + DateTime.Now.ToString("HH:mm") + "  ·  " + list.Count + " domenii";
                 FillMirrorList();
+                if (showErrors) SetStatus("Lista de oglinzi a fost actualizată: " + list.Count + " domenii.", Tone.Success);
             }
             catch (Exception ex)
             {
                 lblMirrorsInfo.Text = "Nu am putut citi open-slum.org: " + ex.Message;
                 dotSlum.Set("SLUM", "indisponibil", Theme.Danger);
+                SetStatus("Nu am putut actualiza oglinzile (open-slum.org): " + Http.Inner(ex).Message + ". Folosesc lista salvată.", Tone.Error);
                 if (showErrors) MessageBox.Show(this, ex.Message, "open-slum.org", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { btnRefreshMirrors.Enabled = true; }
+            finally { EndJob(job); }
         }
 
         async Task ProbeMirrors()
         {
-            btnProbeMirrors.Enabled = false;
+            if (btnProbeMirrors.Busy) return;
             lblMirrorsInfo.Text = "Testez oglinzile…";
+            var job = BeginJob("Testez oglinzile", navMirrors, btnProbeMirrors);
             try
             {
                 var domains = Mirrors.LibGen.Concat(Mirrors.SciHub).Concat(Mirrors.Anna).Concat(Mirrors.Welib)
@@ -1886,8 +1887,10 @@ namespace BookDownloader
                 await Task.WhenAll(tasks);
                 FillMirrorList();
                 lblMirrorsInfo.Text = "Test terminat la " + DateTime.Now.ToString("HH:mm");
+                SetStatus("Testul oglinzilor s-a terminat: " + probeResults.Count + " domenii verificate.", Tone.Success);
+                NotifyDone(navMirrors, Tone.Success, "Testul oglinzilor s-a terminat", probeResults.Count + " domenii verificate  ·  clic pentru rezultate");
             }
-            finally { btnProbeMirrors.Enabled = true; }
+            finally { EndJob(job); }
         }
 
         // ================================================================ pagina Setări
@@ -2039,15 +2042,16 @@ namespace BookDownloader
         /// <summary>Verifică pe GitHub dacă există o versiune nouă. manual = apăsat din Setări (arată și rezultatul negativ).</summary>
         async Task CheckForUpdates(bool manual)
         {
-            if (updating) return;
-            btnCheckUpdate.Enabled = false;
+            if (updating || btnCheckUpdate.Busy) return;
             if (manual) SetUpdateStatus("Se verifică…");
+            var job = BeginJob("Verific dacă există o versiune nouă", manual ? navSettings : null, btnCheckUpdate);
             try
             {
                 var info = await Updater.CheckAsync(Updater.CurrentVersion, CancellationToken.None);
                 if (info == null)
                 {
                     SetUpdateStatus("Ai ultima versiune (v" + Updater.CurrentVersion.ToString(3) + ").");
+                    if (manual) SetStatus("Ai ultima versiune (v" + Updater.CurrentVersion.ToString(3) + ").", Tone.Success);
                     return;
                 }
                 pendingUpdate = info;
@@ -2059,12 +2063,13 @@ namespace BookDownloader
             }
             catch (Exception ex)
             {
-                if (manual) SetUpdateStatus("Nu am putut verifica: " + Http.Inner(ex).Message);
+                if (manual)
+                {
+                    SetUpdateStatus("Nu am putut verifica: " + Http.Inner(ex).Message);
+                    SetStatus("Nu am putut verifica actualizările: " + Http.Inner(ex).Message, Tone.Error);
+                }
             }
-            finally
-            {
-                btnCheckUpdate.Enabled = true;
-            }
+            finally { EndJob(job); }
         }
 
         void PromptUpdate()
@@ -2086,12 +2091,13 @@ namespace BookDownloader
         async void InstallUpdate(UpdateInfo info)
         {
             updating = true;
-            btnUpdate.Enabled = false;
             btnCheckUpdate.Enabled = false;
+            var job = BeginJob("Descarc actualizarea", null, btnUpdate);
             var progress = new Progress<double>(p =>
             {
                 string t = "Se descarcă update-ul… " + (int)(p * 100) + "%";
                 btnUpdate.Text = t;
+                RenameJob(job, "Descarc actualizarea: " + (int)(p * 100) + "%");
                 SetUpdateStatus(t);
                 SetStatus(t);
             });
@@ -2107,7 +2113,7 @@ namespace BookDownloader
             catch (Exception ex)
             {
                 updating = false;
-                btnUpdate.Enabled = true;
+                EndJob(job);
                 btnCheckUpdate.Enabled = true;
                 btnUpdate.Text = "Actualizează la v" + info.Version.ToString(3);
                 SetUpdateStatus("Actualizarea nu a reușit.");

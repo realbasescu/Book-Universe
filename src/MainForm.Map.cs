@@ -175,6 +175,7 @@ namespace BookDownloader
         {
             mapGeocoding = true;
             int found = 0;
+            var job = BeginJob("Caut pe hartă " + todo.Count + (todo.Count == 1 ? " adresă nouă" : " adrese noi"), navMap, null);
             try
             {
                 foreach (var a in todo)
@@ -184,7 +185,7 @@ namespace BookDownloader
                 }
             }
             catch { }
-            finally { mapGeocoding = false; }
+            finally { mapGeocoding = false; EndJob(job); }
             if (found > 0 && pageMap.Visible) SendMapData();
         }
 
@@ -203,6 +204,7 @@ namespace BookDownloader
             }
             mapRefreshing = true;
             var cts = mapRefreshCts = new CancellationTokenSource();
+            var job = BeginJob("Actualizez harta din OpenStreetMap", navMap, btnMapRefresh);
             var started = DateTime.Now;
             string step = "mă conectez";
             Action show = () =>
@@ -210,7 +212,8 @@ namespace BookDownloader
                 int sec = (int)(DateTime.Now - started).TotalSeconds;
                 btnMapRefresh.Text = "Se descarcă… " + sec + " s · clic ca să oprești";
                 string text = "Descarc din OpenStreetMap: " + step + " · " + sec + " s";
-                SetStatus(text + ". Poate dura câteva minute când serverele sunt aglomerate.");
+                RenameJob(job, "Actualizez harta: " + sec + " s");
+                SetStatus(text + ". Poate dura câteva minute când serverele sunt aglomerate…");
                 if (mapView != null) mapView.Post(new Dictionary<string, object> { { "type", "busy" }, { "text", text } });
             };
             var timer = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -218,21 +221,25 @@ namespace BookDownloader
             timer.Start();
             show();
             string done = null;
+            Tone tone = Tone.Success;
             try
             {
                 int n = await Bookshops.RefreshOsm(cts.Token, st => BeginInvokeSafe(() => { step = st; show(); }));
                 mapOsm = null;
                 mapRefreshing = false;
+                InvalidateStoreCities();
                 SendMapData();
                 done = "Harta a fost actualizată din OpenStreetMap: " + n + " librării și anticariate.";
             }
             catch (OperationCanceledException)
             {
                 done = "Ai oprit actualizarea hărții. Rămân datele de până acum.";
+                tone = Tone.Info;
             }
             catch (Exception ex)
             {
                 done = "Actualizarea hărții nu a reușit: " + ex.Message + ". Rămân datele de până acum; încearcă mai târziu.";
+                tone = Tone.Error;
             }
             finally
             {
@@ -242,8 +249,10 @@ namespace BookDownloader
                 mapRefreshCts = null;
                 cts.Dispose();
                 btnMapRefresh.Text = "Actualizează din OpenStreetMap";
+                EndJob(job);
             }
-            SetStatus(done);
+            SetStatus(done, tone);
+            if (tone != Tone.Info) NotifyDone(navMap, tone, tone == Tone.Success ? "Harta a fost actualizată" : "Harta nu s-a actualizat", done);
             if (mapView != null)
             {
                 mapView.Post(new Dictionary<string, object> { { "type", "busy" }, { "text", "" } });

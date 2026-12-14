@@ -46,8 +46,7 @@ namespace BookDownloader
             ShowResults();
             lblResults.Text = "Rezultate";
             SetBookMode(bookMode);   // textul de bun venit al modului curent
-            if (bookMode != 2) SetBusy(false, null);
-            UseWaitCursor = false;
+            BooksIdle(booksJobCts);
             SetStatus("Pagina Cărți a fost golită.");
             txtQuery.Box.Focus();
         }

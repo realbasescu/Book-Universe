@@ -6,7 +6,7 @@ Aplicație Windows (cu installer) care caută și descarcă:
 - **cărți și articole pe o temă**: tema scrisă în română se traduce automat în limbile alese (engleză, germană, franceză…) și se caută în cataloage și indexuri academice (Crossref, Google Books, Open Library, archive.org, OpenAlex, CORE, DOAJ);
 - **căutare avansată pe tot internetul**, ca ultimă soluție pentru un titlu negăsit: biblioteci, căutare în textul integral, DuckDuckGo, directoare de fișiere; se acceptă doar fișiere care sunt într-adevăr cărți (verificate după conținut, nu după extensie) și sunt scanate cu Microsoft Defender;
 - **articole științifice** după DOI, link doi.org, link de editură sau PMID, din surse cu acces liber sau prin oglinzile Sci-Hub; numele fișierului se ia de la Crossref;
-- **disponibilitatea unei cărți** în anticariatele, librăriile și editurile din România și în marile librării și anticariate din străinătate (aproximativ 85 de site-uri; lista se poate extinde), cu filtre pe oraș sau regiune, pe ediție (tipărită sau ebook) și pe modul de căutare (titlu și autor, doar titlu, doar autor, oriunde);
+- **disponibilitatea unei cărți** în anticariatele, librăriile și editurile din România și în marile librării și anticariate din străinătate (aproximativ 85 de site-uri; lista se poate extinde), cu filtre pe oraș, pe ediție (tipărită sau ebook) și pe modul de căutare (titlu și autor, doar titlu, doar autor, oriunde);
 - **starea oglinzilor** de pe [open-slum.org](https://open-slum.org/): aplicația folosește LibGen, Sci-Hub, Anna's Archive, Randombook (libgen.pw/.me/.xyz), Memory of the World și Welib, în ordinea stării, și trece pe următoarea oglindă dacă una nu răspunde.
 
 ## Instalare
@@ -18,7 +18,7 @@ Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Rele
 | Pagină | Ce face |
 | --- | --- |
 | Cărți (Ctrl+1) | Trei moduri: **Căutare precisă** (titlu, autor, ISBN, în sursele bifate la „Surse”), **Căutare tematică** (o temă, tradusă automat în limbile alese; pentru cărțile din catalog aplicația verifică singură dacă există fișiere) și **Căutare avansată** (pe tot internetul, 1–5 minute). Coloana „Disponibilitate” arată dacă o carte e descărcabilă, liberă online, de împrumutat sau doar o fișă de catalog. Clic dreapta → „Verifică disponibilitatea în librării și anticariate”. |
-| Disponibilitate (Ctrl+2) | Caută titlul și autorul (sau ISBN-ul) în magazinele din categoriile și locațiile alese, în paralel. „Caută după”: titlu și autor, doar titlu, doar autor sau oriunde (căutare largă, pentru o temă). „Ediție”: tipărită, electronică sau ambele. „Locație”: orașe sau regiuni întregi, plus magazinele online. Fiecare magazin apare ca „disponibil”, „stoc epuizat”, „nu are”, „de verificat” sau „blocat”, cu ediția, titlul găsit și prețul. |
+| Disponibilitate (Ctrl+2) | Caută titlul și autorul (sau ISBN-ul) în magazinele din categoriile și locațiile alese, în paralel. „Caută după”: titlu și autor, doar titlu, doar autor sau oriunde (căutare largă, pentru o temă). „Ediție”: tipărită, electronică sau ambele. „Locație”: doar orașele în care au magazine categoriile bifate (din listă și de pe Hartă), cu numărul lor și adresele la trecerea mouse-ului, plus magazinele online; pentru magazinele din străinătate nu se aplică. Fiecare magazin apare ca „disponibil”, „stoc epuizat”, „nu are”, „de verificat” sau „blocat”, cu ediția, titlul găsit și prețul. |
 | Articole (Ctrl+3) | **După DOI** (câte unul pe linie), **Căutare articole** (temă, titlu sau autor, în Crossref, OpenAlex, CORE, DOAJ; filtrul „Doar cu PDF liber”) și **Căutare avansată** pe tot internetul. Un articol se descarcă întâi din sursa cu acces liber, apoi prin DOI. |
 | Hartă (Ctrl+4) | Librăriile și anticariatele din România pe o hartă OpenStreetMap: căutare după oraș, nume sau stradă, filtre (anticariate, librării, doar cu site), culoare diferită pentru locurile cu site. Clic pe un loc → card cu adresă, program, telefon, site și butoanele „Deschide în Google Maps” și „Traseu”. Clic-dreapta pe hartă → adaugă un loc lipsă sau caută anticariatele din zonă pe Google Maps. „Actualizează din OpenStreetMap” descarcă datele din nou. |
 | Descărcări (Ctrl+5) | Coada de descărcări cu progres și viteză; jurnalul fiecărei descărcări (ce linkuri s-au încercat și de ce); descărcare manuală din browser dacă cea automată eșuează. |
@@ -43,7 +43,7 @@ Lista e în `%APPDATA%\BookDownloader\stores.txt` (Setări → „Editează list
 Categorie | Nume | URL de căutare cu {q} | opțiuni | Oraș
 ```
 
-Orașul (sau orașele, separate prin virgulă) e folosit de filtrul „Locație”; un magazin fără oraș e considerat online, cu livrare în toată țara. Orașul se poate seta și din aplicație: clic dreapta pe magazin → „Setează orașul magazinului…”.
+Orașul (sau orașele, separate prin virgulă) e folosit de filtrul „Locație”; un magazin fără oraș e considerat online, cu livrare în toată țara. Orașul se poate seta și din aplicație: clic dreapta pe magazin → „Orașul și adresa magazinului…”.
 
 `{q}` e textul căutat (`{q+}` cu spații înlocuite de +, `{q-}` cu cratimă). Dacă pui doar adresa site-ului, aplicația îi găsește singură formularul de căutare. Opțiuni: `off` (dezactivat), `browser` (doar în browser), `shopify`.
 
@@ -105,6 +105,7 @@ Scriptul compilează, urcă codul pe GitHub și creează release-ul `vX.Y.Z` cu 
 | `src/Discovery.cs` | Căutarea tematică: traducerea temei, cataloage de cărți (Crossref, Google Books, Open Library, archive.org), Gutenberg, Wikisource și indexuri de articole (Crossref, OpenAlex, CORE, DOAJ). |
 | `src/DeepSearch.cs` | Căutarea avansată pe internet și verificarea fișierelor găsite. |
 | `src/FileSafety.cs` | Recunoașterea tipului real al fișierelor, marcarea „venit de pe internet” și scanarea cu Microsoft Defender. |
+| `src/MainForm.Feedback.cs` | Cum vorbește aplicația cu utilizatorul: bara de stare cu iconiță și culoare, operațiile din fundal (butoane și pagini care se rotesc), notificările, câmpurile semnalate cu roșu. |
 | `src/Locations.cs` | Regiunile și orașele pentru filtrul de locație. |
 | `src/Theme.cs` | Temele (inclusiv cea personalizată) și controalele desenate manual. |
 | `src/Controls.cs` | Controale noi: selectorul de mod și lista derulantă cu bife. |
