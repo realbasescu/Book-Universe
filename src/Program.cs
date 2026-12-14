@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Book Downloader")]
 [assembly: AssemblyCopyright("MIT")]
 // Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
-[assembly: AssemblyVersion("1.4.5.0")]
-[assembly: AssemblyFileVersion("1.4.5.0")]
+[assembly: AssemblyVersion("1.4.6.0")]
+[assembly: AssemblyFileVersion("1.4.6.0")]
 [assembly: ComVisible(false)]
 
 namespace BookDownloader

@@ -251,6 +251,39 @@ namespace BookDownloader
             }
         }
 
+        /// <summary>
+        /// Magazinele din lista de la Disponibilitate care au locuri pe hartă (OpenStreetMap și adresele verificate pe site-uri):
+        /// numele magazinului → locurile lui cu localitatea știută. Pentru filtrul „Locație”.
+        /// </summary>
+        Dictionary<string, List<MapPlace>> MapShopsByStore()
+        {
+            var d = new Dictionary<string, List<MapPlace>>();
+            try
+            {
+                if (mapOsm == null) mapOsm = Bookshops.LoadOsm(out mapTowns);
+                foreach (var p in Bookshops.Merge(mapOsm.Select(x => x.Clone()).ToList(), Catalog(), null, null))
+                {
+                    if (p.StoreName.Length == 0 || p.City.Trim().Length == 0) continue;
+                    List<MapPlace> l;
+                    if (!d.TryGetValue(p.StoreName, out l)) d[p.StoreName] = l = new List<MapPlace>();
+                    l.Add(p);
+                }
+            }
+            catch { }
+            return d;
+        }
+
+        /// <summary>Orașele unui magazin: cele din listă, plus cele în care harta îi arată magazine.</summary>
+        static List<string> StoreCitiesWithMap(Store s, Dictionary<string, List<MapPlace>> map)
+        {
+            var res = s.Cities.Select(Locations.Canonical).ToList();
+            List<MapPlace> l;
+            if (map != null && map.TryGetValue(s.Name, out l))
+                foreach (var c in l.Select(p => Locations.Canonical(p.City)))
+                    if (!res.Any(x => StoreSearch.Fold(x) == StoreSearch.Fold(c))) res.Add(c);
+            return res.GroupBy(StoreSearch.Fold).Select(g => g.First()).ToList();
+        }
+
         void SaveMapUser(string status)
         {
             try

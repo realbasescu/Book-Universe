@@ -217,19 +217,23 @@ namespace BookDownloader
             return (settings.StoreCities ?? "").Split(';').Select(c => c.Trim()).Where(c => c.Length > 0).ToList();
         }
 
-        bool InChosenLocation(Store s, HashSet<string> cities)
+        /// <summary>
+        /// Magazinul e în orașele alese: după orașele din listă sau după magazinele lui de pe Hartă (lanțurile de librării).
+        /// Cele fără oraș în listă vând și online, în toată țara: intră și când e bifat „Include și magazinele online”.
+        /// </summary>
+        bool InChosenLocation(Store s, HashSet<string> cities, Dictionary<string, List<MapPlace>> map)
         {
             if (cities.Count == 0 || !StoreCatalog.LocalCategories.Contains(s.Category)) return true;
-            var cs = s.Cities;
-            if (cs.Count == 0) return settings.StoreIncludeOnline;
-            return cs.Any(c => cities.Contains(StoreSearch.Fold(c)));
+            if (StoreCitiesWithMap(s, map).Any(c => cities.Contains(StoreSearch.Fold(c)))) return true;
+            return s.Cities.Count == 0 && settings.StoreIncludeOnline;
         }
 
         List<Store> ActiveStores()
         {
             var on = new HashSet<string>(ddStoreCats.CheckedKeys);
             var cities = new HashSet<string>(ChosenCities().Select(StoreSearch.Fold));
-            return Catalog().Where(s => s.Enabled && (on.Contains(s.Category) || !StoreCatalog.Categories.Contains(s.Category)) && InChosenLocation(s, cities)).ToList();
+            var map = cities.Count > 0 ? MapShopsByStore() : null;
+            return Catalog().Where(s => s.Enabled && (on.Contains(s.Category) || !StoreCatalog.Categories.Contains(s.Category)) && InChosenLocation(s, cities, map)).ToList();
         }
 
         void SaveStoreCategories()
@@ -257,14 +261,17 @@ namespace BookDownloader
         void ChooseLocations()
         {
             var local = Catalog().Where(s => s.Enabled && StoreCatalog.LocalCategories.Contains(s.Category)).ToList();
+            var map = MapShopsByStore();
             var perCity = new Dictionary<string, int>();
             var storesIn = new Dictionary<string, List<string>>();   // orașul → „Magazin — adresa” (pentru indiciul de pe rând)
             int online = 0;
             foreach (var s in local)
             {
-                var cs = s.Cities;
-                if (cs.Count == 0) { online++; continue; }
-                foreach (var c in cs.Select(Locations.Canonical).Distinct())
+                if (s.Cities.Count == 0) online++;
+                var cs = StoreCitiesWithMap(s, map);
+                List<MapPlace> onMap;
+                if (!map.TryGetValue(s.Name, out onMap)) onMap = new List<MapPlace>();
+                foreach (var c in cs)
                 {
                     int n;
                     perCity.TryGetValue(c, out n);
@@ -273,8 +280,12 @@ namespace BookDownloader
                     if (!storesIn.TryGetValue(c, out names)) storesIn[c] = names = new List<string>();
                     string fc = StoreSearch.Fold(c);
                     var here = s.Addresses.Where(a => StoreSearch.Fold(a).Contains(fc)).ToList();
-                    if (here.Count == 0 && cs.Count == 1) here = s.Addresses;
-                    names.Add(s.Name + (here.Count > 0 ? " — " + string.Join("; ", here) : ""));
+                    if (here.Count == 0 && s.Cities.Count == 1 && StoreSearch.Fold(Locations.Canonical(s.Cities[0])) == fc) here = s.Addresses;
+                    // adresele de pe Hartă, doar unde lista nu are niciuna în orașul acesta
+                    if (here.Count == 0)
+                    foreach (var p in onMap.Where(p => StoreSearch.Fold(Locations.Canonical(p.City)) == fc && p.Street.Length > 0))
+                        if (!here.Any(a => StoreSearch.Fold(a).Contains(StoreSearch.Fold(p.Street)))) here.Add(p.Street);
+                    names.Add(s.Name + (here.Count > 0 ? " — " + string.Join("; ", here.Take(4)) + (here.Count > 4 ? " și încă " + (here.Count - 4) : "") : ""));
                 }
             }
             var chosen = new HashSet<string>(ChosenCities().Select(StoreSearch.Fold));
@@ -321,12 +332,12 @@ namespace BookDownloader
                     syncing = false;
                 };
 
-                var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(170), BackColor = Theme.Bg, Padding = new Padding(0, S(12), 0, 0) };
+                var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(188), BackColor = Theme.Bg, Padding = new Padding(0, S(12), 0, 0) };
                 var tOnline = new ToggleSwitch("Include și magazinele online, cu livrare în toată țara (" + online + ")") { Dock = DockStyle.Top, Checked = settings.StoreIncludeOnline };
                 var note = new Label
                 {
-                    Dock = DockStyle.Top, Height = S(66), ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Bg, UseMnemonic = false,
-                    Text = "Apar doar orașele magazinelor din listă; ține mouse-ul pe un oraș ca să vezi magazinele și adresele lor. Orașul și adresa se schimbă din clic-dreapta pe rândul magazinului → „Orașul și adresa magazinului…” sau din „Editează lista de magazine”."
+                    Dock = DockStyle.Top, Height = S(84), ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Bg, UseMnemonic = false,
+                    Text = "Apar orașele magazinelor din listă, plus cele în care pagina Hartă le arată magazine (de ex. lanțurile de librării); ține mouse-ul pe un oraș ca să vezi magazinele și adresele lor. Orașul și adresa se schimbă din clic-dreapta pe rândul magazinului → „Orașul și adresa magazinului…” sau din „Editează lista de magazine”."
                 };
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(44), FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg, Padding = new Padding(0, S(8), 0, 0) };
                 var ok = new NeonButton("Aplică", null, ButtonKind.Primary) { Margin = new Padding(0) };
