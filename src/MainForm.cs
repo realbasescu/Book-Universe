@@ -109,11 +109,12 @@ namespace BookDownloader
             content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             pageBooks = BuildBooksPage();
             pageStores = BuildStoresPage();
+            pageMap = BuildMapPage();
             pageArticles = BuildArticlesPage();
             pageDownloads = BuildDownloadsPage();
             pageMirrors = BuildMirrorsPage();
             pageSettings = BuildSettingsPage();
-            content.Controls.AddRange(new Control[] { pageBooks, pageStores, pageArticles, pageDownloads, pageMirrors, pageSettings });
+            content.Controls.AddRange(new Control[] { pageBooks, pageStores, pageArticles, pageMap, pageDownloads, pageMirrors, pageSettings });
 
             var sidebar = BuildSidebar();
             var divider = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Theme.Border };
@@ -229,12 +230,14 @@ namespace BookDownloader
 
             navBooks = new NavButton("Cărți", GLibrary);
             navStores = new NavButton("Disponibilitate", GShop);
+            navMap = new NavButton("Hartă", GMap);
             navArticles = new NavButton("Articole", GArticle);
             navDownloads = new NavButton("Descărcări", GDownload);
             navMirrors = new NavButton("Oglinzi", GGlobe);
             navSettings = new NavButton("Setări", GSettings);
             navBooks.Click += (s, e) => ShowPage(pageBooks, navBooks);
             navStores.Click += (s, e) => ShowPage(pageStores, navStores);
+            navMap.Click += (s, e) => ShowPage(pageMap, navMap);
             navArticles.Click += (s, e) => ShowPage(pageArticles, navArticles);
             navDownloads.Click += (s, e) => ShowPage(pageDownloads, navDownloads);
             navMirrors.Click += (s, e) => ShowPage(pageMirrors, navMirrors);
@@ -250,7 +253,7 @@ namespace BookDownloader
             dotLibGen = new StatusDot(); dotLibGen.Set("LibGen", "—", Theme.Muted);
             dotSciHub = new StatusDot(); dotSciHub.Set("Sci-Hub", "—", Theme.Muted);
             dotSlum = new StatusDot(); dotSlum.Set("SLUM", "se încarcă…", Theme.Muted);
-            var ver = Theme.MakeLabel("v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + "  ·  Ctrl+1…6  ·  Ctrl+T", Theme.Small, Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
+            var ver = Theme.MakeLabel("v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + "  ·  Ctrl+1…7  ·  Ctrl+T", Theme.Small, Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
             themeHooks.Add(() => ver.ForeColor = Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
             var verP = new Panel { Dock = DockStyle.Top, Height = S(30), BackColor = Theme.Sidebar };
             ver.Location = new Point(S(24), S(10)); verP.Controls.Add(ver);
@@ -269,7 +272,7 @@ namespace BookDownloader
             btnUpdate.Click += (s, e) => PromptUpdate();
             updateRow.Controls.Add(btnUpdate);
 
-            Stack(side, brand, navLabel, navBooks, navStores, navArticles, navDownloads, navMirrors, navSettings, bottom, themeRow, updateRow);
+            Stack(side, brand, navLabel, navBooks, navStores, navArticles, navMap, navDownloads, navMirrors, navSettings, bottom, themeRow, updateRow);
             return side;
         }
 
@@ -314,11 +317,12 @@ namespace BookDownloader
         void ShowPage(Panel page, NavButton nav)
         {
             foreach (Control c in content.Controls) c.Visible = c == page;
-            foreach (var n in new[] { navBooks, navStores, navArticles, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
+            foreach (var n in new[] { navBooks, navStores, navArticles, navMap, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
             if (page == pageBooks) txtQuery.Box.Focus();
             else if (page == pageStores) txtStoreQuery.Box.Focus();
             else if (page == pageArticles) { if (artMode == 0) txtDois.Box.Focus(); else txtArtQuery.Box.Focus(); }
             else if (page == pageMirrors) FillProviderList();
+            else if (page == pageMap) EnsureMap();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -328,9 +332,10 @@ namespace BookDownloader
                 case Keys.Control | Keys.D1: ShowPage(pageBooks, navBooks); return true;
                 case Keys.Control | Keys.D2: ShowPage(pageStores, navStores); return true;
                 case Keys.Control | Keys.D3: ShowPage(pageArticles, navArticles); return true;
-                case Keys.Control | Keys.D4: ShowPage(pageDownloads, navDownloads); return true;
-                case Keys.Control | Keys.D5: ShowPage(pageMirrors, navMirrors); return true;
-                case Keys.Control | Keys.D6: ShowPage(pageSettings, navSettings); return true;
+                case Keys.Control | Keys.D4: ShowPage(pageMap, navMap); return true;
+                case Keys.Control | Keys.D5: ShowPage(pageDownloads, navDownloads); return true;
+                case Keys.Control | Keys.D6: ShowPage(pageMirrors, navMirrors); return true;
+                case Keys.Control | Keys.D7: ShowPage(pageSettings, navSettings); return true;
                 case Keys.Control | Keys.T: CycleTheme(); return true;
                 case Keys.Control | Keys.F:
                 case Keys.Control | Keys.L:

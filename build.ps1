@@ -21,6 +21,9 @@ $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe" }
 $exe = Join-Path $app "BookDownloader.exe"
 $sources = Get-ChildItem (Join-Path $root "src") -Filter *.cs | ForEach-Object { $_.FullName }
+# harta (pagina Hartă): WebView2 (Microsoft, din NuGet Microsoft.Web.WebView2) + Leaflet, pagina și instantaneul OpenStreetMap, ca resurse în exe
+$wv2 = Join-Path $root "lib\WebView2"
+$mapAssets = @("map.html", "leaflet.js", "leaflet.css", "bookshops-osm.json")
 $cscArgs = @(
     "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/codepage:65001", "/utf8output",
     "/out:$exe",
@@ -28,13 +31,20 @@ $cscArgs = @(
     "/win32manifest:$(Join-Path $root 'assets\app.manifest')",
     "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
     "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll",
-    "/r:System.IO.Compression.dll", "/r:System.Xml.dll", "/r:System.Xml.Linq.dll"
-) + $sources
+    "/r:System.IO.Compression.dll", "/r:System.Xml.dll", "/r:System.Xml.Linq.dll",
+    "/r:$(Join-Path $wv2 'Microsoft.Web.WebView2.Core.dll')", "/r:$(Join-Path $wv2 'Microsoft.Web.WebView2.WinForms.dll')"
+) + ($mapAssets | ForEach-Object { "/resource:$(Join-Path $root "assets\map\$_"),$_" }) + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "Compilarea a eșuat." }
 Copy-Item (Join-Path $root "assets\app.config") (Join-Path $app "BookDownloader.exe.config") -Force
 Copy-Item (Join-Path $root "LICENSE.txt") $app -Force
 Copy-Item (Join-Path $root "THIRD-PARTY-NOTICES.txt") $app -Force
+Copy-Item (Join-Path $wv2 "Microsoft.Web.WebView2.Core.dll"), (Join-Path $wv2 "Microsoft.Web.WebView2.WinForms.dll") $app -Force
+foreach ($arch in "x64", "x86", "arm64") {
+    $nd = Join-Path $app "runtimes\win-$arch\native"
+    New-Item -ItemType Directory -Force $nd | Out-Null
+    Copy-Item (Join-Path $wv2 "runtimes\win-$arch\native\WebView2Loader.dll") $nd -Force
+}
 Write-Host "EXE: $exe"
 
 # 3. installer

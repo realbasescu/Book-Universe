@@ -46,6 +46,9 @@ Source: "..\dist\app\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\app\{#AppExe}.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\app\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\app\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\app\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\app\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\app\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

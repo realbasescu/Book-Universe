@@ -35,6 +35,8 @@ namespace BookDownloader
         public string WindowBounds = "";      // poziția și mărimea ferestrei la ultima închidere: x,y,lățime,înălțime
         public bool WindowMaximized;          // fereastra era maximizată
         public string CalibrePath = "";       // opțional: ebook-convert.exe ales de mână (Calibre portabil)
+        public string MapView = "";           // pagina Hartă: centrul și zoomul la ultima vizită (lat,lon,zoom)
+        public string MapFilters = "a,l";     // pagina Hartă: a = anticariate, l = librării, site = doar cu site
 
         public static string Dir
         {
@@ -89,6 +91,8 @@ namespace BookDownloader
                         else if (k == "WindowBounds") s.WindowBounds = v;
                         else if (k == "WindowMaximized") s.WindowMaximized = v == "1";
                         else if (k == "CalibrePath") s.CalibrePath = v;
+                        else if (k == "MapView") s.MapView = v;
+                        else if (k == "MapFilters") s.MapFilters = v;
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -150,6 +154,8 @@ namespace BookDownloader
                 sb.AppendLine("WindowBounds=" + WindowBounds);
                 sb.AppendLine("WindowMaximized=" + (WindowMaximized ? "1" : "0"));
                 sb.AppendLine("CalibrePath=" + CalibrePath);
+                sb.AppendLine("MapView=" + MapView);
+                sb.AppendLine("MapFilters=" + MapFilters);
                 // scriere sigură: întâi într-un fișier temporar, apoi înlocuire (o întrerupere nu lasă setările pe jumătate)
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);

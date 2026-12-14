@@ -151,7 +151,7 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 3;
+        const int CatalogVersion = 4;
         // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor
         static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)" };
         public static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores.txt"); } }
@@ -161,7 +161,7 @@ namespace BookDownloader
             // ---- anticariate și second-hand, România
             // orașele și adresele magazinelor fizice: după Google Maps (decembrie 2026)
             AntRo + "|PrintreCarti|https://www.printrecarti.ro/?cauta={q}||București|Str. Mașina de Pâine 49-51, București",
-            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}||București, Cluj-Napoca|Str. Doamnei 27-29, București; Bd. Gheorghe Magheru 18, București; Bd. Gheorghe Șincai 1-1A, București; Piața Unirii 25, Cluj-Napoca",
+            AntRo + "|Târgul Cărții|https://www.targulcartii.ro/cauta/{q-}||București, Cluj-Napoca, Timișoara, Iași|Str. Doamnei 27-29, București; Bd. Gheorghe Magheru 18, București; Bd. Gheorghe Șincai 1-1A, București; Șos. Mihai Bravu 2, București; Bd. Iancu de Hunedoara 64, București; Piața Victoriei 8, Timișoara; Piața Unirii 25, Cluj-Napoca; Piața Unirii 2, Iași",
             AntRo + "|Anticariat Unu|https://www.anticariat-unu.ro/cautare?keyword={q}||București|Str. Academiei 4-6, București",
             AntRo + "|Anticariat Logos (Iași)|https://anticariatlogos.ro/index.php?controller=search&s={q}||Iași|Str. Zborului 5, Iași",
             AntRo + "|Anticariat Arhaic|https://anticariatarhaic.ro/?s={q}&post_type=product|",
@@ -170,7 +170,7 @@ namespace BookDownloader
             AntRo + "|Anticariat.org|https://www.anticariat.org/advanced_search_result.php?keywords={q}||Sibiu|Str. Andrei Șaguna, Sibiu",
             AntRo + "|Cărți Online (anticariat)|https://www.carti-online.ro/?s={q}&post_type=product||Sibiu|Str. Andrei Șaguna, Sibiu",
             AntRo + "|Anticariat Albert|https://anticariatalbert.com/search/suggest.json?q={q}&resources%5Btype%5D=product&resources%5Blimit%5D=10|shopify|Iași|Str. Alexandru Lăpușneanu 11, Iași",
-            AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București",
+            AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București|Bd. Timișoara 101, București (Târgul Valea Cascadelor)",
             AntRo + "|Cartea de citit|https://www.carteadecitit.ro/?s={q}&post_type=product|",
             AntRo + "|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product||București|Str. Academiei 4-6, București (la Anticariat Unu)",
             AntRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
@@ -190,11 +190,11 @@ namespace BookDownloader
             LibRo + "|Libristo|https://www.libristo.ro/ro/cautare?t={q}|",
             LibRo + "|Cartepedia|https://www.cartepedia.ro/cautare?q={q}|",
             LibRo + "|Librăria Delfin|https://www.librariadelfin.ro/cauta?q={q}|",
-            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București",
+            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Ion Minulescu 36, București",
             LibRo + "|BookNation|https://www.booknation.ro/cauta?q={q}|",
             LibRo + "|CLB|https://www.clb.ro/cauta/{q}|",
             LibRo + "|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",
-            LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product||București",
+            LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product||București|Bd. Regina Elisabeta 16, București",
             LibRo + "|Bookhub|https://www.bookhub.ro/?s={q}&post_type=product|",
             LibRo + "|Librăriile Humanitas|https://www.libhumanitas.ro/cautare?q={q}|",
             LibRo + "|Paideia|https://www.paideia.ro/en/search?search_query={q}&controller=search||București",
@@ -294,7 +294,10 @@ namespace BookDownloader
                     if (!cities.Any(x => StoreSearch.Fold(x) == StoreSearch.Fold(c))) cities.Add(c);
                 old.City = string.Join(", ", cities);
             }
-            if ((old.Address ?? "").Trim().Length == 0) old.Address = d.Address;
+            // adresa scrisă de utilizator rămâne; dacă e doar o parte din adresele implicite (o listă mai veche), se ia cea nouă
+            var mine = old.Addresses.Select(StoreSearch.Fold).ToList();
+            var defaults = d.Addresses.Select(StoreSearch.Fold).ToList();
+            if (mine.Count == 0 || (d.Address.Length > 0 && mine.All(defaults.Contains))) old.Address = d.Address;
         }
 
         /// <summary>Citește lista; la prima pornire (sau după o versiune nouă a aplicației) adaugă magazinele implicite.</summary>
