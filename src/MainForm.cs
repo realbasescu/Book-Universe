@@ -103,7 +103,7 @@ namespace BookDownloader
             Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) wasMaximized = WindowState == FormWindowState.Maximized; };
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            HandleCreated += (s, e) => Theme.DarkTitleBar(this);
+            HandleCreated += (s, e) => { Theme.DarkTitleBar(this); PageRenderer.Attach(this); };
 
             SuspendLayout();
             content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };

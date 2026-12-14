@@ -98,12 +98,7 @@ namespace BookDownloader
             try
             {
                 string dir = ExtractAssets();
-                string appDir = Path.GetDirectoryName(Application.ExecutablePath);
-                string arch = Environment.Is64BitProcess
-                    ? (string.Equals(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"), "ARM64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64")
-                    : "x86";
-                string loader = Path.Combine(appDir, "runtimes", "win-" + arch, "native");
-                if (File.Exists(Path.Combine(loader, "WebView2Loader.dll"))) CoreWebView2Environment.SetLoaderDllFolderPath(loader);
+                WebView2Setup.PrepareLoader();
                 try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
                 catch (WebView2RuntimeNotFoundException ex) { throw new WebView2RuntimeMissing(ex.Message); }
 

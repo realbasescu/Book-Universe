@@ -155,11 +155,12 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 5;
+        const int CatalogVersion = 6;
         // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor;
-        // versiunea 5: scoase Bookhub (blog cultural, nu librărie) și căutarea Google (o face butonul „Caută pe Google”)
+        // versiunea 5: scoase Bookhub (blog cultural, nu librărie) și căutarea Google (o face butonul „Caută pe Google”);
+        // versiunea 6: adresele de căutare noi (Libris, CLB, Cartepedia, Librex, Polirom, Humanitas, Vremea, Maremagnum, B&N), Decitre s-a închis
         static readonly string[] Removed = { "Open Library", "Internet Archive", "Project Gutenberg", "Google Books", "WorldCat (biblioteci)",
-                                             "Bookhub", "Google: „anticariat”" };
+                                             "Bookhub", "Google: „anticariat”", "Decitre" };
         public static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores.txt"); } }
 
         static readonly string[] Defaults =
@@ -184,28 +185,28 @@ namespace BookDownloader
             AntRo + "|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
             AntRo + "|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
             // ---- librării, România
-            LibRo + "|Libris|https://www.libris.ro/search?q={q}|",
+            LibRo + "|Libris|https://www.libris.ro/search?iv.q={q}|",
             LibRo + "|Cărturești|https://carturesti.ro/product/search/{q}|",
             LibRo + "|Elefant|https://www.elefant.ro/search?SearchTerm={q}|",
             LibRo + "|eMAG (cărți)|https://www.emag.ro/search/{q}|",
-            LibRo + "|Librex|https://www.librex.ro/search/{q}/|",
+            LibRo + "|Librex|https://www.librex.ro/search/{q+}/?q={q+}|",
             LibRo + "|Bookzone|https://bookzone.ro/cautare?term={q}|",
             LibRo + "|Books Express (carte străină)|https://www.books-express.ro/search?q={q}|",
             LibRo + "|Okian (carte străină)|https://okian.ro/catalogsearch/result/?q={q}|",
             LibRo + "|Libristo|https://www.libristo.ro/ro/cautare?t={q}|",
-            LibRo + "|Cartepedia|https://www.cartepedia.ro/cautare?q={q}|",
+            LibRo + "|Cartepedia|https://www.cartepedia.ro/f/search/{q}|",
             LibRo + "|Librăria Delfin|https://www.librariadelfin.ro/cauta?q={q}|",
             LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Ion Minulescu 36, București",
             LibRo + "|BookNation|https://www.booknation.ro/cauta?q={q}|",
-            LibRo + "|CLB|https://www.clb.ro/cauta/{q}|",
+            LibRo + "|CLB|https://www.clb.ro/toate-produsele?fts_fts={q}&ord=200|",
             LibRo + "|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",
             LibRo + "|Librăria Eminescu|https://www.librariaeminescu.ro/?s={q}&post_type=product||București|Bd. Regina Elisabeta 16, București",
-            LibRo + "|Librăriile Humanitas|https://www.libhumanitas.ro/cautare?q={q}|",
+            LibRo + "|Librăriile Humanitas|https://www.libhumanitas.ro/catalogsearch/result/?q={q}|",
             LibRo + "|Paideia|https://www.paideia.ro/en/search?search_query={q}&controller=search||București",
             LibRo + "|Cartier (Chișinău)|https://www.cartier.md/?s={q}&post_type=product||Chișinău",
             // ---- edituri, România
             EdRo + "|Humanitas|https://humanitas.ro/search/{q}|",
-            EdRo + "|Polirom|https://polirom.ro/cautare?q={q}|",
+            EdRo + "|Polirom|https://polirom.ro/module/iqitsearch/searchiqit?s={q}|",
             EdRo + "|Nemira|https://nemira.ro/catalogsearch/result/?q={q}|",
             EdRo + "|Litera|https://www.litera.ro/catalogsearch/result/?q={q}|",
             EdRo + "|Editura Trei|https://www.edituratrei.ro/cautare?q={q}|",
@@ -214,7 +215,7 @@ namespace BookDownloader
             EdRo + "|Curtea Veche|https://www.curteaveche.ro/?s={q}&post_type=product|",
             EdRo + "|Paralela 45|https://www.edituraparalela45.ro/catalogsearch/result/?q={q}|",
             EdRo + "|ALL|https://www.all.ro/catalogsearch/result/?q={q}|",
-            EdRo + "|Vremea|https://www.vremea.ro/?s={q}&post_type=product|",
+            EdRo + "|Vremea|https://www.edituravremea.ro/colectii1?search=true&keyword={q}&limitstart=0&option=com_virtuemart&view=category&virtuemart_category_id=0|",
             EdRo + "|Cartea Românească|https://www.cartearomaneasca.ro/|",
             EdRo + "|Grupul Editorial Art|https://www.editura-art.ro/|",
             // ---- carte nouă, străinătate
@@ -224,7 +225,7 @@ namespace BookDownloader
             NewWorld + "|Amazon.fr|https://www.amazon.fr/s?k={q+}&i=stripbooks|",
             NewWorld + "|Amazon.it|https://www.amazon.it/s?k={q+}&i=stripbooks|",
             NewWorld + "|Amazon.es|https://www.amazon.es/s?k={q+}&i=stripbooks|",
-            NewWorld + "|Barnes & Noble|https://www.barnesandnoble.com/s/{q+}|",
+            NewWorld + "|Barnes & Noble|https://www.barnesandnoble.com/search?q={q}|",
             NewWorld + "|Waterstones|https://www.waterstones.com/books/search/term/{q+}|",
             NewWorld + "|Blackwell's|https://blackwells.co.uk/bookshop/search/?keyword={q}|",
             NewWorld + "|Foyles|https://www.foyles.co.uk/search?term={q}|",
@@ -232,7 +233,6 @@ namespace BookDownloader
             NewWorld + "|Hugendubel|https://www.hugendubel.de/de/search?q={q}|",
             NewWorld + "|Thalia|https://www.thalia.de/suche?sq={q}|",
             NewWorld + "|Fnac|https://www.fnac.com/SearchResult/ResultList.aspx?Search={q}|",
-            NewWorld + "|Decitre|https://www.decitre.fr/rechercher/result?q={q}|",
             NewWorld + "|IBS.it|https://www.ibs.it/search/?ts=as&query={q}|",
             NewWorld + "|laFeltrinelli|https://www.lafeltrinelli.it/search/?ts=as&query={q}|",
             NewWorld + "|Casa del Libro|https://www.casadellibro.com/?q={q}|",
@@ -249,7 +249,7 @@ namespace BookDownloader
             UsedWorld + "|Alibris|https://www.alibris.com/booksearch?keyword={q}|",
             UsedWorld + "|Better World Books|https://www.betterworldbooks.com/search/results?q={q}|",
             UsedWorld + "|eBay (cărți)|https://www.ebay.com/sch/i.html?_nkw={q+}&_sacat=267|",
-            UsedWorld + "|Maremagnum|https://www.maremagnum.com/it/search/?q={q}|",
+            UsedWorld + "|Maremagnum|https://www.maremagnum.com/en/risultati-ricerca/?free_search={q}|",
             UsedWorld + "|BookFinder (comparator)|https://www.bookfinder.com/search/?keywords={q}&mode=basic&st=sr&ac=qr|browser",
             UsedWorld + "|viaLibri (meta-căutare)|https://www.vialibri.net/searches?all_text={q}|browser",
         };
@@ -452,7 +452,8 @@ namespace BookDownloader
             {
                 await gate.WaitAsync(ct).ConfigureAwait(false);
                 StoreResult r;
-                try { r = await SearchOne(s, query, ct).ConfigureAwait(false); }
+                // fiecare magazin are cel mult un minut (inclusiv așteptarea la browserul intern)
+                try { using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct)) { one.CancelAfter(TimeSpan.FromSeconds(60)); r = await SearchOne(s, query, one.Token).ConfigureAwait(false); } }
                 catch (OperationCanceledException) { if (ct.IsCancellationRequested) return; r = new StoreResult { Store = s, Status = StoreStatus.Error, Message = "timp expirat" }; }
                 catch (Exception ex) { r = new StoreResult { Store = s, Status = StoreStatus.Error, Message = Http.Inner(ex).Message }; }
                 finally { gate.Release(); }
@@ -463,7 +464,9 @@ namespace BookDownloader
 
         public static async Task<StoreResult> SearchOne(Store store, StoreQuery sq, CancellationToken ct)
         {
-            string query = sq.Text;
+            // fără diacriticele românești: multe magazine le strică în adresă („adev?r ?i demonstra?ie”),
+            // iar titlurile lor sunt oricum scrise de obicei fără ele
+            string query = RomanianAscii(sq.Text);
             var res = new StoreResult { Store = store };
             var sw = Stopwatch.StartNew();
             var tokens = Tokens(query);
@@ -495,101 +498,200 @@ namespace BookDownloader
             if (store.Kind == "archive") res.SearchUrl = "https://archive.org/search?query=" + Uri.EscapeDataString(query);
             if (store.Kind == "gutendex") res.SearchUrl = "https://www.gutenberg.org/ebooks/search/?query=" + Uri.EscapeDataString(query);
 
+            string fetchUrl = eff.Build(query);
+            // paginile HTML (nu API-urile JSON) se pot încărca și în browserul intern, când cererea simplă nu ajunge
+            bool canRender = PageRenderer.Enabled && (store.Kind.Length == 0 || store.Kind == "browser");
+            bool rendered = false;
+            HttpResult r;
             if (store.Kind == "browser")
             {
-                res.Status = StoreStatus.BrowserOnly;
-                res.Message = "se verifică doar în browser";
-                res.Ms = sw.ElapsedMilliseconds;
-                return res;
-            }
-
-            string fetchUrl = eff.Build(query);
-            var r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
-            if (r.Status == 404 && r.Body != null && r.Body.Length < 600 && store.HasTemplate)
-            {
-                // un „Not Found” de câțiva octeți la o adresă de căutare validă = filtru anti-bot (ex. Akamai)
-                res.Ms = sw.ElapsedMilliseconds;
-                res.Status = StoreStatus.Blocked;
-                res.Message = "site-ul refuză cererile automate; deschide în browser";
-                return res;
-            }
-            if (r.Status == 404 && store.HasTemplate)
-            {
-                // adresa de căutare s-a schimbat: încercăm formularul de pe prima pagină
-                string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
-                if (t2 != null && t2 != template)
+                if (!canRender)
                 {
-                    Remember(store.Domain, t2);
-                    eff.SearchUrl = t2;
-                    res.SearchUrl = fetchUrl = eff.Build(query);
-                    r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
+                    res.Status = StoreStatus.BrowserOnly;
+                    res.Message = "se verifică doar în browser";
+                    res.Ms = sw.ElapsedMilliseconds;
+                    return res;
                 }
-            }
-            res.Ms = sw.ElapsedMilliseconds;
-            if (r.Error != null) { res.Status = StoreStatus.Error; res.Message = r.Error; return res; }
-            if (Http.IsChallenge(r) || r.Status == 403 || r.Status == 429 || r.Status == 202 || r.Status == 503)
-            {
-                res.Status = StoreStatus.Blocked;
-                res.Message = r.Status == 429 ? "prea multe cereri (429); deschide în browser" : "protejat de verificare anti-bot; deschide în browser";
-                return res;
-            }
-            if (!r.Ok) { res.Status = StoreStatus.Error; res.Message = "HTTP " + r.Status; return res; }
-
-            string baseUrl = r.FinalUrl ?? fetchUrl;
-            try
-            {
-                switch (store.Kind)
-                {
-                    case "shopify": res.Hits = ParseShopify(r.Body, "https://" + store.Domain, tokens); break;
-                    case "openlibrary": res.Hits = ParseOpenLibrary(r.Body, tokens); break;
-                    case "archive": res.Hits = ParseArchive(r.Body, tokens); break;
-                    case "gutendex": res.Hits = ParseGutendex(r.Body, tokens); break;
-                    default: res.Hits = ParseHtml(r.Body, baseUrl, tokens, isbn); break;
-                }
-            }
-            catch (Exception ex) { res.Status = StoreStatus.Error; res.Message = "nu am putut citi răspunsul: " + ex.Message; return res; }
-
-            // pagina spune explicit că nu a găsit nimic: rămân doar produsele cu termenul în titlu
-            // (unele site-uri propun totuși cărți asemănătoare), nu cele potrivite doar după textul din jur
-            if (res.Hits.Count > 0 && store.Kind.Length == 0 && NoResults(r.Body)) res.Hits = res.Hits.Where(h => h.TitleMatch).ToList();
-            int raw = res.Hits.Count;
-            foreach (var h in res.Hits) if (h.Kind.Length == 0) h.Kind = DefaultKind(store, h);
-            if (!isbn) res.Hits = ApplyMode(res.Hits, sq);
-            res.Hits = res.Hits.OrderByDescending(h => h.Score).Take(sq.Mode == StoreQuery.AuthorOnly ? 30 : 15).ToList();
-            if (res.Hits.Count == 0 && raw > 0)
-            {
-                res.Status = StoreStatus.NotFound;
-                res.Message = sq.Mode == StoreQuery.AuthorOnly ? "are cărți despre „" + sq.Author.Trim() + "”, dar nu scrise de el"
-                            : sq.Mode == StoreQuery.TitleOnly ? "termenul apare doar la autor sau în descriere, nu în titlu"
-                            : "rezultatele nu se potrivesc cu titlul și autorul";
-                return res;
-            }
-            if (res.Hits.Count > 0)
-            {
-                res.Status = StoreStatus.Found;
-                int inStock = res.Hits.Count(h => h.InStock == true), outStock = res.Hits.Count(h => h.InStock == false);
-                res.Message = res.Hits.Count + (res.Hits.Count == 1 ? " potrivire" : " potriviri") +
-                              (inStock > 0 ? ", " + inStock + " în stoc" : "") + (outStock > 0 ? ", " + outStock + " epuizate" : "");
-            }
-            else if (store.Kind.Length > 0 || NoResults(r.Body))
-            {
-                res.Status = StoreStatus.NotFound;
-                res.Message = "nu are cartea";
-            }
-            else if (LooksDynamic(r.Body) || PriceCount(r.Body) < 3 || !MentionsQuery(r.Body, tokens))
-            {
-                // (o pagină de rezultate randată pe server repetă de obicei termenii căutați; dacă nu apar deloc,
-                //  rezultatele sunt aduse ulterior prin JavaScript și „nu are” ar fi o concluzie greșită)
-                // nicio carte afișată în pagină (nici altele): rezultatele vin probabil din JavaScript
-                res.Status = StoreStatus.Unverifiable;
-                res.Message = "rezultatele se încarcă prin JavaScript; verifică în browser";
+                r = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
+                rendered = true;
             }
             else
             {
-                res.Status = StoreStatus.NotFound;
-                res.Message = "nicio potrivire în pagina de rezultate";
+                r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
+                if (r.Status == 404 && store.HasTemplate && !(r.Body != null && r.Body.Length < 600))
+                {
+                    // adresa de căutare s-a schimbat: încercăm formularul de pe prima pagină
+                    string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
+                    if (t2 != null && t2 != template)
+                    {
+                        Remember(store.Domain, t2);
+                        eff.SearchUrl = t2;
+                        res.SearchUrl = fetchUrl = eff.Build(query);
+                        r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
+                    }
+                }
+                if (canRender && (r.Error != null || Refused(r)))
+                {
+                    var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
+                    if (rr.Error == null) { r = rr; rendered = true; }
+                }
             }
-            return res;
+
+            bool rediscovered = false;
+            while (true)
+            {
+                res.Ms = sw.ElapsedMilliseconds;
+                if (r.Error != null) { res.Status = StoreStatus.Error; res.Message = r.Error; return res; }
+                if (rendered && r.Status == 404 && !rediscovered && !RenderedChallenge(r))
+                {
+                    // adresa de căutare nu mai există: caut formularul de pe prima pagină și încerc din nou
+                    rediscovered = true;
+                    string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
+                    if (t2 != null && t2 != eff.SearchUrl)
+                    {
+                        eff.SearchUrl = t2;
+                        res.SearchUrl = fetchUrl = eff.Build(query);
+                        var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
+                        if (rr.Error == null && rr.Ok) { Remember(store.Domain, t2); r = rr; continue; }
+                    }
+                    res.Status = StoreStatus.Error;
+                    res.Message = "adresa de căutare a magazinului nu mai există (404); deschide site-ul";
+                    return res;
+                }
+                if (rendered ? RenderedChallenge(r) : Refused(r))
+                {
+                    res.Status = StoreStatus.Blocked;
+                    res.Message = rendered ? "site-ul cere verificarea „nu sunt robot”; deschide în browser"
+                                : r.Status == 429 ? "prea multe cereri (429); deschide în browser"
+                                : r.Status == 404 ? "site-ul refuză cererile automate; deschide în browser"
+                                : "protejat de verificare anti-bot; deschide în browser";
+                    return res;
+                }
+                if (!r.Ok)
+                {
+                    res.Status = StoreStatus.Error;
+                    res.Message = r.Status >= 500 ? "site-ul nu răspunde acum (HTTP " + r.Status + "); încearcă mai târziu" : "HTTP " + r.Status;
+                    return res;
+                }
+
+                string baseUrl = r.FinalUrl ?? fetchUrl;
+                try
+                {
+                    switch (store.Kind)
+                    {
+                        case "shopify": res.Hits = ParseShopify(r.Body, "https://" + store.Domain, tokens); break;
+                        case "openlibrary": res.Hits = ParseOpenLibrary(r.Body, tokens); break;
+                        case "archive": res.Hits = ParseArchive(r.Body, tokens); break;
+                        case "gutendex": res.Hits = ParseGutendex(r.Body, tokens); break;
+                        default: res.Hits = ParseHtml(r.Body, baseUrl, tokens, isbn); break;
+                    }
+                }
+                catch (Exception ex) { res.Status = StoreStatus.Error; res.Message = "nu am putut citi răspunsul: " + ex.Message; return res; }
+
+                bool html = store.Kind.Length == 0 || store.Kind == "browser";
+                // pagina spune explicit că nu a găsit nimic: rămân doar produsele cu termenul în titlu
+                // (unele site-uri propun totuși cărți asemănătoare), nu cele potrivite doar după textul din jur
+                if (res.Hits.Count > 0 && html && NoResults(r.Body)) res.Hits = res.Hits.Where(h => h.TitleMatch).ToList();
+                int raw = res.Hits.Count;
+                foreach (var h in res.Hits) if (h.Kind.Length == 0) h.Kind = DefaultKind(store, h);
+                if (!isbn) res.Hits = ApplyMode(res.Hits, sq);
+                res.Hits = res.Hits.OrderByDescending(h => h.Score).Take(sq.Mode == StoreQuery.AuthorOnly ? 30 : 15).ToList();
+                if (res.Hits.Count == 0 && raw > 0)
+                {
+                    res.Status = StoreStatus.NotFound;
+                    res.Message = sq.Mode == StoreQuery.AuthorOnly ? "are cărți despre „" + sq.Author.Trim() + "”, dar nu scrise de el"
+                                : sq.Mode == StoreQuery.TitleOnly ? "termenul apare doar la autor sau în descriere, nu în titlu"
+                                : "rezultatele nu se potrivesc cu titlul și autorul";
+                    return res;
+                }
+                if (res.Hits.Count > 0)
+                {
+                    res.Status = StoreStatus.Found;
+                    int inStock = res.Hits.Count(h => h.InStock == true), outStock = res.Hits.Count(h => h.InStock == false);
+                    res.Message = res.Hits.Count + (res.Hits.Count == 1 ? " potrivire" : " potriviri") +
+                                  (inStock > 0 ? ", " + inStock + " în stoc" : "") + (outStock > 0 ? ", " + outStock + " epuizate" : "");
+                }
+                else if (!html || NoResults(r.Body))
+                {
+                    res.Status = StoreStatus.NotFound;
+                    res.Message = "nu are cartea";
+                }
+                else if (LooksDynamic(r.Body) || PriceCount(r.Body) < 3 || !MentionsQuery(r.Body, tokens))
+                {
+                    // (o pagină de rezultate randată pe server repetă de obicei termenii căutați; dacă nu apar deloc,
+                    //  rezultatele sunt aduse ulterior prin JavaScript și „nu are” ar fi o concluzie greșită)
+                    if (canRender && !rendered)
+                    {
+                        var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
+                        if (rr.Error == null) { r = rr; rendered = true; continue; }
+                    }
+                    if (rendered && (EchoesQuery(r.Body, tokens) || PriceCount(r.Body) >= 3 && MentionsQuery(r.Body, tokens)))
+                    {
+                        // pagina randată complet repetă căutarea (sau arată alte produse), dar nu are cartea
+                        res.Status = StoreStatus.NotFound;
+                        res.Message = "nicio potrivire în pagina de rezultate";
+                    }
+                    else
+                    {
+                        res.Status = StoreStatus.Unverifiable;
+                        res.Message = rendered && VisibleText(r.Body).Length < 400 ? "site-ul nu afișează nimic (poate e în lucru); verifică în browser"
+                                    : rendered ? "pagina nu arată rezultatele în formă de listă; verifică în browser"
+                                               : "rezultatele se încarcă prin JavaScript; verifică în browser";
+                    }
+                }
+                else
+                {
+                    res.Status = StoreStatus.NotFound;
+                    res.Message = "nicio potrivire în pagina de rezultate";
+                }
+                if (rendered && res.Message.Length > 0 && res.Status != StoreStatus.Unverifiable) res.Message += " (browser intern)";
+                return res;
+            }
+        }
+
+        static string RomanianAscii(string q)
+        {
+            var sb = new StringBuilder(q.Length);
+            foreach (char ch in q)
+            {
+                switch (ch)
+                {
+                    case 'ă': case 'â': sb.Append('a'); break;
+                    case 'Ă': case 'Â': sb.Append('A'); break;
+                    case 'î': sb.Append('i'); break;
+                    case 'Î': sb.Append('I'); break;
+                    case 'ș': case 'ş': sb.Append('s'); break;
+                    case 'Ș': case 'Ş': sb.Append('S'); break;
+                    case 'ț': case 'ţ': sb.Append('t'); break;
+                    case 'Ț': case 'Ţ': sb.Append('T'); break;
+                    default: sb.Append(ch); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        static Task<HttpResult> Render(string url, List<string> tokens, CancellationToken ct)
+        {
+            return PageRenderer.Render(url, tokens, ct, TimeSpan.FromSeconds(20));
+        }
+
+        /// <summary>Răspuns de blocare la o cerere simplă: verificare anti-bot, 403/429/503 sau un „Not Found” de câțiva octeți (Akamai).</summary>
+        static bool Refused(HttpResult r)
+        {
+            if (r.Error != null) return false;
+            return Http.IsChallenge(r) || r.Status == 403 || r.Status == 429 || r.Status == 202 || r.Status == 503 ||
+                   (r.Status == 404 && r.Body != null && r.Body.Length < 600);
+        }
+
+        /// <summary>În browserul intern, doar o pagină care rămâne la verificare (nu un cod HTTP vechi) înseamnă blocaj.</summary>
+        static bool RenderedChallenge(HttpResult r)
+        {
+            if (r.Error != null) return false;
+            string b = r.Body ?? "";
+            if (Http.IsChallenge(r)) return true;
+            if (r.Status == 403 || r.Status == 429 || r.Status == 503 || r.Status == 401) return VisibleText(b).Length < 1500;
+            if (r.Status == 404 && b.Length < 600) return true;   // „Not Found” de câțiva octeți: filtru anti-bot (Akamai)
+            return Regex.IsMatch(b, "captcha-delivery|px-captcha|g-recaptcha|h-captcha|cf-turnstile|challenges\\.cloudflare\\.com", RegexOptions.IgnoreCase) && VisibleText(b).Length < 1500;
         }
 
         static readonly string[] NoResultPhrases =
@@ -600,7 +702,8 @@ namespace BookDownloader
             "nu corespunde niciun", "nu a returnat niciun", "0 rezultate pentru", "your search returned no", "no products were found",
             "nu am putut gasi", "no results", "nothing found", "did not match any", "no matches", "we couldn't find",
             "we could not find", "keine ergebnisse", "keine treffer", "nichts gefunden", "aucun resultat", "aucun produit", "nessun risultato",
-            "sin resultados", "no se han encontrado", "geen resultaten", "nothing matches"
+            "sin resultados", "no se han encontrado", "geen resultaten", "nothing matches", "momentan nu sunt produse", "nu sunt produse in aceasta",
+            "nu a fost gasita nici o inregistrare", "nici o inregistrare", "nu exista produse care sa corespunda"
         };
 
         static string VisibleText(string html)
@@ -609,10 +712,21 @@ namespace BookDownloader
             return Fold(Html.Text(t));
         }
 
+        // „0 rezultate”, „Rezultate: 0”, „Search for X 0 results”
+        static readonly Regex ZeroResults = new Regex(@"(?<![\d.,])0\s+(?:results?|rezultate|resultados|risultati|resultats|ergebnisse|treffer)\b|\b(?:rezultate|results|resultados|risultati|resultats|treffer)\s*:\s*0(?![\d.,])");
+
         static bool NoResults(string html)
         {
             string t = VisibleText(html);
-            return NoResultPhrases.Any(p => t.Contains(p));
+            return NoResultPhrases.Any(p => t.Contains(p)) || ZeroResults.IsMatch(t);
+        }
+
+        /// <summary>Textul vizibil conține toți termenii căutați (pagina de rezultate repetă căutarea).</summary>
+        static bool EchoesQuery(string html, List<string> tokens)
+        {
+            if (tokens.Count == 0) return false;
+            string t = VisibleText(html);
+            return tokens.All(x => t.Contains(x));
         }
 
         static bool MentionsQuery(string html, List<string> tokens)
@@ -676,11 +790,37 @@ namespace BookDownloader
         public static async Task<string> Discover(string siteUrl, CancellationToken ct)
         {
             var r = await Http.GetText(siteUrl, ct, Timeout).ConfigureAwait(false);
-            if (!r.Ok || Http.IsChallenge(r)) return null;
-            string page = r.FinalUrl ?? siteUrl;
+            string found = r.Ok && !Http.IsChallenge(r) ? FormTemplate(r.Body, r.FinalUrl ?? siteUrl) : null;
+            if (found == null && PageRenderer.Enabled)
+            {
+                // formularul poate fi construit de JavaScript, sau prima pagină e în spatele verificării automate
+                var rr = await PageRenderer.Render(siteUrl, null, ct, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                if (rr.Ok && !Http.IsChallenge(rr)) { r = rr; found = FormTemplate(rr.Body, rr.FinalUrl ?? siteUrl); }
+            }
+            if (found == null && r.Ok) found = PlatformTemplate(r.Body, r.FinalUrl ?? siteUrl);
+            return found;
+        }
+
+        /// <summary>Adresa de căutare obișnuită a platformei pe care e făcut magazinul (WooCommerce, Shopify, PrestaShop, OpenCart, Magento).</summary>
+        static string PlatformTemplate(string html, string page)
+        {
+            string root;
+            try { var u = new Uri(page); root = u.Scheme + "://" + u.Authority + "/"; } catch { return null; }
+            if (Regex.IsMatch(html, @"woocommerce|wc-block|/wp-content/plugins/woocommerce", RegexOptions.IgnoreCase)) return root + "?s={q}&post_type=product";
+            if (Regex.IsMatch(html, @"cdn\.shopify\.com|Shopify\.theme", RegexOptions.IgnoreCase)) return root + "search?q={q}&type=product";
+            if (Regex.IsMatch(html, @"prestashop", RegexOptions.IgnoreCase)) return root + "index.php?controller=search&s={q}";
+            if (Regex.IsMatch(html, @"route=common/home|catalog/view/theme", RegexOptions.IgnoreCase)) return root + "index.php?route=product/search&search={q}";
+            if (Regex.IsMatch(html, @"Magento_|mage/cookies|/static/version\d+/frontend/", RegexOptions.IgnoreCase)) return root + "catalogsearch/result/?q={q}";
+            if (Regex.IsMatch(html, @"/wp-content/|/wp-includes/", RegexOptions.IgnoreCase)) return root + "?s={q}";
+            return null;
+        }
+
+        /// <summary>Șablonul de căutare din formularul GET al paginii (sau null).</summary>
+        static string FormTemplate(string body, string page)
+        {
             string best = null;
             int bestScore = -1;
-            foreach (Match fm in FormRx.Matches(r.Body))
+            foreach (Match fm in FormRx.Matches(body))
             {
                 string attrs = fm.Groups[1].Value, inner = fm.Groups[2].Value;
                 string method = Html.Attr("<x " + attrs + ">", "method") ?? "get";
@@ -729,7 +869,7 @@ namespace BookDownloader
         static readonly Regex PriceRx = new Regex(
             // „45 99 lei”: zecimalele scrise ca exponent (<sup>99</sup>), ca la eMAG
             // (și „10.<span>00</span> Lei” → „10. 00 Lei”)
-            @"(?:(?<n3>\d{1,3}(?:\.\d{3})*)[.,]?\s(?<d3>\d{2})\s?(?<c3>lei|ron)(?![a-z]))" +
+            @"(?:(?<n3>\d{1,3}(?:\.\d{3})*)(?:[.,]\s|\s[.,]?)(?<d3>\d{2})\s?(?<c3>lei|ron)(?![a-z]))" +
             @"|(?:(?<c>€|£|\$|US\$|EUR|USD|GBP|RON|CHF)\s?(?<n>\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})|\d+(?:[.,]\d{2})?))" +
             @"|(?:(?<n2>\d{1,3}(?:[.\s]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s?(?<c2>lei|ron|€|eur|£|\$|usd|gbp|chf|zł|kč)(?![a-z]))",
             RegexOptions.IgnoreCase);
@@ -745,11 +885,16 @@ namespace BookDownloader
         // texte de interfață care apar lipite de titluri: insigne, butoane
         static readonly Regex Badge = new Regex(@"^(?:-?\d{1,2}\s?%|sponsored ad\s?–|sponsored|sponsorizat|vezi detalii|detalii|nou|new|reducere|xmas deals|black friday|lips[aă] stoc|stoc epuizat|epuizat|top|bestseller|promo(?:tie)?|ofert[aă])(?=\s|$)\s*", RegexOptions.IgnoreCase);
 
+        static readonly Regex ImageCaption = new Regex(@"^(?:copert[aă]\s+(?:produs|c[aă]r[tț]ii)|imagine(?:a)?\s+(?:produs(?:ului)?|c[aă]r[tț]ii)|fotografia produsului|product image|cover(?: image)?(?: of)?)\s*[:\-–]?\s*|\s*(?:fotografia produsului|detalii carte|vezi detalii|product image)$", RegexOptions.IgnoreCase);
+
         static string TitleOf(string t)
         {
             t = Regex.Replace(t ?? "", @"\s+", " ").Trim();
             string prev;
             do { prev = t; t = Badge.Replace(t, "").Trim(); } while (t != prev && t.Length > 0);
+            // textul alternativ al imaginii: „Copertă produs X”, „Coperta cărții 'X'”, „X fotografia produsului”, „X Detalii carte”
+            t = ImageCaption.Replace(t, "").Trim().Trim('\'', '"', '„', '”').Trim();
+            t = Regex.Replace(t, @"\s*\b(?:copert[aă] produs|fotografia produsului|detalii carte)\b\s*", " ", RegexOptions.IgnoreCase).Trim();
             // „Titlu Titlu”: același text repetat (text + atribut title/alt)
             int half = t.Length / 2;
             if (t.Length > 8 && t.Length % 2 == 1 && t[half] == ' ' && t.Substring(0, half) == t.Substring(half + 1)) t = t.Substring(0, half);
@@ -873,10 +1018,26 @@ namespace BookDownloader
                 if (pm.Success) hit.Price = NormalizePrice(pm);
                 // cardul produsului: insignele („Epuizat”, „În stoc”) stau adesea înaintea linkului, deasupra imaginii
                 var first = group.OrderBy(c => c.Start).First();
-                string card = CardText(html, first, anchors) ?? "";
-                if (OutRx.IsMatch(localWin) || group.Any(c => OutRx.IsMatch(c.Text)) || OutRx.IsMatch(card)) hit.InStock = false;
-                else if (InRx.IsMatch(localWin) || hit.Price.Length > 0 || InRx.IsMatch(card)) hit.InStock = true;
-                if (hit.Price.Length == 0 && card.Length > 0) { var cp = PriceRx.Match(card); if (cp.Success) hit.Price = NormalizePrice(cp); }
+                string cardHtml;
+                string card = CardText(html, first, candidates, out cardHtml) ?? "";
+                var cp = card.Length > 0 ? PriceRx.Match(card) : Match.Empty;
+                // „PRP: 21,99 Lei  18,69 Lei”: prețul de vânzare e cel de după prețul recomandat
+                if (cp.Success && Regex.IsMatch(card.Substring(Math.Max(0, cp.Index - 12), Math.Min(12, cp.Index)), @"\b(?:PRP|pre[tț] vechi|pre[tț] recomandat|RRP)\s*:?\s*$", RegexOptions.IgnoreCase))
+                {
+                    var next = cp.NextMatch();
+                    if (next.Success) cp = next;
+                }
+                bool cardOut = OutRx.IsMatch(card) || SoldOutImage.IsMatch(cardHtml ?? "");
+                if (cardOut || cp.Success || InRx.IsMatch(card))
+                {
+                    // cardul spune singur prețul și stocul: îl credem pe el, nu textul de după link
+                    // (la un singur rezultat, acela ajunge până în subsolul paginii: „Cărți sub 5 lei”)
+                    hit.Price = cp.Success ? NormalizePrice(cp) : "";
+                    if (cardOut || group.Any(c => OutRx.IsMatch(c.Text))) hit.InStock = false;
+                    else hit.InStock = true;
+                }
+                else if (OutRx.IsMatch(localWin) || group.Any(c => OutRx.IsMatch(c.Text))) hit.InStock = false;
+                else if (InRx.IsMatch(localWin) || hit.Price.Length > 0) hit.InStock = true;
                 if (!hits.Any(h => SameUrl(h.Url, hit.Url))) hits.Add(hit);
                 else
                 {
@@ -891,14 +1052,18 @@ namespace BookDownloader
         // linkuri care doar repetă căutarea sau propun alt termen
         static readonly Regex EchoText = new Regex(@"^(search instead for|did you mean|showing results for|ai vrut sa|cauta in schimb|cautati in schimb|meinten sie|stattdessen suchen|vouliez-vous|rechercher plutot|forse cercavi|quisiste decir|buscar en su lugar)\b");
 
-        static readonly Regex CardOpen = new Regex(@"<(div|li|article|section|tr)\b[^>]*\bclass\s*=\s*[""'][^""']*\b(?:product|item|card)[^""']*[""']", RegexOptions.IgnoreCase);
+        static readonly Regex CardOpen = new Regex(@"<(div|li|article|section|tr)\b[^>]*\bclass\s*=\s*[""'][^""']*\b(?:product|produs|item|card)[^""']*[""']", RegexOptions.IgnoreCase);
+        // insigna de stoc doar ca imagine: <img src="…/nueste.png">, „sold-out.svg”, alt="Stoc epuizat"
+        static readonly Regex SoldOutImage = new Regex(@"<img\b[^>]*\b(?:src|alt|title)\s*=\s*[""'][^""']*(?:sold[-_ ]?out|out[-_ ]?of[-_ ]?stock|epuizat|nueste|nu[-_ ]este[-_ ]in[-_ ]stoc|indisponibil)", RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Textul cardului de produs în care stă linkul: cel mai larg element cu clasă de tip „product/item/card” care conține
         /// linkul și niciun alt produs. Null dacă pagina nu are carduri recunoscute.
         /// </summary>
-        static string CardText(string html, Anchor an, List<Anchor> anchors)
+        /// <param name="products">linkurile care arată ca rezultate (nu autorul, editura sau „Adaugă în coș” din același card)</param>
+        static string CardText(string html, Anchor an, List<Anchor> products, out string cardHtml)
         {
+            cardHtml = null;
             int from = Math.Max(0, an.Start - 2500);
             var ms = CardOpen.Matches(html.Substring(from, an.Start - from));
             string best = null;
@@ -907,14 +1072,33 @@ namespace BookDownloader
                 int start = from + ms[k].Index;
                 int end = ElementEnd(html, start, ms[k].Groups[1].Value, start + 8000);
                 if (end < 0 || end < an.End) continue;   // închis înaintea linkului (de ex. „product-badges”)
-                bool other = anchors.Any(x => x.Start >= start && x.End <= end && x.Text.Length >= 15 &&
+                bool other = products.Any(x => x.Start >= start && x.End <= end &&
                                               !string.Equals(x.Href.TrimEnd('/'), an.Href.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
                 if (other) break;                         // am ajuns la lista de produse
-                string t = BlockText(html, start, end);
+                string visible = StripHidden(html.Substring(start, end - start));
+                string t = BlockText(visible, 0, visible.Length);
                 if (t.Length > 1500) break;
                 best = t;
+                cardHtml = visible;
             }
             return best;
+        }
+
+        static readonly Regex HiddenOpen = new Regex(@"<(div|span|p|li|section)\b[^>]*(?:\bclass\s*=\s*[""'](?:[^""']*\s)?(?:hidden|d-none|is-hidden|hide)(?:\s[^""']*)?[""']|\bstyle\s*=\s*[""'][^""']*display\s*:\s*none|\shidden(?=[\s>]))[^>]*>", RegexOptions.IgnoreCase);
+
+        /// <summary>Scoate elementele ascunse (class="hidden", display:none): de ex. varianta „Stoc epuizat” a cardului, afișată doar la nevoie.</summary>
+        static string StripHidden(string html)
+        {
+            for (int guard = 0; guard < 50; guard++)
+            {
+                var m = HiddenOpen.Match(html);
+                if (!m.Success) break;
+                int end = ElementEnd(html, m.Index, m.Groups[1].Value, html.Length);
+                if (end < 0) break;
+                int close = html.IndexOf('>', end);
+                html = html.Remove(m.Index, (close < 0 ? html.Length : close + 1) - m.Index);
+            }
+            return html;
         }
 
         /// <summary>Poziția etichetei de închidere a elementului care începe la start (sau -1).</summary>
