@@ -1,0 +1,29 @@
+# Limitele localităților (municipii, orașe, comune; Bucureștiul întreg), doar ca să aflăm în care localitate
+# se află fiecare librărie. Folosit de localities.py; nu ajunge în aplicație.
+schema_name: BookDownloader localități
+attribution: <a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>
+args:
+  osm_path:
+    description: Fișierul .osm.pbf
+    default: work/romania-latest.osm.pbf
+sources:
+  osm:
+    type: osm
+    local_path: '${ args.osm_path }'
+layers:
+- id: localities
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 10
+    min_size: 0
+    include_when:
+      __all__:
+      - boundary: administrative
+      - admin_level: [ '4', '8' ]
+    attributes:
+    - key: name
+    - key: level
+      tag_value: admin_level
+    - key: rid
+      value: '${ feature.id }'

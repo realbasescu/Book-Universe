@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hartă</title>
 <link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="maplibre-gl.css">
 <style>
 :root {
   --bg: #0a0e1a; --surface: #111829; --surface2: #18223a; --hover: #1c2742; --border: #243049;
   --text: #e6eaf5; --soft: #b8c3d6; --muted: #7d8aa3; --accent: #22d3ee; --accent2: #a855f7; --on-accent: #050a14;
-  --site: #38bdf8; --nosite: #fb923c; --danger: #f87171; --font: "Segoe UI";
+  --site: #38bdf8; --nosite: #fb923c; --danger: #f87171; --avail: #22c55e; --font: "Segoe UI";
   --shadow: 0 6px 24px rgba(0,0,0,.35);
 }
 * { box-sizing: border-box; }
@@ -20,6 +21,9 @@ button { font: inherit; color: inherit; }
 .leaflet-container { background: var(--bg); font: inherit; outline: none; }
 .leaflet-tile-pane { transition: filter .3s; filter: grayscale(.85) contrast(.92) brightness(1.04); }
 body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8) brightness(.78) contrast(.92); }
+/* harta vectorială (MapLibre, desenată din harta descărcată); în tema întunecată, aceleași culori inversate */
+.leaflet-gl-layer { transition: filter .3s; }
+body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35) brightness(.82) contrast(.9); }
 .leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 80%, transparent) !important; color: var(--muted); font-size: 11px; border-radius: 6px 0 0 0; }
 .leaflet-control-attribution a { color: var(--soft); }
 
@@ -93,6 +97,37 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
 .cl span { width: 26px; height: 26px; border-radius: 50%; background: var(--surface); color: var(--text); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
 .cl.big { width: 44px; height: 44px; }
 .cl.big span { width: 33px; height: 33px; font-size: 13px; }
+/* cartea căutată la Disponibilitate: verde unde e în stoc, restul estompat */
+.pin.avail { background: var(--avail); }
+.pinb.avail .p { fill: var(--avail); }
+.pin.avail, .pinb.avail { animation: glow 1.8s ease-in-out infinite; }
+@keyframes glow { 50% { filter: drop-shadow(0 0 6px var(--avail)); } }
+.dim { opacity: .38; }
+.cl.av span { box-shadow: 0 0 0 3px var(--avail); }
+.dot.avail { background: var(--avail); }
+#availbar { position: absolute; top: 12px; left: 364px; right: 62px; z-index: 1001; padding: 8px 8px 8px 14px; display: none; align-items: center; gap: 10px; max-width: 640px; margin: 0 auto; }
+body:has(#card.show) #availbar { right: 434px; }
+@media (max-width: 760px) { #availbar, body:has(#card.show) #availbar { left: 12px; right: 62px; top: auto; bottom: 26px; } }
+#availbar.show { display: flex; }
+#availbar .t { flex: 1; min-width: 0; }
+#availbar .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#availbar .t span { color: var(--muted); font-size: 12px; }
+#availbar .dot { flex: none; width: 12px; height: 12px; }
+#availbar .btn { height: 28px; padding: 0 10px; flex: none; }
+@media (max-width: 760px) { #availbar { flex-wrap: wrap; row-gap: 6px; } #availbar .t { flex-basis: calc(100% - 26px); } #availbar .btn:first-of-type { margin-left: 22px; } }
+.availrow { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--avail) 55%, var(--border)); background: color-mix(in srgb, var(--avail) 12%, transparent); }
+.availrow b { color: var(--text); }
+.availrow .note { margin-top: 4px; }
+.availrow .btn { margin-top: 8px; height: 28px; }
+/* harta detaliată: descărcarea ei (o singură dată) */
+#mapdl { position: absolute; left: 12px; right: 12px; bottom: 26px; margin: 0 auto; width: fit-content; z-index: 1002; padding: 10px 10px 10px 16px; display: none; align-items: center; gap: 12px; max-width: 620px; }
+#mapdl.show { display: flex; }
+#mapdl .t { flex: 1; min-width: 0; color: var(--soft); }
+#mapdl .t b { color: var(--text); display: block; margin-bottom: 2px; }
+#mapdl .bar { height: 4px; border-radius: 2px; background: var(--border); margin-top: 6px; overflow: hidden; display: none; }
+#mapdl .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+#mapdl .btn { flex: none; }
+@media (max-width: 760px) { #mapdl { flex-wrap: wrap; gap: 8px; bottom: 12px; } #mapdl .t { flex-basis: 100%; } }
 .leaflet-tooltip.tip { background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 7px; padding: 4px 8px; font: 12px var(--font), "Segoe UI", sans-serif; }
 .leaflet-tooltip-top.tip:before { border-top-color: var(--border); }
 
@@ -161,6 +196,7 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
   <div><i class="dot site"></i>are site (se poate comanda online)</div>
   <div><i class="dot nosite"></i>fără site</div>
   <div><i class="shape a"></i>anticariat &nbsp; <svg class="bk" viewBox="0 0 20 16"><path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 10 15.3C12.6 13.7 16 13.4 19 14.2V2.1C16 1.3 12.6 1.6 10 3.2Z"/><path class="s" d="M10 3.4V15"/></svg>librărie</div>
+  <div id="legAvail" style="display:none"><i class="dot avail"></i>cartea căutată e aici (în stoc pe site)</div>
   <div class="src" id="src"></div>
 </div>
 
@@ -171,12 +207,18 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
   <button class="tool g" id="gm" title="Caută anticariate pe Google Maps, în browser: în orașul afișat pe hartă, iar cu toată țara pe ecran, în București">G</button>
 </div>
 
+<div id="availbar" class="glass"><i class="dot avail"></i><div class="t"><b id="availTitle"></b><span id="availSub"></span></div>
+  <button class="btn" id="availFit">Arată-le</button><button class="btn" id="availOff" title="Scoate evidențierea">Ascunde</button></div>
+<div id="mapdl" class="glass"><div class="t"><b id="mapdlTitle">Harta detaliată nu e descărcată</b><span id="mapdlText"></span><div class="bar"><i id="mapdlBar"></i></div></div>
+  <button class="btn primary" id="mapdlGo">Descarcă</button><button class="btn" id="mapdlLater">Mai târziu</button></div>
 <div id="card" class="glass"></div>
 <div id="ctx" class="glass"></div>
 <div id="toast" class="glass"></div>
 <div id="busy" class="glass"><span class="spin"></span><span id="busyText"></span><button class="btn" id="busyStop">Oprește</button></div>
 
 <script src="leaflet.js"></script>
+<script src="maplibre-gl.js"></script>
+<script src="leaflet-maplibre-gl.js"></script>
 <script>
 "use strict";
 var RO = [[43.62, 20.26], [48.27, 29.72]];
@@ -192,14 +234,39 @@ var filt = { a: true, l: true, site: false };
 var map = L.map("map", { zoomControl: false, minZoom: 6, maxZoom: 19, zoomSnap: 0.5, wheelPxPerZoomLevel: 90,
   maxBounds: [[41.5, 17.5], [50.5, 32.5]], maxBoundsViscosity: 0.7 });
 map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-var tiles = null;
+var tiles = null, vector = null, vectorBase = null;
+var OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">contribuitorii OpenStreetMap</a>';
 function setTiles() {
-  // dalele standard OpenStreetMap (fără cheie); aspectul minimalist și varianta întunecată vin din filtrele CSS de mai sus
+  if (vector || vectorBase) return;
+  // fără harta descărcată: plăcile salvate de aplicație (offline); aspectul minimalist și varianta întunecată vin din filtrele CSS
   if (tiles) return;
-  tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, crossOrigin: false,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">contribuitorii OpenStreetMap</a>'
-  }).addTo(map);
+  tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, crossOrigin: false, attribution: OSM_ATTR }).addTo(map);
+}
+// harta vectorială descărcată (generată din datele OpenStreetMap): stilul și plăcile vin de la aplicație, de la adresa `base`
+function useVector(base, ver) {
+  if (!base || (vectorBase === base && useVector.ver === ver)) return;
+  vectorBase = base; useVector.ver = ver;
+  // plăcile și fonturile le cere pagina (protocolul „harta://”), nu workerii MapLibre: aplicația vede doar cererile paginii;
+  // o placă lipsă (în afara zonelor cu detaliu) e o placă goală, iar dedesubt rămâne sursa mai puțin detaliată
+  if (!useVector.proto) {
+    useVector.proto = true;
+    maplibregl.addProtocol("harta", function (params) {
+      return fetch(vectorBase + "/" + params.url.slice("harta://".length).replace(/\?.*$/, "")).then(function (r) { return r.ok ? r.arrayBuffer() : new ArrayBuffer(0); })
+        .then(function (b) { return { data: b }; });
+    });
+  }
+  fetch(base + "/style.json").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(function (t) {
+    var style = JSON.parse(t.split("{base}").join("harta:/"));
+    // altă versiune a hărții: alte adrese, ca MapLibre să nu păstreze plăcile vechi
+    if (ver) Object.keys(style.sources).forEach(function (k) { style.sources[k].tiles = style.sources[k].tiles.map(function (u) { return u + "?v=" + encodeURIComponent(ver); }); });
+    var gl = L.maplibreGL({ style: style, attribution: OSM_ATTR, interactive: false });
+    if (tiles) { map.removeLayer(tiles); tiles = null; }
+    if (vector) map.removeLayer(vector);
+    vector = gl.addTo(map);
+    if (!useVector.attr) { useVector.attr = true; map.attributionControl.addAttribution(OSM_ATTR); }
+    vector.getMaplibreMap().on("error", function (e) { if (window.console) console.log("harta:", e && e.error && e.error.message); });
+    $("mapdl").classList.remove("show");
+  }).catch(function (e) { vectorBase = null; toast("Harta detaliată nu s-a putut deschide: " + e.message, 8000); setTiles(); });
 }
 map.fitBounds(RO);
 setTiles();
@@ -213,10 +280,14 @@ var BOOK = '<path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 
 function book(cls) { return '<svg class="bk ' + cls + '" viewBox="0 0 20 16">' + BOOK + "</svg>"; }
 function shape(k, cls) { return k === "a" ? '<i class="shape a ' + cls + '"></i>' : book(cls); }
 
+// cartea verificată la Disponibilitate: magazinele (numele din listă) în care e în stoc → rezultatul lor
+var avail = null;
+function availOf(p) { return avail && p.store ? avail.stores[p.store] || null : null; }
+function pinState(p) { return availOf(p) ? " avail" : avail ? " dim" : ""; }
 function pinHtml(p, small) {
   if (p.k !== "a")
-    return '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>";
-  return '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
+    return '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>";
+  return '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
 }
 
 function render() {
@@ -230,25 +301,25 @@ function render() {
   list.forEach(function (p) {
     if (!b.contains([p.lat, p.lon])) return;
     inView++;
-    if (!cluster || p.id === selected) { singles.push(p); return; }
+    if (!cluster || p.id === selected || (avail && z >= 11 && availOf(p))) { singles.push(p); return; }
     var pt = map.project([p.lat, p.lon], z), key = Math.floor(pt.x / cell) + ":" + Math.floor(pt.y / cell);
     (groups[key] = groups[key] || []).push(p);
   });
   Object.keys(groups).forEach(function (k) {
     var g = groups[k];
     if (g.length === 1) { singles.push(g[0]); return; }
-    var lat = 0, lon = 0, site = 0;
-    g.forEach(function (p) { lat += p.lat; lon += p.lon; if (hasSite(p)) site++; });
+    var lat = 0, lon = 0, site = 0, av = 0;
+    g.forEach(function (p) { lat += p.lat; lon += p.lon; if (hasSite(p)) site++; if (availOf(p)) av++; });
     lat /= g.length; lon /= g.length;
     var pct = Math.round(site * 100 / g.length), big = g.length >= 20;
     var ring = "conic-gradient(var(--site) 0 " + pct + "%, var(--nosite) " + pct + "% 100%)";
     var m = L.marker([lat, lon], {
-      icon: L.divIcon({ className: "", html: '<div class="cl' + (big ? " big" : "") + '" style="background:' + ring + '"><span>' + g.length + "</span></div>",
+      icon: L.divIcon({ className: "", html: '<div class="cl' + (big ? " big" : "") + (av ? " av" : avail ? " dim" : "") + '" style="background:' + ring + '"><span>' + g.length + "</span></div>",
         iconSize: big ? [44, 44] : [36, 36], iconAnchor: big ? [22, 22] : [18, 18] }),
       keyboard: false
     });
     var anti = g.filter(function (p) { return p.k === "a"; }).length;
-    m.bindTooltip(g.length + " locuri · " + anti + " anticariate · " + site + " cu site", { direction: "top", offset: [0, -16], className: "tip" });
+    m.bindTooltip(g.length + " locuri · " + anti + " anticariate · " + site + " cu site" + (av ? " · <b>cartea e în " + av + "</b>" : ""), { direction: "top", offset: [0, -16], className: "tip" });
     m.on("click", function () {
       var bb = L.latLngBounds(g.map(function (p) { return [p.lat, p.lon]; }));
       map.flyToBounds(bb, { padding: [70, 70], maxZoom: Math.max(z + 2, 14), duration: 0.6 });
@@ -261,7 +332,7 @@ function render() {
     var sz = p.k === "a" ? [s, s] : small ? [17, 14] : [22, 18];
     var m = L.marker([p.lat, p.lon], {
       icon: L.divIcon({ className: "", html: pinHtml(p, small), iconSize: sz, iconAnchor: [sz[0] / 2, sz[1] / 2] }),
-      keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1000 : 0
+      keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1000 : availOf(p) ? 500 : 0
     });
     m.bindTooltip(esc(p.n) + (p.city ? ' <span style="color:var(--muted)">· ' + esc(p.city) + "</span>" : ""), { direction: "top", offset: [0, -8], className: "tip" });
     m.on("click", function () { select(p.id, false); });
@@ -312,6 +383,7 @@ function showCard(p) {
     row("&#xE8BD;", p.fb ? '<a href="' + esc(p.fb) + '">Facebook</a>' : "") +
     row("&#xE715;", p.em ? '<a href="mailto:' + esc(p.em) + '">' + esc(p.em) + "</a>" : "") +
     (p.note ? '<div class="note">' + esc(p.note) + "</div>" : "") +
+    availHtml(p) +
     '<div class="actions">' +
     '<button class="btn primary" data-open="' + esc(gmapsUrl(p)) + '"><span class="ico">&#xE8A7;</span>Deschide în Google Maps</button>' +
     '<button class="btn" data-open="https://www.google.com/maps/dir/?api=1&amp;destination=' + p.lat.toFixed(6) + "," + p.lon.toFixed(6) + '"><span class="ico">&#xE8F0;</span>Traseu</button>' +
@@ -324,6 +396,38 @@ function showCard(p) {
   c.innerHTML = h;
   c.classList.remove("show"); void c.offsetWidth; c.classList.add("show");
 }
+function availHtml(p) {
+  var a = availOf(p);
+  if (!a) return "";
+  return '<div class="availrow"><b>' + esc(a.title || avail.title) + "</b>" + (a.price ? " · " + esc(a.price) : "") +
+    '<div class="note">' + (a.stock === false ? "Pagina magazinului nu spune dacă e în stoc." : "În stoc pe site-ul magazinului " + esc(p.store) + ".") +
+    " Stocul din acest punct de vânzare poate fi diferit: întreabă înainte să mergi.</div>" +
+    (a.url ? '<button class="btn" data-open="' + esc(a.url) + '">Deschide cartea pe site</button>' : "") + "</div>";
+}
+function availPlaces() { return places.filter(function (p) { return availOf(p) && visible(p); }); }
+function showAvail(fit) {
+  $("legAvail").style.display = avail ? "" : "none";
+  if (!avail) { $("availbar").classList.remove("show"); return; }
+  var list = availPlaces(), stores = {};
+  list.forEach(function (p) { stores[p.store] = 1; });
+  $("availTitle").textContent = avail.title;
+  var ns = Object.keys(stores).length, total = Object.keys(avail.stores).length;
+  $("availSub").textContent = list.length ? "Disponibilă în " + list.length + (list.length === 1 ? " loc" : " locuri") + " de pe hartă (" + ns + (ns === 1 ? " magazin" : " magazine") + ")" +
+    (total - ns === 1 ? "; încă un magazin o are, dar nu are adrese pe hartă" : total > ns ? "; alte " + (total - ns) + " magazine o au, dar nu au adrese pe hartă" : "")
+    : "Niciunul dintre cele " + total + " magazine cu cartea nu are adrese pe hartă.";
+  $("availFit").style.display = list.length ? "" : "none";
+  $("availbar").classList.add("show");
+  if (fit && list.length) fitAvail(list);
+}
+function fitAvail(list) {
+  list = list || availPlaces();
+  if (!list.length) return;
+  closeCard();
+  if (list.length === 1) { select(list[0].id, true); return; }
+  map.flyToBounds(L.latLngBounds(list.map(function (p) { return [p.lat, p.lon]; })), { padding: [80, 80], maxZoom: 15, duration: 0.8 });
+}
+$("availFit").onclick = function () { fitAvail(); };
+$("availOff").onclick = function () { avail = null; showAvail(false); render(); if (selected) showCard(byId[selected]); send({ type: "availOff" }); };
 function closeCard() { $("card").classList.remove("show"); if (selected) { selected = null; render(); } }
 function select(id, fly) {
   var p = byId[id];
@@ -435,6 +539,11 @@ $("ctx").addEventListener("click", function (e) {
 });
 function toast(t, ms) { var el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = "none"; }, ms || 2600); }
 $("busyStop").addEventListener("click", function () { send({ type: "cancelRefresh" }); });
+$("mapdlGo").onclick = function () { send({ type: "mapDownload" }); };
+$("mapdlLater").onclick = function () {
+  if ($("mapdlLater").textContent === "Oprește") send({ type: "mapDownloadStop" });
+  else { $("mapdl").classList.remove("show"); send({ type: "mapLater" }); }
+};
 
 // linkurile și butoanele „data-open” se deschid în browserul implicit
 document.addEventListener("click", function (e) {
@@ -475,6 +584,7 @@ function onMessage(m) {
     else if (selected) showCard(byId[selected]);
     $("src").innerHTML = "Date: OpenStreetMap" + (m.osmDate ? " · " + esc(m.osmDate) : "");
     render();
+    if (avail) showAvail(false);
     if ($("q").value.trim() && document.activeElement === $("q")) search();
   }
   else if (m.type === "view") {
@@ -485,6 +595,33 @@ function onMessage(m) {
   else if (m.type === "busy") { $("busyText").textContent = m.text || ""; $("busy").classList.toggle("show", !!m.text); }
   else if (m.type === "toast") toast(m.text || "", m.ms || 6000);
   else if (m.type === "search") { $("q").value = m.text || ""; $("q").focus(); search(); }
+  else if (m.type === "avail") {
+    // {title, stores: {nume magazin: {title, price, url, stock}}, focus: nume magazin (opțional)}
+    avail = m.stores && Object.keys(m.stores).length ? { title: m.title || "", stores: m.stores } : null;
+    render();
+    showAvail(!m.focus);
+    if (avail && m.focus) {
+      var mine = availPlaces().filter(function (p) { return p.store === m.focus; });
+      if (mine.length) fitAvail(mine); else toast("„" + m.focus + "” nu are adrese pe hartă.", 6000);
+    }
+    if (selected && byId[selected]) showCard(byId[selected]);
+  }
+  else if (m.type === "vector") { if (m.base) useVector(m.base, m.ver || ""); }
+  else if (m.type === "vectorOff") { if (vector) { map.removeLayer(vector); vector = null; } vectorBase = null; useVector.ver = null; setTiles(); }
+  else if (m.type === "mapdl") {
+    // starea hărții detaliate: {state: "offer" | "progress" | "error", text, size, pct}
+    var box = $("mapdl");
+    if (m.state === "hide" || vector) { box.classList.remove("show"); return; }
+    box.classList.add("show");
+    $("mapdlTitle").textContent = m.title || "Harta detaliată nu e descărcată";
+    $("mapdlText").textContent = m.text || "";
+    var prog = m.state === "progress";
+    document.querySelector("#mapdl .bar").style.display = prog ? "block" : "none";
+    $("mapdlBar").style.width = (m.pct || 0) + "%";
+    $("mapdlGo").style.display = prog ? "none" : "";
+    $("mapdlGo").textContent = m.state === "error" ? "Încearcă din nou" : "Descarcă" + (m.size ? " (" + m.size + ")" : "");
+    $("mapdlLater").textContent = prog ? "Oprește" : "Mai târziu";
+  }
 }
 if (host) host.addEventListener("message", function (e) { onMessage(e.data); });
 send({ type: "ready" });

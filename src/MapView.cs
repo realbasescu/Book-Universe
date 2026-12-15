@@ -14,7 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 namespace BookDownloader
 {
     /// <summary>
-    /// Harta (Leaflet + OpenStreetMap) într-un WebView2. Pagina (map.html) și bibliotecile ei sunt incluse în exe și se
+    /// Harta (Leaflet + harta detaliată MapLibre, din datele OpenStreetMap) într-un WebView2. Pagina (map.html) și bibliotecile ei sunt incluse în exe și se
     /// scriu în %LOCALAPPDATA%\BookDownloader\map, servite ca https://map.bookdownloader/. Pagina comunică prin mesaje JSON.
     /// Toate tipurile WebView2 rămân în metodele de mai jos, ca aplicația să pornească și fără DLL-urile lui.
     /// </summary>
@@ -85,7 +85,7 @@ namespace BookDownloader
         {
             string dir = Path.Combine(LocalDir, "map");
             Directory.CreateDirectory(dir);
-            foreach (var name in new[] { "map.html", "leaflet.js", "leaflet.css" })
+            foreach (var name in new[] { "map.html", "leaflet.js", "leaflet.css", "maplibre-gl.js", "maplibre-gl.css", "leaflet-maplibre-gl.js" })
             {
                 var bytes = Bookshops.Resource(name);
                 if (bytes == null) throw new Exception("lipsește resursa " + name);
@@ -143,6 +143,21 @@ namespace BookDownloader
                     }
                     catch { }
                     finally { deferral.Complete(); }
+                };
+                // harta detaliată, citită din arhiva descărcată (VectorMap)
+                c.AddWebResourceRequestedFilter(VectorMap.Base + "/*", CoreWebView2WebResourceContext.All);
+                c.WebResourceRequested += (s, e) =>
+                {
+                    if (!e.Request.Uri.StartsWith(VectorMap.Base + "/", StringComparison.OrdinalIgnoreCase)) return;
+                    try
+                    {
+                        string type;
+                        byte[] b = VectorMap.Serve(e.Request.Uri, out type);
+                        e.Response = b != null
+                            ? env.CreateWebResourceResponse(new MemoryStream(b), 200, "OK", "Content-Type: " + type + "\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache")
+                            : env.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                    }
+                    catch { }
                 };
                 c.NewWindowRequested += (s, e) => { e.Handled = true; External(e.Uri); };
                 c.NavigationStarting += (s, e) =>

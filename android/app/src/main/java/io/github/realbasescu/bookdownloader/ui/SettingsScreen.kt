@@ -61,6 +61,7 @@ import io.github.realbasescu.bookdownloader.Mirrors
 import io.github.realbasescu.bookdownloader.ProviderStats
 import io.github.realbasescu.bookdownloader.Settings
 import io.github.realbasescu.bookdownloader.Updater
+import io.github.realbasescu.bookdownloader.VectorMap
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,6 +108,26 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Fișierele se salvează în " + (if (Build.VERSION.SDK_INT >= 29) "Download/Book Downloader" else "Download/Book Downloader (sau în folderul aplicației dacă nu dai permisiunea de stocare)") + ".",
                 style = MaterialTheme.typography.bodySmall, color = x.muted, modifier = Modifier.padding(top = 6.dp),
             )
+
+            // ---------------------------------------------------------- harta detaliată
+            SectionTitle("Harta detaliată")
+            Group {
+                VectorMap.changed.collectAsState().value
+                val dl by VectorMap.download.collectAsState()
+                val has = VectorMap.installed(ctx)
+                val tag = VectorMap.installedTag(ctx).removePrefix(VectorMap.TAG_PREFIX)
+                Text(
+                    when {
+                        dl.active -> "Se descarcă" + if (dl.total > 0) " (${dl.done * 100 / dl.total}%)…" else "…"
+                        has -> "Descărcată" + (if (tag.isNotEmpty()) ", date din $tag" else "") + " · ocupă " + String.format(java.util.Locale.forLanguageTag("ro-RO"), "%.0f MB", VectorMap.installedSize(ctx) / 1048576.0)
+                        else -> "Nedescărcată. O poți descărca din Librării → Hartă (aproximativ 65 MB)."
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text("Harta din fila Librării: străzile din localitățile cu librării și, în jurul fiecărei librării, clădirile și magazinele. " +
+                     "Generată din datele OpenStreetMap; merge fără internet.", style = MaterialTheme.typography.bodySmall, color = x.muted)
+                if (has && !dl.active) OutlinedButton(onClick = { VectorMap.delete(ctx) }, modifier = Modifier.padding(top = 8.dp)) { Text("Șterge harta") }
+            }
 
             // ---------------------------------------------------------- actualizări
             SectionTitle("Actualizări")

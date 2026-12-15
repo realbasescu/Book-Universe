@@ -78,18 +78,24 @@ namespace BookDownloader
         }
 
         /// <summary>Placa z/x/y: din cache dacă e proaspătă, altfel de la OSM, altfel offline; null dacă nu există deloc.</summary>
+        /// <summary>
+        /// Plăcile se cer serverelor OSM? Nu: OpenStreetMap a blocat aplicația pe serverele lui de plăci (decembrie 2026),
+        /// așa că pagina Hartă folosește harta detaliată descărcată (VectorMap); până atunci, doar plăcile deja salvate.
+        /// </summary>
+        public static bool Online = false;
+
         public static async Task<byte[]> Get(int z, int x, int y)
         {
             string path = PathOf(z, x, y);
             var fi = new FileInfo(path);
             if (fi.Exists && DateTime.UtcNow - fi.LastWriteTimeUtc < Fresh) { var b = ReadFile(path); if (b != null) return b; }
-            if (DateTime.UtcNow >= pauseUntil)
+            if (Online && DateTime.UtcNow >= pauseUntil)
             {
                 byte[] net = await Download(z, x, y).ConfigureAwait(false);
                 if (net != null) { Save(path, net); return net; }
             }
             // serverul n-a trimis placa: harta merge offline cu plăcile salvate
-            lock (sync) { if (!offlineAnnounced) { offlineAnnounced = true; offlineNotice = true; } }
+            if (Online) lock (sync) { if (!offlineAnnounced) { offlineAnnounced = true; offlineNotice = true; } }
             byte[] off = fi.Exists ? ReadFile(path) : null;
             if (off == null) off = FromAncestor(z, x, y);
             if (off == null) off = Composed(z, x, y);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,7 +21,7 @@ namespace BookDownloader
         Panel pageMap;
         NavButton navMap;
         MapView mapView;
-        NeonButton btnMapRefresh;
+        NeonButton btnMapRefresh, btnMapVector;
         List<MapPlace> mapOsm, mapUser;
         List<MapTown> mapTowns;
         string mapLastJson;
@@ -51,11 +52,16 @@ namespace BookDownloader
                 OpenUrl("https://www.google.com/maps/search/anticariat/@" + lat.ToString("0.00000", CultureInfo.InvariantCulture) + "," +
                         lon.ToString("0.00000", CultureInfo.InvariantCulture) + "," + z + "z");
             };
+            btnMapVector = new NeonButton("Descarcă harta detaliată", GMap, ButtonKind.Ghost);
+            btnMapVector.Click += (s, e) => MapVectorButton();
             var tips = new ToolTip();
+            tips.SetToolTip(btnMapVector, "Harta detaliată, generată din OpenStreetMap: străzile din toate localitățile cu librării și, în jurul fiecărei librării, " +
+                                          "clădirile, magazinele și numerele de casă. Se descarcă o singură dată de pe pagina GitHub a aplicației și merge fără internet.");
             tips.SetToolTip(btnMapRefresh, "Descarcă din nou librăriile și anticariatele din OpenStreetMap. Când serverele sunt aglomerate poate dura câteva minute; un nou clic oprește descărcarea.");
             tips.SetToolTip(bAdd, "Adaugă un anticariat sau o librărie care lipsește. Poți face asta și din clic-dreapta pe hartă, exact în locul lui.");
             tips.SetToolTip(bGoogle, "Deschide în browser Google Maps cu anticariatele din orașul afișat pe hartă (cu toată țara pe ecran: din București). Acolo apar și cele care lipsesc din OpenStreetMap.");
-            tools.Controls.AddRange(new Control[] { btnMapRefresh, bAdd, bGoogle });
+            tools.Controls.AddRange(new Control[] { btnMapRefresh, bAdd, bGoogle, btnMapVector });
+            UpdateMapButton();
 
             var frame = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Border, Padding = new Padding(1) };
             mapView = new MapView { Dock = DockStyle.Fill };
@@ -102,6 +108,20 @@ namespace BookDownloader
                     mapView.Post(new Dictionary<string, object> { { "type", "filters" }, { "a", f.Contains("a") }, { "l", f.Contains("l") }, { "site", f.Contains("site") } });
                     mapLastJson = null;
                     SendMapData();
+                    SendVectorState();
+                    if (mapAvail != null) mapView.Post(mapAvail);
+                    break;
+                case "mapDownload":
+                    DownloadVectorMap();
+                    break;
+                case "mapDownloadStop":
+                    if (mapDlCts != null) mapDlCts.Cancel();
+                    break;
+                case "mapLater":
+                    mapDlLater = true;
+                    break;
+                case "availOff":
+                    mapAvail = null;
                     break;
                 case "open":
                     string url = str("url");
@@ -410,6 +430,186 @@ namespace BookDownloader
             SaveMapUser(isNew ? "„" + name + "” a fost adăugat pe hartă." : "„" + name + "” a fost actualizat.");
             var added = mapUser.LastOrDefault(p => p.Name == name);
             if (isNew && added != null) mapView.Post(new Dictionary<string, object> { { "type", "focus" }, { "id", added.Id } });
+        }
+    
+        // ------------------------------------------------------------------ harta detaliată (descărcată la cerere)
+
+        MapRelease mapRelease;            // ultima hartă publicată pe GitHub (aflată o dată pe sesiune)
+        bool mapReleaseChecked, mapDlLater;
+        CancellationTokenSource mapDlCts;
+
+        static string MegaBytes(long bytes)
+        {
+            return (bytes / 1048576.0).ToString(bytes < 10 * 1048576L ? "0.0" : "0", new CultureInfo("ro-RO")) + " MB";
+        }
+
+        static string MapDateOf(string tag)
+        {
+            DateTime d;
+            string t = (tag ?? "").Replace(VectorMap.TagPrefix, "");
+            return DateTime.TryParseExact(t, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)
+                ? d.ToString("d MMMM yyyy", new CultureInfo("ro-RO")) : t;
+        }
+
+        bool MapUpdateAvailable
+        {
+            get { return mapRelease != null && VectorMap.Installed && string.CompareOrdinal(mapRelease.Tag, VectorMap.InstalledTag) > 0; }
+        }
+
+        void UpdateMapButton()
+        {
+            if (btnMapVector == null) return;
+            btnMapVector.Text = mapDlCts != null ? "Oprește descărcarea hărții"
+                              : !VectorMap.Installed ? "Descarcă harta detaliată"
+                              : MapUpdateAvailable ? "Actualizează harta detaliată" : "Harta detaliată";
+            btnMapVector.Fit();
+        }
+
+        /// <summary>Spune paginii dacă are harta detaliată; o dată pe sesiune caută pe GitHub o versiune (mai nouă).</summary>
+        void SendVectorState()
+        {
+            if (VectorMap.Installed) mapView.Post(new Dictionary<string, object> { { "type", "vector" }, { "base", VectorMap.Base }, { "ver", VectorMap.InstalledTag } });
+            CheckMapRelease();
+        }
+
+        async void CheckMapRelease()
+        {
+            if (!mapReleaseChecked)
+            {
+                mapReleaseChecked = true;
+                try { mapRelease = await VectorMap.FindAsync(CancellationToken.None); } catch { mapRelease = null; }
+            }
+            OfferMap();
+        }
+
+        /// <summary>Oferta de pe hartă: descărcarea (prima dată) sau actualizarea hărții detaliate.</summary>
+        void OfferMap()
+        {
+            UpdateMapButton();
+            if (mapDlCts != null || mapView == null) return;
+            bool installed = VectorMap.Installed, newer = MapUpdateAvailable;
+            if ((installed && !newer) || mapDlLater) { mapView.Post(new Dictionary<string, object> { { "type", "mapdl" }, { "state", "hide" } }); return; }
+            var m = new Dictionary<string, object> { { "type", "mapdl" }, { "state", mapRelease == null ? "error" : "offer" } };
+            if (newer)
+            {
+                m["title"] = "E disponibilă o hartă detaliată mai nouă";
+                m["text"] = "Din " + MapDateOf(mapRelease.Tag) + ". Harta de acum rămâne până se termină descărcarea.";
+            }
+            else
+            {
+                m["title"] = "Descarcă harta detaliată";
+                m["text"] = mapRelease == null
+                    ? "Nu o găsesc acum pe pagina GitHub a aplicației (fără internet?)."
+                    : "Străzile din toate localitățile cu librării și, în jurul fiecărei librării, clădirile, magazinele și numerele de casă. " +
+                      "Generată din OpenStreetMap; se descarcă o singură dată și merge fără internet.";
+            }
+            if (mapRelease != null && mapRelease.Size > 0) m["size"] = MegaBytes(mapRelease.Size);
+            mapView.Post(m);
+        }
+
+        void MapVectorButton()
+        {
+            if (mapDlCts != null) { mapDlCts.Cancel(); return; }
+            if (!VectorMap.Installed || MapUpdateAvailable) { mapDlLater = false; DownloadVectorMap(); return; }
+            string info = "Harta detaliată " + (VectorMap.InstalledTag.Length > 0 ? "din " + MapDateOf(VectorMap.InstalledTag) + " " : "") +
+                          "e descărcată și ocupă " + MegaBytes(VectorMap.InstalledSize) + ".\n\nO ștergi de pe calculator? O poți descărca din nou oricând.";
+            if (MessageBox.Show(this, info, "Harta detaliată", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            VectorMap.Delete();
+            mapView.Post(new Dictionary<string, object> { { "type", "vectorOff" } });
+            mapDlLater = false;
+            OfferMap();
+            SetStatus("Harta detaliată a fost ștearsă.");
+        }
+
+        async void DownloadVectorMap()
+        {
+            if (mapDlCts != null) return;
+            var cts = mapDlCts = new CancellationTokenSource();
+            var job = BeginJob("Descarc harta detaliată", navMap, btnMapVector);
+            UpdateMapButton();
+            Action<string, double> progress = (text, pct) => mapView.Post(new Dictionary<string, object>
+                { { "type", "mapdl" }, { "state", "progress" }, { "title", "Descarc harta detaliată…" }, { "text", text }, { "pct", pct } });
+            try
+            {
+                progress("Caut harta pe GitHub…", 0);
+                if (mapRelease == null || !mapReleaseChecked) { mapReleaseChecked = true; mapRelease = await VectorMap.FindAsync(cts.Token); }
+                if (mapRelease == null) throw new Exception("harta nu e publicată (încă) pe pagina GitHub a aplicației.");
+                var r = mapRelease;
+                await VectorMap.DownloadAsync(r, (done, total) => BeginInvokeSafe(() =>
+                {
+                    if (mapDlCts != cts) return;
+                    string t = MegaBytes(done) + (total > 0 ? " din " + MegaBytes(total) : "");
+                    progress(t, total > 0 ? 100.0 * done / total : 0);
+                    RenameJob(job, "Descarc harta detaliată: " + t);
+                }), cts.Token);
+                mapView.Post(new Dictionary<string, object> { { "type", "mapdl" }, { "state", "hide" } });
+                mapView.Post(new Dictionary<string, object> { { "type", "vector" }, { "base", VectorMap.Base }, { "ver", r.Tag } });
+                SetStatus("Harta detaliată a fost descărcată (" + MegaBytes(VectorMap.InstalledSize) + ", date din " + MapDateOf(r.Tag) + ").", Tone.Success);
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("Descărcarea hărții detaliate a fost oprită.");
+                mapDlCts = null;
+                OfferMap();
+            }
+            catch (Exception ex)
+            {
+                string msg = ex is HttpRequestException ? "nu mă pot conecta la GitHub (" + ex.Message + ")" : ex.Message;
+                SetStatus("Harta detaliată nu s-a descărcat: " + msg, Tone.Error);
+                mapView.Post(new Dictionary<string, object> { { "type", "mapdl" }, { "state", "error" }, { "title", "Harta detaliată nu s-a descărcat" }, { "text", msg } });
+            }
+            finally
+            {
+                if (mapDlCts == cts) mapDlCts = null;
+                EndJob(job);
+                cts.Dispose();
+                UpdateMapButton();
+            }
+        }
+
+        // ------------------------------------------------------------------ cartea de la Disponibilitate, pe hartă
+
+        Dictionary<string, object> mapAvail;   // ultimul mesaj „avail”, retrimis când harta e gata
+
+        /// <summary>
+        /// Magazinele în care s-a găsit cartea (în stoc sau cu stoc nespecificat), pentru hartă: locurile lor apar cu verde.
+        /// focus: magazinul ales (harta se duce la locurile lui), sau null.
+        /// </summary>
+        void SendAvailToMap(string focus, bool show)
+        {
+            var stores = new Dictionary<string, object>();
+            foreach (ListViewItem it in lvStores.Items)
+            {
+                var r = RowResult(it);
+                if (r == null || !(r.Available || r.StockUnknown)) continue;
+                var b = r.Best;
+                stores[r.Store.Name] = new Dictionary<string, object>
+                {
+                    { "title", b != null ? b.Title : "" }, { "price", b != null ? b.Price : "" }, { "url", b != null ? b.Url : "" }, { "stock", r.Available }
+                };
+            }
+            mapAvail = new Dictionary<string, object> { { "type", "avail" }, { "title", lastStoreQuery.Text.Length > 0 ? lastStoreQuery.Describe() : storeQuery }, { "stores", stores } };
+            if (focus != null) mapAvail["focus"] = focus;
+            if (mapView != null && (show || mapView.Ready)) mapView.Post(mapAvail);
+            if (show) ShowPage(pageMap, navMap);
+            mapAvail.Remove("focus");
+        }
+
+        /// <summary>„Vezi pe hartă”: magazinele selectate (sau toate cele cu cartea) pe hartă.</summary>
+        void ShowStoresOnMap()
+        {
+            var shops = MapShopsByStore();
+            var sel = SelectedStoreResults().FirstOrDefault(r => r.Available || r.StockUnknown);
+            var any = lvStores.Items.Cast<ListViewItem>().Select(RowResult).Where(r => r != null && (r.Available || r.StockUnknown)).ToList();
+            if (any.Count == 0) { SetStatus("Cartea nu a fost găsită încă în niciun magazin: nu am ce arăta pe hartă.", Tone.Warning); return; }
+            if (!any.Any(r => shops.ContainsKey(r.Store.Name)))
+            {
+                SetStatus("Niciunul dintre magazinele în care e cartea nu are adrese pe hartă (sunt doar online).", Tone.Warning);
+                return;
+            }
+            if (sel != null && !shops.ContainsKey(sel.Store.Name))
+                SetStatus("„" + sel.Store.Name + "” nu are adrese pe hartă; arăt celelalte magazine cu cartea.", Tone.Info);
+            SendAvailToMap(sel != null && shops.ContainsKey(sel.Store.Name) ? sel.Store.Name : null, true);
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Search
@@ -85,7 +86,13 @@ fun ShopsScreen(vm: AppViewModel) {
                 }
             }
         }
-        Box(Modifier.weight(1f)) { if (seg == 0) StoresScreen(vm) else MapScreen() }
+        Box(Modifier.weight(1f)) {
+            if (seg == 0) StoresScreen(vm) { focusStore ->
+                // „Vezi pe hartă”: locurile magazinelor cu cartea apar cu verde (focus = doar magazinul ales)
+                MapAvail.set(vm.storeResults, vm.lastStoreQuery?.describe() ?: "", focusStore)
+                seg = 1
+            } else MapScreen()
+        }
     }
 }
 
@@ -93,7 +100,7 @@ private val KINDS = listOf("Tipărită și electronică" to 0, "Doar tipărită"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StoresScreen(vm: AppViewModel) {
+fun StoresScreen(vm: AppViewModel, onShowMap: (String?) -> Unit) {
     Settings.version.collectAsState().value
     val ctx = LocalContext.current
     val x = LocalExtra.current
@@ -145,8 +152,13 @@ fun StoresScreen(vm: AppViewModel) {
                     if (check > 0) Tag("$check de verificat în browser", x.warning)
                     if (none > 0) Tag("$none nu au", x.muted)
                 }
-                TextButton(onClick = { Files.openUrl(ctx, "https://www.google.com/search?q=" + Http.enc(q.text + " carte")) }, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Caută și pe Google")
+                Row {
+                    TextButton(onClick = { Files.openUrl(ctx, "https://www.google.com/search?q=" + Http.enc(q.text + " carte")) }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Caută și pe Google")
+                    }
+                    if (shown.any { MapAvail.mappable(it) }) TextButton(onClick = { onShowMap(null) }) {
+                        Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Vezi pe hartă")
+                    }
                 }
             }
             if (shown.isEmpty()) {
@@ -165,7 +177,9 @@ fun StoresScreen(vm: AppViewModel) {
         }
     }
     if (filters) StoreFiltersSheet { filters = false }
-    detail?.let { r -> StoreHitsSheet(r, q?.text ?: "") { detail = null } }
+    detail?.let { r ->
+        StoreHitsSheet(r, q?.text ?: "", onMap = if (MapAvail.mappable(r)) ({ detail = null; onShowMap(r.store.name) }) else null) { detail = null }
+    }
 }
 
 @Composable
@@ -212,7 +226,7 @@ private fun StoreCard(r: StoreResult, onOpen: () -> Unit, onBrowser: () -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StoreHitsSheet(r: StoreResult, query: String, onDismiss: () -> Unit) {
+private fun StoreHitsSheet(r: StoreResult, query: String, onMap: (() -> Unit)?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val x = LocalExtra.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -234,6 +248,9 @@ private fun StoreHitsSheet(r: StoreResult, query: String, onDismiss: () -> Unit)
                 }
             Button(onClick = { Files.openUrl(ctx, r.searchUrl ?: r.openUrl(query)) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Icon(Icons.Outlined.OpenInBrowser, null); Spacer(Modifier.width(8.dp)); Text("Căutarea în magazin")
+            }
+            if (onMap != null) OutlinedButton(onClick = onMap, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Icon(Icons.Outlined.Map, null); Spacer(Modifier.width(8.dp)); Text("Vezi pe hartă unde se află")
             }
         }
     }

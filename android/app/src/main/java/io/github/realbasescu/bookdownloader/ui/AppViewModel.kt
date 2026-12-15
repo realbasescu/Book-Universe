@@ -437,6 +437,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val found = storeResults.count { it.status == StoreStatus.FOUND }
+                MapAvail.set(storeResults, sq.describe(), null)   // harta: cu verde, locurile magazinelor cu cartea
                 storeStatus = "Gata în ${(System.currentTimeMillis() - started) / 1000} s · $found din ${stores.size} magazine au " + sq.describe()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 storeStatus = "Căutarea a eșuat: ${e.message}"

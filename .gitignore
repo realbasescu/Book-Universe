@@ -1,3 +1,7 @@
 # rezultatele build-ului (installerele se publică pe GitHub Releases, nu în repo)
 dist/
 *.part
+
+# hărțile vectoriale: datele descărcate și plăcile generate (se refac cu tools/map)
+tools/map/work/
+__pycache__/

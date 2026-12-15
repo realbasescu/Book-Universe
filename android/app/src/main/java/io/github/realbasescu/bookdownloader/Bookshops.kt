@@ -63,6 +63,18 @@ object Bookshops {
         return sqrt(dLat * dLat + dLon * dLon)
     }
 
+    private val generic = Regex("\\b(librari[ai]|librariile|libraria|anticariat(ul)?|editura|carti?|online|ro)\\b|\\([^)]*\\)|[^\\p{L}\\p{N} ]", RegexOption.IGNORE_CASE)
+
+    /** Cuvântul distinctiv al numelui unui magazin („Librăriile Humanitas” → „humanitas”), ca în versiunea Windows. */
+    private fun storeKey(s: Store): String {
+        val n = generic.replace(TextMatch.fold(s.name), " ").replace(Regex("\\s+"), " ").trim()
+        return if (n.length >= 3 && n !in setOf("all", "rao", "art", "trei")) n else ""
+    }
+
+    private fun siteOf(s: Store): String = runCatching {
+        val u = java.net.URI(s.build("x")); u.scheme + "://" + u.host + "/"
+    }.getOrDefault("")
+
     private fun wordIn(text: String, w: String) = Regex("(^|[^a-z0-9])" + Regex.escape(w) + "($|[^a-z0-9])").containsMatchIn(text)
 
     /** Mesajul „data” pentru pagina hărții (locuri + orașe), construit din instantaneul OpenStreetMap. */
@@ -126,6 +138,21 @@ object Bookshops {
                 break
             }
             places.put(p)
+        }
+        // lanțurile de librării din lista de la Disponibilitate (Cărturești, Humanitas…): magazinul (pentru „cartea e aici”) și site-ul
+        for (s in StoreCatalog.all) {
+            if (s.kind == "browser" || (s.category != StoreCatalog.ANT_RO && s.category != StoreCatalog.LIB_RO)) continue
+            val key = storeKey(s)
+            if (key.isEmpty()) continue
+            val cities = s.cities.map { TextMatch.fold(it) }
+            for (i in 0 until places.length()) {
+                val p = places.getJSONObject(i)
+                if (p.optString("store").isNotEmpty() || !wordIn(TextMatch.fold(p.optString("n")), key)) continue
+                if (cities.isNotEmpty() && TextMatch.fold(p.optString("city")) !in cities) continue
+                p.put("store", s.name)
+                if (p.optString("web").isEmpty()) p.put("web", siteOf(s))
+                if (s.category == StoreCatalog.ANT_RO) p.put("k", "a")
+            }
         }
         val ts = JSONArray().apply { towns.forEach { put(it) } }
         var date = ""

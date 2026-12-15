@@ -1,0 +1,322 @@
+# Harta vectorială a aplicației (Planetiler, schema personalizată), generată local din datele OpenStreetMap.
+# Trei trepte de detaliu (build.py păstrează plăcile fiecărei trepte doar unde trebuie):
+#   zoom 0-11   toată țara: drumuri mari, ape, localități
+#   zoom 12-13  localitățile cu librării: toate străzile cu nume, parcuri, păduri, cimitire, căi ferate
+#   zoom 14     ~1 km în jurul fiecărei librării: în plus clădiri, numere de casă, magazine și obiective,
+#               poteci, drumuri de serviciu, pârâuri, poduri și tuneluri
+# Harta le mărește singură până la zoom 19.
+#
+# Marea: nu e în datele unei țări (e doar o linie de coastă). O desenăm din limite: fundalul hărții e „străinătate”,
+# România (cu marea teritorială) e colorată ca apă, iar județele (care se opresc la țărm) peste ea ca uscat.
+schema_name: BookDownloader
+schema_description: Harta librăriilor și anticariatelor
+attribution: <a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>
+args:
+  osm_path:
+    description: Fișierul .osm.pbf
+    default: work/romania-latest.osm.pbf
+sources:
+  osm:
+    type: osm
+    local_path: '${ args.osm_path }'
+
+definitions:
+  name: &name
+    key: name
+
+layers:
+
+# ---------------------------------------------------------------- uscat și mare
+
+- id: country
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 0
+    min_size: 0
+    include_when:
+      __all__:
+      - boundary: administrative
+      - admin_level: '2'
+      - ISO3166-1: RO
+
+- id: land
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 0
+    min_size: 0
+    include_when:
+      __all__:
+      - boundary: administrative
+      - admin_level: '4'
+      - ISO3166-2: 'RO-%'
+
+# ---------------------------------------------------------------- ape
+
+- id: water
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 6
+    include_when:
+      natural: water
+      waterway: [ riverbank, dock, canal ]
+      landuse: [ reservoir, basin ]
+    attributes:
+    - key: kind
+      type: match_value
+  tile_post_process:
+    merge_polygons:
+      min_area: 0
+
+- id: waterway
+  features:
+  - source: osm
+    geometry: line
+    min_zoom:
+      default_value: 11
+      overrides:
+        8:
+          waterway: river
+        14:
+          waterway: [ stream, ditch ]
+    include_when:
+      waterway: [ river, canal, stream, ditch ]
+    attributes:
+    - key: kind
+      type: match_value
+    - key: name
+      min_zoom: 11
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0
+      tolerance: -1
+      buffer: -1
+
+# ---------------------------------------------------------------- verdeață
+
+- id: landuse
+  features:
+  - source: osm
+    geometry: polygon
+    min_size: 3
+    min_zoom:
+      default_value: 13
+      overrides:
+        12:
+          landuse: forest
+          natural: wood
+    include_when:
+      landuse: [ forest, cemetery ]
+      natural: wood
+      leisure: [ park, garden ]
+    attributes:
+    - key: kind
+      type: match_value
+    - key: name
+      min_zoom: 14
+      include_when:
+        leisure: park
+  tile_post_process:
+    merge_polygons:
+      min_area: 0
+
+# ---------------------------------------------------------------- căi ferate și drumuri
+
+- id: railway
+  features:
+  - source: osm
+    geometry: line
+    min_zoom:
+      default_value: 12
+      overrides:
+        8:
+          railway: rail
+    include_when:
+      __all__:
+      - railway: [ rail, tram, subway, light_rail ]
+      - service: ''
+    attributes:
+    - key: kind
+      type: match_value
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0
+      tolerance: -1
+      buffer: -1
+
+- id: roads
+  features:
+  - source: osm
+    geometry: line
+    min_size: 0
+    min_zoom:
+      default_value: 13
+      overrides:
+        5:
+          highway: motorway
+        6:
+          highway: trunk
+        8:
+          highway: primary
+        9:
+          highway: secondary
+        11:
+          highway: tertiary
+        12:
+          highway: [ motorway_link, trunk_link, primary_link ]
+        14:
+          highway: [ service, footway, path, steps, cycleway, track, bridleway ]
+    include_when:
+      highway:
+      - motorway
+      - motorway_link
+      - trunk
+      - trunk_link
+      - primary
+      - primary_link
+      - secondary
+      - secondary_link
+      - tertiary
+      - tertiary_link
+      - unclassified
+      - residential
+      - living_street
+      - pedestrian
+      - service
+      - footway
+      - path
+      - steps
+      - cycleway
+      - track
+      - bridleway
+    attributes:
+    - key: kind
+      value: '${ match_value.replace("_link", "") }'
+    - key: name
+      min_zoom: 12
+    - key: ref
+      min_zoom: 8
+      include_when:
+        highway: [ motorway, trunk, primary ]
+    - key: bridge
+      min_zoom: 14
+      value: 1
+      include_when:
+        bridge: __any__
+    - key: tunnel
+      min_zoom: 14
+      value: 1
+      include_when:
+        tunnel: __any__
+  tile_post_process:
+    merge_line_strings:
+      min_length: 0
+      tolerance: -1
+      buffer: -1
+
+# piețele și zonele pietonale mari (Piața Unirii, Piața Sfatului…)
+- id: squares
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 13
+    include_when:
+      __all__:
+      - highway: pedestrian
+      - area: 'yes'
+    attributes:
+    - *name
+
+# ---------------------------------------------------------------- doar în jurul librăriilor (zoom 14)
+
+- id: buildings
+  features:
+  - source: osm
+    geometry: polygon
+    min_zoom: 14
+    min_size: 0
+    include_when:
+      building: __any__
+    exclude_when:
+      building: 'no'
+
+- id: housenumbers
+  features:
+  - source: osm
+    geometry: point
+    min_zoom: 14
+    include_when:
+      addr:housenumber: __any__
+    attributes:
+    - key: n
+      tag_value: addr:housenumber
+  - source: osm
+    geometry: polygon_centroid
+    min_zoom: 14
+    include_when:
+      addr:housenumber: __any__
+    attributes:
+    - key: n
+      tag_value: addr:housenumber
+
+# magazinele, localurile, instituțiile și obiectivele cu nume
+- id: pois
+  features:
+  - source: osm
+    geometry: point
+    min_zoom: 14
+    include_when: &poi
+      amenity: __any__
+      shop: __any__
+      tourism: __any__
+      historic: __any__
+      leisure: [ park, garden, stadium, sports_centre, swimming_pool ]
+      office: __any__
+      craft: __any__
+      railway: [ station, halt, tram_stop ]
+      highway: bus_stop
+    exclude_when: &poi_x
+      name: ''
+      amenity: [ parking_space, bench, waste_basket, vending_machine, parking_entrance ]
+    attributes: &poi_attrs
+    - key: class
+      type: match_key
+    - key: kind
+      type: match_value
+    - *name
+  - source: osm
+    geometry: polygon_point_on_surface
+    min_zoom: 14
+    include_when: *poi
+    exclude_when: *poi_x
+    attributes: *poi_attrs
+
+# ---------------------------------------------------------------- nume
+
+- id: places
+  features:
+  - source: osm
+    geometry: point
+    include_when:
+      place: [ city, town, village, suburb, quarter, neighbourhood ]
+    exclude_when:
+      name: ''
+    min_zoom:
+      default_value: 13
+      overrides:
+        4:
+          place: city
+        7:
+          place: town
+        10:
+          place: village
+        12:
+          place: [ suburb, quarter ]
+    attributes:
+    - key: kind
+      type: match_value
+    - *name
+    - key: population
+      type: integer

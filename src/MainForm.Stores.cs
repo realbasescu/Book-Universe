@@ -154,7 +154,12 @@ namespace BookDownloader
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             var resBar = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
             lblStoresSummary = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, BackColor = Theme.Surface, AutoEllipsis = true };
+            var bOnMap = new NeonButton("Vezi pe hartă", GMap, ButtonKind.Ghost) { Dock = DockStyle.Right, Margin = new Padding(0) };
+            bOnMap.Click += (s, e) => ShowStoresOnMap();
+            new ToolTip().SetToolTip(bOnMap, "Arată pe hartă, cu verde, librăriile și anticariatele în care s-a găsit cartea (cu rândul selectat: doar acel magazin).");
+            resBar.Height = S(40);
             resBar.Controls.Add(lblStoresSummary);
+            resBar.Controls.Add(bOnMap);
             lvStores = new DarkListView { FillColumn = 5 };
             foreach (var c in new object[] { "Magazin", 170, "Oraș", 110, "Categorie", 140, "Stare", 150, "Ediție", 100, "Rezultat", 280, "Preț", 100, "Potriviri", 76 })
                 if (c is string) lvStores.Columns.Add((string)c); else lvStores.Columns[lvStores.Columns.Count - 1].Width = S((int)c);
@@ -184,6 +189,7 @@ namespace BookDownloader
                 new object[] { "Deschide rezultatul găsit", (Action)(() => OpenSelectedStore(false)) },
                 new object[] { "Deschide pagina de căutare a magazinului", (Action)(() => OpenSelectedStore(true)) },
                 new object[] { "Arată toate potrivirile", (Action)ShowStoreHits },
+                new object[] { "Vezi pe hartă unde se află", (Action)ShowStoresOnMap },
                 null,
                 new object[] { "Orașul și adresa magazinului…", (Action)SetSelectedStoreCity },
                 null,
@@ -560,6 +566,7 @@ namespace BookDownloader
                     }
                     storeSortCol = 3; storeSortAsc = false;
                     SortStores(3);
+                    SendAvailToMap(null, false);   // harta: cu verde, locurile magazinelor cu cartea
                     UpdateStoreSummary(stores.Count, done, sw, true);
                     int avail = lvStores.Items.Cast<ListViewItem>().Count(i => { var r = RowResult(i); return r != null && r.Available; });
                     int unknownN = lvStores.Items.Cast<ListViewItem>().Count(i => { var r = RowResult(i); return r != null && r.StockUnknown; });

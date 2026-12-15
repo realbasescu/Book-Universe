@@ -4,13 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
-import android.util.LruCache
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -33,20 +27,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.realbasescu.bookdownloader.Bookshops
 import io.github.realbasescu.bookdownloader.Files
 import io.github.realbasescu.bookdownloader.Settings
+import io.github.realbasescu.bookdownloader.StoreCatalog
+import io.github.realbasescu.bookdownloader.StoreResult
+import io.github.realbasescu.bookdownloader.VectorMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import io.github.realbasescu.bookdownloader.BuildConfig
-import okhttp3.Cache
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /** Datele hărții (anticariate și librării din OpenStreetMap), pregătite o singură dată. */
 private object MapData {
@@ -57,141 +46,29 @@ private object MapData {
 private const val ORIGIN = "https://appassets.androidplatform.net/"
 
 /**
- * Plăcile hărții le cere aplicația, nu WebView-ul (OpenStreetMap cere ca aplicația să se prezinte prin User-Agent
- * și să păstreze plăcile în cache). Dacă serverele OSM nu răspund sau trimit imaginea „Access blocked”, harta
- * merge offline, cu plăcile salvate de aplicația pentru Windows (assets/map/tiles); unde nu există placa exactă,
- * se mărește o porțiune din placa de la un zoom mai mic (mai neclară, dar harta rămâne lizibilă).
+ * Harta de fundal: doar harta detaliată descărcată la cerere (VectorMap), servită din arhivă la ORIGIN/map/harta/….
+ * Plăcile de pe tile.openstreetmap.org nu se mai cer: serverele OpenStreetMap au blocat aplicația (și nu încercăm să ocolim blocarea).
  */
-private object TileProxy {
-    private const val TAG = "MapTiles"
-    // imaginile „Access blocked” cunoscute (403 / 418)
-    private val blockedMd5 = setOf("8e8d1ff492c2bdae445a83ccdb8e449f", "3639655accb2d683226aef3023f7496f")
-    private val tileRx = Regex("^https://tile\\.openstreetmap\\.org/(\\d+)/(\\d+)/(\\d+)\\.png")
-    /** Cât timp nu mai întrebăm serverele OSM după un refuz (să nu le încărcăm degeaba). */
-    @Volatile private var pauseUntil = 0L
-    @Volatile private var client: OkHttpClient? = null
-    /** Se apelează o dată pe sesiune, când harta trece pe plăcile salvate. */
-    @Volatile var onOffline: (() -> Unit)? = null
-    @Volatile private var announced = false
-    private val ancestors = object : LruCache<String, Bitmap>(12) {}
+private const val HARTA = "map/harta/"
 
-    private fun client(ctx: Context): OkHttpClient = client ?: synchronized(this) {
-        client ?: OkHttpClient.Builder()
-            .cache(Cache(File(ctx.cacheDir, "tiles"), 80L * 1024 * 1024))
-            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
-            .build().also { client = it }
-    }
+/** Cartea căutată la Disponibilitate, pentru hartă (magazinele în care e, cu verde). Se trimite paginii când e gata. */
+object MapAvail {
+    @Volatile var message: JSONObject? = null
 
-    fun isTile(url: String) = url.startsWith("https://tile.openstreetmap.org/")
-
-    fun fetch(ctx: Context, url: String): WebResourceResponse {
-        val m = tileRx.find(url) ?: return missing()
-        val (z, x, y) = m.destructured.toList().map { it.toInt() }
-        if (System.currentTimeMillis() >= pauseUntil) network(ctx, url)?.let { return png(it) }
-        // serverul n-a trimis placa: harta merge offline cu plăcile salvate
-        offlineUsed()
-        offline(ctx, z, x, y)?.let { return png(it) }
-        return missing()
-    }
-
-    private fun network(ctx: Context, url: String): ByteArray? = try {
-        client(ctx).newCall(
-            Request.Builder().url(url)
-                .header("User-Agent", "BookDownloader-Android/${BuildConfig.VERSION_NAME} (+https://github.com/${io.github.realbasescu.bookdownloader.Updater.REPO})")
-                .build()
-        ).execute().use { r ->
-            val bytes = if (r.isSuccessful) r.body?.bytes() else null
-            if (BuildConfig.DEBUG) Log.d(TAG, "${r.code} ${if (r.cacheResponse != null) "cache" else "net"} $url")
-            when {
-                bytes == null -> { if (r.code == 403 || r.code == 418 || r.code == 429 || r.code >= 500) refused(ctx, url); null }
-                isBlockedImage(bytes) -> { refused(ctx, url); null }
-                else -> bytes
-            }
+    /** Mesajul „avail”: magazinele cu cartea (în stoc sau cu stoc necunoscut); focus = magazinul ales, sau null. */
+    fun set(results: List<StoreResult>, title: String, focus: String?) {
+        val stores = JSONObject()
+        for (r in results) {
+            if (!(r.available || r.stockUnknown)) continue
+            val b = r.best
+            stores.put(r.store.name, JSONObject().put("title", b?.title ?: "").put("price", b?.price ?: "").put("url", b?.url ?: "").put("stock", r.available))
         }
-    } catch (e: Exception) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "error $url: $e")
-        null
+        message = JSONObject().put("type", "avail").put("title", title).put("stores", stores).also { if (focus != null) it.put("focus", focus) }
     }
 
-    /** OSM a refuzat: pauză 15 minute și scoatem imaginea de refuz din cache, ca harta să-și revină când revin serverele. */
-    private fun refused(ctx: Context, url: String) {
-        pauseUntil = System.currentTimeMillis() + 15 * 60_000L
-        runCatching { client(ctx).cache?.urls()?.let { it.forEach { u -> if (u == url) it.remove() } } }
-    }
-
-    /** Imaginea „Access blocked”: după hash sau după dunga galben-neagră din stânga (verificat: 0 potriviri false pe 1202 plăci reale). */
-    private fun isBlockedImage(b: ByteArray): Boolean {
-        val md5 = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
-        if (md5 in blockedMd5) return true
-        if (b.size !in 5_000..9_000) return false
-        val bmp = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return false
-        var yellow = 0; var black = 0
-        for (yy in 0 until bmp.height step 2) {
-            val c = bmp.getPixel(13, yy)   // dunga galben-neagră e între x = 8 și 19
-            val r = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val bl = c and 0xff
-            if (r > 200 && g > 170 && bl < 80) yellow++ else if (r < 50 && g < 50 && bl < 50) black++
-        }
-        bmp.recycle()
-        return yellow > 20 && black > 20
-    }
-
-    private fun asset(ctx: Context, z: Int, x: Int, y: Int): ByteArray? =
-        runCatching { ctx.assets.open("map/tiles/$z/$x/$y.png").use { it.readBytes() } }.getOrNull()
-
-    private val made = object : LruCache<String, ByteArray>(96) {}
-
-    private fun offline(ctx: Context, z: Int, x: Int, y: Int): ByteArray? {
-        asset(ctx, z, x, y)?.let { return it }
-        made.get("$z/$x/$y")?.let { return it }
-        // zoom mai mic decât plăcile salvate (vederea de ansamblu): placa se compune din cele 4 (16, 64) de dedesubt
-        fromChildren(ctx, z, x, y, 1)?.let { bmp ->
-            val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            bmp.recycle()
-            return out.toByteArray().also { made.put("$z/$x/$y", it) }
-        }
-        for (k in 1..6) {
-            val az = z - k
-            if (az < 0) break
-            val ax = x shr k; val ay = y shr k
-            val key = "$az/$ax/$ay"
-            val src = ancestors.get(key) ?: asset(ctx, az, ax, ay)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.also { ancestors.put(key, it) } ?: continue
-            val size = src.width shr k
-            if (size < 4) return null
-            val part = Bitmap.createBitmap(src, (x - (ax shl k)) * size, (y - (ay shl k)) * size, size, size)
-            val big = Bitmap.createScaledBitmap(part, 256, 256, true)
-            val out = ByteArrayOutputStream()
-            big.compress(Bitmap.CompressFormat.PNG, 100, out)
-            if (part !== src) part.recycle()
-            big.recycle()
-            return out.toByteArray()
-        }
-        return null
-    }
-
-    private fun fromChildren(ctx: Context, z: Int, x: Int, y: Int, depth: Int): Bitmap? {
-        if (depth > 3 || z >= 19) return null
-        var out: Bitmap? = null
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        for (dx in 0..1) for (dy in 0..1) {
-            val cx = 2 * x + dx; val cy = 2 * y + dy
-            val child = asset(ctx, z + 1, cx, cy)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                ?: fromChildren(ctx, z + 1, cx, cy, depth + 1) ?: continue
-            if (out == null) out = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
-            Canvas(out).drawBitmap(child, null, Rect(dx * 128, dy * 128, dx * 128 + 128, dy * 128 + 128), paint)
-            child.recycle()
-        }
-        return out
-    }
-
-    private fun offlineUsed() {
-        if (announced) return
-        announced = true
-        onOffline?.invoke()
-    }
-
-    private fun png(b: ByteArray) = WebResourceResponse("image/png", null, 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(b))
-    private fun missing() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null)
+    /** Pe hartă pot apărea doar magazinele din România cu locuri fizice (anticariatele și librăriile). */
+    fun mappable(r: StoreResult) = (r.available || r.stockUnknown) &&
+        (r.store.category == StoreCatalog.ANT_RO || r.store.category == StoreCatalog.LIB_RO)
 }
 
 /** Puntea dintre pagina hărții și aplicație („window.AndroidMap.post(json)”). */
@@ -218,8 +95,14 @@ private class MapBridge(private val ctx: Context, private val web: () -> WebView
                     send(JSONObject().put("type", "busy").put("text", "").toString())
                     if (data != null) send(data)
                     else send(JSONObject().put("type", "toast").put("text", "Nu am putut citi datele hărții.").toString())
+                    MapAvail.message?.let { a -> send(a.toString()); a.remove("focus") }
+                    sendVector()
                 }
             }
+            "mapDownload" -> { VectorMap.later = false; VectorMap.start(ctx) }
+            "mapDownloadStop" -> VectorMap.stop()
+            "mapLater" -> VectorMap.later = true
+            "availOff" -> MapAvail.message = null
             "open" -> main.post { Files.openUrl(ctx, m.optString("url")) }
             "view" -> Settings.mapView = JSONObject().put("lat", m.optDouble("lat")).put("lon", m.optDouble("lon")).put("zoom", m.optInt("zoom")).toString()
             "filters" -> Settings.mapFilters = buildList {
@@ -227,6 +110,60 @@ private class MapBridge(private val ctx: Context, private val web: () -> WebView
             }.joinToString(",")
             "copy" -> main.post {
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Coordonate", m.optString("text")))
+            }
+        }
+    }
+
+    private fun mb(b: Long) = String.format(java.util.Locale.forLanguageTag("ro-RO"), if (b < 10L * 1048576) "%.1f MB" else "%.0f MB", b / 1048576.0)
+
+    private fun dateOf(tag: String): String {
+        val t = tag.removePrefix(VectorMap.TAG_PREFIX)
+        return runCatching {
+            java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.forLanguageTag("ro-RO")).format(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(t)!!)
+        }.getOrDefault(t)
+    }
+
+    private fun vector(tag: String) = JSONObject().put("type", "vector").put("base", ORIGIN + HARTA.trimEnd('/')).put("ver", tag).toString()
+    private fun mapdl(state: String) = JSONObject().put("type", "mapdl").put("state", state)
+
+    /** Harta detaliată, dacă e descărcată; altfel (sau dacă e una mai nouă) oferta de descărcare. */
+    private suspend fun sendVector() {
+        if (VectorMap.installed(ctx)) send(vector(VectorMap.installedTag(ctx)))
+        if (!VectorMap.releaseChecked) runCatching { VectorMap.find() }
+        offer()
+    }
+
+    private fun offer() {
+        if (VectorMap.download.value.active) return
+        val installed = VectorMap.installed(ctx); val newer = VectorMap.updateAvailable(ctx)
+        if ((installed && !newer) || VectorMap.later) { send(mapdl("hide").toString()); return }
+        val r = VectorMap.release
+        val m = mapdl(if (r == null) "error" else "offer")
+        if (newer && r != null) {
+            m.put("title", "E disponibilă o hartă detaliată mai nouă").put("text", "Din " + dateOf(r.tag) + ". Harta de acum rămâne până se termină descărcarea.")
+        } else {
+            m.put("title", "Descarcă harta detaliată").put("text", if (r == null) "Nu o găsesc acum pe pagina GitHub a aplicației (fără internet?)."
+                else "Străzile din toate localitățile cu librării și, în jurul fiecărei librării, clădirile, magazinele și numerele de casă. " +
+                     "Se descarcă o singură dată și merge fără internet; o poți șterge din Setări.")
+        }
+        if (r != null && r.size > 0) m.put("size", mb(r.size))
+        send(m.toString())
+    }
+
+    /** Progresul descărcării (pornită de pe hartă; continuă și dacă pleci de pe pagină). */
+    private val watch = io.launch {
+        var wasActive = false
+        VectorMap.download.collect { d ->
+            when {
+                d.active -> {
+                    wasActive = true
+                    val t = if (d.done == 0L) "Caut harta pe GitHub…" else mb(d.done) + if (d.total > 0) " din " + mb(d.total) else ""
+                    send(mapdl("progress").put("title", "Descarc harta detaliată…").put("text", t).put("pct", if (d.total > 0) 100.0 * d.done / d.total else 0.0).toString())
+                }
+                !wasActive -> {}
+                d.finished != null -> { wasActive = false; send(mapdl("hide").toString()); send(vector(d.finished)) }
+                d.error != null -> { wasActive = false; send(mapdl("error").put("title", "Harta detaliată nu s-a descărcat").put("text", d.error).toString()) }
+                else -> { wasActive = false; offer() }
             }
         }
     }
@@ -245,13 +182,7 @@ fun MapScreen() {
     val bridge: MapBridge = remember { MapBridge(ctx.applicationContext, { holder[0] }, { paletteRef[0] }) }
 
     LaunchedEffect(palette.key) { bridge.send(palette.mapTheme().toString()) }
-    DisposableEffect(Unit) {
-        TileProxy.onOffline = {
-            bridge.send(JSONObject().put("type", "toast").put("ms", 9000)
-                .put("text", "Serverele OpenStreetMap nu trimit acum harta: folosesc harta salvată în aplicație (offline).").toString())
-        }
-        onDispose { TileProxy.onOffline = null; bridge.close() }
-    }
+    DisposableEffect(Unit) { onDispose { bridge.close() } }
     // în fundal WebView-ul nu mai desenează; la revenire își reia desenarea (altfel harta putea rămâne înghețată)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -278,8 +209,6 @@ fun MapScreen() {
                 settings.allowContentAccess = false
                 settings.setSupportZoom(false)
                 settings.builtInZoomControls = false
-                // OpenStreetMap cere ca aplicațiile să se prezinte
-                settings.userAgentString = settings.userAgentString + " BookDownloader-Android"
                 addJavascriptInterface(bridge, "AndroidMap")
                 webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(m: ConsoleMessage): Boolean {
@@ -291,9 +220,22 @@ fun MapScreen() {
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val url = request.url.toString()
-                        if (TileProxy.isTile(url)) return TileProxy.fetch(view.context.applicationContext, url)
+                        // plăcile OpenStreetMap nu se mai cer (vezi HARTA): răspuns gol, fără nicio cerere în rețea
+                        if (url.startsWith("https://tile.openstreetmap.org/")) return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null)
                         if (!url.startsWith(ORIGIN)) return null
                         val path = url.removePrefix(ORIGIN).substringBefore('?').substringBefore('#')
+                        if (path.startsWith(HARTA)) {
+                            val sub = path.removePrefix(HARTA).let { runCatching { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it) }
+                            val bytes = VectorMap.read(view.context, sub)
+                            val type = if (sub.endsWith(".json")) "application/json" else "application/x-protobuf"
+                            val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-cache")
+                            return when {
+                                bytes != null -> WebResourceResponse(type, null, 200, "OK", headers, ByteArrayInputStream(bytes))
+                                // placă lipsă (în afara zonelor detaliate): goală, ca să se vadă harta mai puțin detaliată de dedesubt
+                                sub.startsWith("tiles/") -> WebResourceResponse(type, null, 200, "OK", headers, ByteArrayInputStream(ByteArray(0)))
+                                else -> WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers, null)
+                            }
+                        }
                         if (!path.startsWith("map/") || path.contains("..")) return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null)
                         val mime = when (path.substringAfterLast('.').lowercase()) {
                             "html" -> "text/html"; "js" -> "application/javascript"; "css" -> "text/css"; "json" -> "application/json"
