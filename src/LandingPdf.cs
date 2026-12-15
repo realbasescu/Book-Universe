@@ -32,11 +32,15 @@ namespace BookDownloader
         static readonly Regex NotArticle = new Regex(@"guide|instruct|template|policy|politic|regulament|licen[cs]e|ethic|etic|author|autori|cover|poster|program|norme|formular", RegexOptions.IgnoreCase);
 
         /// <summary>Linkurile spre PDF găsite pe pagina articolului (cele mai sigure primele); lista e goală dacă nu e niciunul.</summary>
-        public static async Task<List<string>> Find(string url, CancellationToken ct)
+        public static Task<List<string>> Find(string url, CancellationToken ct) { return Find(url, ct, true, 25); }
+
+        /// <param name="render">Paginile făcute în JavaScript se deschid în browserul intern (lent: până la 25 s, puține în paralel);
+        /// verificarea din fundal a listei nu-l folosește, doar descărcarea.</param>
+        public static async Task<List<string>> Find(string url, CancellationToken ct, bool render, int seconds)
         {
             var found = new List<string>();
             if (string.IsNullOrEmpty(url)) return found;
-            var r = await Http.GetText(url, ct, TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+            var r = await Http.GetText(url, ct, TimeSpan.FromSeconds(seconds)).ConfigureAwait(false);
             string page = r.FinalUrl ?? url;
             if (r.Ok && LooksPdf(r)) { found.Add(page); return found; }
             if (r.Ok) found.AddRange(FromHtml(r.Body, page));
@@ -46,7 +50,7 @@ namespace BookDownloader
                 found.AddRange(await DSpace7(page, ct).ConfigureAwait(false));
 
             // pagini făcute în JavaScript sau care cer verificare: browserul intern, dacă e disponibil
-            if (found.Count == 0 && PageRenderer.Enabled && (!r.Ok || Http.IsChallenge(r) || Visible(r.Body).Length < 1500))
+            if (found.Count == 0 && render && PageRenderer.Enabled && (!r.Ok || Http.IsChallenge(r) || Visible(r.Body).Length < 1500))
             {
                 try
                 {

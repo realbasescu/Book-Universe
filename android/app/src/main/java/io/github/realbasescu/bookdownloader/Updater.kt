@@ -55,6 +55,16 @@ object Updater {
     val status: StateFlow<Status> = _status
     fun setStatus(s: Status) { _status.value = s }
 
+    /**
+     * Fereastra de confirmare a instalării, deschisă de activitate (nu din BroadcastReceiver): pe MIUI/HyperOS și pe
+     * alte telefoane, o activitate pornită din receiver e blocată în tăcere („ferestre pop-up din fundal”), iar
+     * actualizarea rămânea la „Confirmă instalarea” fără nicio fereastră.
+     */
+    val confirm = MutableStateFlow<Intent?>(null)
+
+    /** Ultimul APK verificat, pentru instalarea manuală (instalatorul obișnuit al telefonului). */
+    @Volatile var lastApk: File? = null; private set
+
     fun current(): List<Int> = parse(BuildConfig.VERSION_NAME.substringBefore('-')) ?: listOf(0, 0, 0)
 
     private fun parse(v: String): List<Int>? {
@@ -125,6 +135,7 @@ object Updater {
         if (hash != sha) { part.delete(); throw Exception("APK-ul descărcat nu are hash-ul așteptat; nu îl instalez.") }
         val apk = File(dir, "BookDownloader-${info.version}.apk")
         part.renameTo(apk)
+        lastApk = apk
         // același pachet și o versiune mai mare (altfel Android ar refuza cu un mesaj greu de înțeles)
         val pi: PackageInfo? = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)
         if (pi == null || pi.packageName != ctx.packageName) { apk.delete(); throw Exception("Fișierul descărcat nu este o actualizare a acestei aplicații.") }
@@ -138,6 +149,18 @@ object Updater {
 
     fun unknownSourcesIntent(ctx: Context): Intent =
         Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName))
+
+    /**
+     * Instalarea prin instalatorul obișnuit al telefonului (ca la deschiderea APK-ului din Descărcări): merge și pe
+     * telefoanele care refuză sesiunile PackageInstaller ale aplicațiilor.
+     */
+    fun manualInstallIntent(ctx: Context, apk: File): Intent {
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", apk)
+        @Suppress("DEPRECATION")
+        return Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+    }
 
     /** Dă APK-ul instalatorului Android (PackageInstaller). Telefonul cere confirmarea; apoi aplicația repornește actualizată. */
     fun install(ctx: Context, apk: File) {
@@ -161,23 +184,32 @@ object Updater {
 class InstallReceiver : BroadcastReceiver() {
     companion object { const val ACTION = "io.github.realbasescu.bookdownloader.INSTALL_RESULT" }
 
+    /** Actualizarea în curs, ca banda să păstreze butoanele „Încearcă din nou” și „Instalează manual”. */
+    private fun installing(): UpdateInfo? = when (val s = Updater.status.value) {
+        is Updater.Status.Installing -> s.info
+        is Updater.Status.Error -> s.info
+        else -> null
+    }
+
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                if (confirm != null) {
-                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    try { ctx.startActivity(confirm) } catch (e: Exception) { Updater.setStatus(Updater.Status.Error("Nu pot deschide confirmarea instalării: ${e.message}")) }
+                // o deschide activitatea (MainActivity), chiar dacă aplicația era în fundal când a venit cererea
+                if (confirm != null) Updater.confirm.value = confirm
+                else {
+                    val st = Updater.status.value
+                    Updater.setStatus(Updater.Status.Error("Android nu a deschis confirmarea instalării; folosește „Instalează manual”.", (st as? Updater.Status.Installing)?.info))
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.setStatus(Updater.Status.Idle)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> Updater.setStatus(Updater.Status.Error("Instalarea a fost anulată."))
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Updater.setStatus(Updater.Status.Error("Instalarea a fost anulată.", installing()))
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "eroare necunoscută"
                 val hint = if (msg.contains("signature", true) || msg.contains("INCOMPATIBLE", true) || msg.contains("conflict", true))
                     " Versiunea instalată e semnată cu altă cheie: dezinstalează aplicația și instalează APK-ul de pe GitHub." else ""
-                Updater.setStatus(Updater.Status.Error("Instalarea a eșuat: $msg.$hint"))
+                Updater.setStatus(Updater.Status.Error("Instalarea a eșuat: $msg.$hint", installing()))
             }
         }
     }

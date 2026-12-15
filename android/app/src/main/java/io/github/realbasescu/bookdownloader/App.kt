@@ -22,6 +22,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Settings.init(this)
+        PageRenderer.init(this)
         ProviderStats.init(filesDir)
         DownloadManager.init(this)
         Notifications.createChannels(this)

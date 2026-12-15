@@ -408,7 +408,10 @@ object Sources {
 /** Căutarea de cărți în sursele alese, în paralel; rezultatele se amestecă (cele mai relevante din fiecare sursă sus). */
 object BookSearch {
     val ALL_SOURCES = listOf("LibGen", "Memory of the World", "Randombook", "Anna's Archive", "Internet Archive", "Gutenberg", "Open Library", "Wikisource", "Google Books")
-    val DEFAULT_SOURCES = setOf("LibGen", "Memory of the World", "Randombook", "Internet Archive", "Gutenberg", "Open Library")
+    /** Implicit toate sursele, ca pe Windows („toate (9)”). */
+    val DEFAULT_SOURCES = ALL_SOURCES.toSet()
+    /** Setul implicit vechi (până la 1.1.0): cine nu l-a schimbat primește acum toate sursele. */
+    val OLD_DEFAULT_SOURCES = setOf("LibGen", "Memory of the World", "Randombook", "Internet Archive", "Gutenberg", "Open Library")
 
     class Outcome(val books: List<Book>, val errors: List<String>, val counts: Map<String, Int>)
 
@@ -424,7 +427,7 @@ object BookSearch {
             if ("Memory of the World" in sources) add("Memory of the World" to { Sources.searchMotw(q, column) })
             if ("Randombook" in sources) add("Randombook" to { Sources.searchRandombook(q, topics) })
             if ("Anna's Archive" in sources) add("Anna's Archive" to { Sources.searchAnna(q) })
-            if ("Internet Archive" in sources) add("Internet Archive" to { Sources.searchArchive(q, column) })
+            if ("Internet Archive" in sources) add("Internet Archive" to { Sources.searchArchive(q, column, count) })
             if ("Gutenberg" in sources) add("Gutenberg" to { Sources.gutenberg(q, column) })
             if ("Open Library" in sources) add("Open Library" to { Sources.openLibrary(q, column, minOf(count, 40)) })
             if ("Wikisource" in sources && (field == "t" || field == "q")) add("Wikisource" to { wikisourceAll(q, field == "t", wsLangs) })
@@ -437,14 +440,16 @@ object BookSearch {
         jobs.map { (name, f) ->
             async {
                 try {
-                    lists[name] = f().take(if (name == "Gutenberg") count * 2 else count)
-                    onPartial(merge(order.mapNotNull { lists[it] }))
+                    lists[name] = Relevance.rank(f().take(if (name == "Gutenberg") count * 2 else count), q, field)
+                    onPartial(Relevance.rank(Relevance.interleave(order.mapNotNull { lists[it] }), q, field))
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                     errors.add(name + ": " + (e.message ?: "eroare"))
                 }
             }
         }.awaitAll()
-        Outcome(merge(order.mapNotNull { lists[it] }), errors.toList(), lists.mapValues { it.value.size })
+        // ca pe Windows (BookSearch.SearchAll): alternare între surse, apoi doar rezultatele potrivite câmpului căutat,
+        // cele mai potrivite sus; gruparea pe rânduri (Relevance.group) o face pagina
+        Outcome(Relevance.rank(Relevance.interleave(order.mapNotNull { lists[it] }), q, field), errors.toList(), order.filter { lists.containsKey(it) }.associateWith { lists[it]!!.size })
     }
 
     /** Wikisource în limbile alese (cel mult trei), plus engleza; doar operele care au toate cuvintele căutate în titlu. */

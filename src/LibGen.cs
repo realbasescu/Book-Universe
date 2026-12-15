@@ -31,8 +31,13 @@ namespace BookDownloader
         public List<Book> Files;                  // fișierele găsite pentru o fișă din catalog
         public bool StrictWeb;                    // fișier găsit pe web: se acceptă doar formate de carte, cu scanare antivirus
         public int Rank;                          // ordinea relevanței la sursă
+        public List<Book> Variants;               // aceeași carte din mai multe surse (Relevance.Group): toate variantele, cea afișată prima
+        public int Pages = -1;                    // numărul de pagini, când se știe (PDF verificat, catalog)
 
         public string AuthorsText { get { return string.Join(", ", Authors); } }
+
+        /// <summary>O copie a rezultatului, fără variante (pentru lista de variante a unui rând grupat).</summary>
+        public Book Copy() { var c = (Book)MemberwiseClone(); c.Variants = null; return c; }
 
         /// <summary>Id-ul e un MD5 (LibGen, Anna's Archive, Randombook): se pot cere linkuri de la toate oglinzile.</summary>
         public bool HasMd5 { get { return Id != null && Regex.IsMatch(Id, "^[a-f0-9]{32}$"); } }
@@ -56,6 +61,7 @@ namespace BookDownloader
         public const string Borrow = "împrumut online"; // Open Library / archive.org, cere cont
         public const string Catalog = "doar fișă";      // există cartea, fișierul trebuie căutat
         public const string Page = "pagină web";        // pagină găsită pe web, de verificat în browser
+        public const string Preview = "previzualizare"; // doar un fragment (câteva pagini), nu cartea întreagă
     }
 
     public class SearchOutcome
@@ -119,6 +125,11 @@ namespace BookDownloader
         }
 
         static readonly TimeSpan HedgeDelay = TimeSpan.FromSeconds(6);
+        /// <summary>Rândurile unei pagini de rezultate LibGen.</summary>
+        public const int PageSize = 25;
+
+        /// <summary>Toate colecțiile LibGen (non-ficțiune, ficțiune, ficțiune rusă, benzi desenate, reviste): căutarea generală.</summary>
+        public const string AllTopics = "l,f,r,c,m";
 
         public static async Task<SearchOutcome> Search(string query, string columns, string topics, int results,
             CancellationToken ct)
@@ -162,6 +173,19 @@ namespace BookDownloader
                     }
                     all.Cancel();   // oprește cererile rămase
                     outcome.Books = ParseSearchResults(r.Body);
+                    // LibGen trimite 25 de rânduri pe pagină oricât ar cere „res”: pentru 50 sau 100 se cer și paginile următoare
+                    if (outcome.Books.Count >= PageSize && results > PageSize)
+                    {
+                        var more = Enumerable.Range(2, (results + PageSize - 1) / PageSize - 1)
+                            .Select(pg => Http.GetText("https://" + mirror + "/" + path + "&page=" + pg, ct)).ToList();
+                        try { await Task.WhenAll(more).ConfigureAwait(false); } catch { }
+                        var ids = new HashSet<string>(outcome.Books.Select(x => x.Id));
+                        foreach (var t in more)
+                        {
+                            if (t.Status != TaskStatus.RanToCompletion || !t.Result.Ok) continue;
+                            foreach (var b in ParseSearchResults(t.Result.Body)) if (ids.Add(b.Id)) outcome.Books.Add(b);
+                        }
+                    }
                     foreach (var b in outcome.Books) b.Mirror = mirror;
                     outcome.Mirror = mirror;
                     Mirrors.WorkingLibGen = mirror;

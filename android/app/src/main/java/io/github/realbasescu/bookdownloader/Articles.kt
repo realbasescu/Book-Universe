@@ -297,7 +297,8 @@ object ArticleSearch {
                 res.add(a)
             }
             val pdf = if (onlyPdf) res.filter { it.oaUrl != null } else res
-            return if (langs.isEmpty()) pdf else TopicFilter.applyArticles(pdf, variants, langs, mode == 0)
+            // la titlu: toate cuvintele în titlu; la autor: un autor cu numele căutat („Oana Șerban”, nu orice Șerban)
+            return Relevance.rankArticles(if (langs.isEmpty()) pdf else TopicFilter.applyArticles(pdf, variants, langs, mode == 0), q, mode)
         }
         val lock = Any()
         val rows = if (variants.size > 1) 25 else 40
@@ -348,9 +349,9 @@ object LandingPdf {
     private val anyPdf = Regex("href\\s*=\\s*[\"']([^\"'#\\s]+\\.pdf(?:\\?[^\"'#\\s]*)?)[\"']", RegexOption.IGNORE_CASE)
     private val notArticle = Regex("guide|instruct|template|policy|politic|regulament|licen[cs]e|ethic|etic|author|autori|cover|poster|program|norme|formular", RegexOption.IGNORE_CASE)
 
-    suspend fun find(url: String?): List<String> {
+    suspend fun find(url: String?, timeoutMs: Long = 25_000): List<String> {
         if (url.isNullOrEmpty()) return emptyList()
-        val r = Http.getText(url, 25_000)
+        val r = Http.getText(url, timeoutMs)
         val page = r.finalUrl ?: url
         if (r.ok && r.body.startsWith("%PDF")) return listOf(page)
         val found = mutableListOf<String>()

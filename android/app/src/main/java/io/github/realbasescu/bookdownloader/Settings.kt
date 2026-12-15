@@ -47,7 +47,7 @@ object Settings {
 
     /** Sursele bifate în pagina Cărți. */
     var bookSources: Set<String>
-        get() = p.getStringSet("bookSources", null) ?: BookSearch.DEFAULT_SOURCES
+        get() = p.getStringSet("bookSources", null)?.takeIf { it != BookSearch.OLD_DEFAULT_SOURCES } ?: BookSearch.DEFAULT_SOURCES
         set(v) { p.edit().putStringSet("bookSources", v).apply(); changed() }
 
     var articleSources: Set<String>

@@ -12,6 +12,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import io.github.realbasescu.bookdownloader.ui.AppRoot
 import io.github.realbasescu.bookdownloader.ui.AppTheme
 import io.github.realbasescu.bookdownloader.ui.AppViewModel
@@ -43,6 +47,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         vm.onStart()
+        // confirmarea instalării unei actualizări (vezi Updater.confirm)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                Updater.confirm.collect { c ->
+                    if (c == null) return@collect
+                    Updater.confirm.value = null
+                    try { startActivity(c) } catch (e: Exception) {
+                        val st = Updater.status.value
+                        Updater.setStatus(Updater.Status.Error("Nu pot deschide confirmarea instalării (${e.message}); folosește „Instalează manual”.", (st as? Updater.Status.Installing)?.info))
+                    }
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

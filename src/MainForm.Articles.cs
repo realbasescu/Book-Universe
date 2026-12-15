@@ -496,14 +496,16 @@ namespace BookDownloader
                 ct.ThrowIfCancellationRequested();
                 string forms = string.Join("  ·  ", variants.Select(v => v.Text));
                 var jobs = new List<KeyValuePair<string, Func<Task<List<Article>>>>>();
+                // câte rezultate de la fiecare sursă: ca pe Android (40, CORE și DOAJ 30; cu mai multe limbi 25 și 15)
+                int rows = variants.Count > 1 ? 25 : 40;
                 foreach (var v in variants)
                 {
                     var vv = v;
                     string lang = field == 0 && !vv.Original && vv.Lang != "la" ? vv.Lang : null;
-                    if (srcs.Contains("Crossref")) jobs.Add(AJob("Crossref", () => Discovery.CrossrefArticles(vv.Text, field, 25, ct)));
-                    if (srcs.Contains("OpenAlex")) jobs.Add(AJob("OpenAlex", () => Discovery.OpenAlexArticles(vv.Text, field, lang, 25, ct)));
-                    if (srcs.Contains("CORE")) jobs.Add(AJob("CORE", () => Discovery.CoreArticles(vv.Text, field, 20, ct)));
-                    if (srcs.Contains("DOAJ")) jobs.Add(AJob("DOAJ", () => Discovery.DoajArticles(vv.Text, field, 20, ct)));
+                    if (srcs.Contains("Crossref")) jobs.Add(AJob("Crossref", () => Discovery.CrossrefArticles(vv.Text, field, rows, ct)));
+                    if (srcs.Contains("OpenAlex")) jobs.Add(AJob("OpenAlex", () => Discovery.OpenAlexArticles(vv.Text, field, lang, rows, ct)));
+                    if (srcs.Contains("CORE")) jobs.Add(AJob("CORE", () => Discovery.CoreArticles(vv.Text, field, rows - 10, ct)));
+                    if (srcs.Contains("DOAJ")) jobs.Add(AJob("DOAJ", () => Discovery.DoajArticles(vv.Text, field, rows - 10, ct)));
                 }
                 var slots = new List<Article>[jobs.Count];
                 var errors = new List<string>();
@@ -532,7 +534,7 @@ namespace BookDownloader
                             if (res == null) { if (!errors.Any(e => e.StartsWith(job.Key))) errors.Add(job.Key + ": " + err); return; }
                             slots[idx] = res;
                             int n; counts.TryGetValue(job.Key, out n); counts[job.Key] = n + res.Count;
-                            artResults = TopicFilter.Apply(InterleaveArticles(slots.Where(x => x != null).ToList(), 400), variants, langs, field == 0);
+                            artResults = Relevance.RankArticles(TopicFilter.Apply(InterleaveArticles(slots.Where(x => x != null).ToList(), 400), variants, langs, field == 0), q, field);
                             artSortCol = -1;
                             ShowArticles();
                             lblArtResults.Text = artResults.Count + " articole până acum  ·  " + forms;
@@ -543,14 +545,15 @@ namespace BookDownloader
                 await Task.Delay(50);
                 if (artCts != cts) return;
                 var all = InterleaveArticles(slots.Where(x => x != null).ToList(), 400);
-                artResults = TopicFilter.Apply(all, variants, langs, field == 0);
+                // la titlu: toate cuvintele în titlu; la autor: un autor cu numele căutat („Oana Șerban”, nu orice Șerban)
+                artResults = Relevance.RankArticles(TopicFilter.Apply(all, variants, langs, field == 0), q, field);
                 int hidden = all.Count - artResults.Count;
                 ShowArticles();
                 int free = artResults.Count(a => !string.IsNullOrEmpty(a.OaUrl));
                 lblArtResults.Text = artResults.Count == 0 ? "Niciun articol găsit pentru „" + q + "”"
                     : artResults.Count + " articole  ·  " + free + " cu PDF liber  ·  " + string.Join(", ", artResults.GroupBy(a => a.Source).OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count())) +
                       (variants.Count > 1 ? "  ·  " + variants.Count + " limbi" : "") +
-                      (hidden > 0 ? "  ·  " + hidden + " ascunse (" + (field == 0 ? "altă temă sau altă limbă" : "altă limbă") + ")" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+                      (hidden > 0 ? "  ·  " + hidden + " ascunse (" + (field == 0 ? "altă temă sau altă limbă" : field == 2 ? "alt autor sau altă limbă" : "alt titlu sau altă limbă") + ")" : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
                 if (artResults.Count == 0) artEmpty.Text = "Niciun rezultat.\nÎncearcă o formulare mai generală, alte limbi sau alte surse.";
                 SetStatus((artResults.Count == 0 ? "Niciun rezultat." : "Gata.") + (Discovery.CrossrefFellBack ? "  Crossref a fost ocupat: o parte din căutări au mers la rezerva lui, OpenAlex." : "") +
                           (errors.Count > 0 ? "   (indisponibile: " + string.Join("; ", errors) + ")" : ""));
@@ -585,7 +588,9 @@ namespace BookDownloader
             var cts = new CancellationTokenSource();
             artCheckCts = cts;
             var ct = cts.Token;
-            var gate = new SemaphoreSlim(4);
+            // 8 în paralel (cererile merg la servere diferite), fără browserul intern și cu limite scurte: verificarea
+            // e doar o indicație; descărcarea încearcă oricum tot (inclusiv paginile JavaScript, prin browserul intern)
+            var gate = new SemaphoreSlim(8);
             int left = todo.Count;
             var job = BeginJob("Verific PDF-urile pentru " + todo.Count + " articole", navArticles, null);
             foreach (var a0 in todo)
@@ -603,21 +608,24 @@ namespace BookDownloader
                         try
                         {
                             var tried = new HashSet<string>();
-                            Func<string, Task<bool>> tryUrl = async u =>
+                            // candidații de pe o pagină se încearcă în paralel; câștigă primul din listă care e chiar un PDF
+                            Func<IEnumerable<string>, Task<bool>> tryAll = async urls =>
                             {
-                                if (pdf != null || u == null || !tried.Add(u)) return pdf != null;
-                                var p = await DeepSearch.Probe(u, ct).ConfigureAwait(false);
-                                if (p != null && p.Type == "pdf") { pdf = u; size = p.Size; }
+                                var cand = urls.Where(u => u != null && tried.Add(u)).Take(3).ToList();
+                                if (pdf != null || cand.Count == 0) return pdf != null;
+                                var probes = cand.Select(u => DeepSearch.Probe(u, ct, 10)).ToList();
+                                try { await Task.WhenAll(probes).ConfigureAwait(false); } catch { }
+                                for (int k = 0; k < cand.Count; k++)
+                                    if (probes[k].Status == TaskStatus.RanToCompletion && probes[k].Result != null && probes[k].Result.Type == "pdf")
+                                    { pdf = cand[k]; size = probes[k].Result.Size; break; }
                                 return pdf != null;
                             };
                             // 1) linkul liber dat de sursă; 2) dacă e o pagină, PDF-ul de pe ea; 3) PDF-ul de pe pagina articolului (DOI)
-                            if (hadOa && !await tryUrl(a.OaUrl).ConfigureAwait(false))
-                                foreach (var u in (await LandingPdf.Find(a.OaUrl, ct).ConfigureAwait(false)).Take(3))
-                                    if (await tryUrl(u).ConfigureAwait(false)) break;
+                            if (hadOa && !await tryAll(new[] { a.OaUrl }).ConfigureAwait(false))
+                                await tryAll(await LandingPdf.Find(a.OaUrl, ct, false, 12).ConfigureAwait(false)).ConfigureAwait(false);
                             string landing = a.PageUrl ?? (a.Doi.Length > 0 ? "https://doi.org/" + a.Doi : null);
                             if (pdf == null && landing != null && landing != a.OaUrl)
-                                foreach (var u in (await LandingPdf.Find(landing, ct).ConfigureAwait(false)).Take(3))
-                                    if (await tryUrl(u).ConfigureAwait(false)) break;
+                                await tryAll(await LandingPdf.Find(landing, ct, false, 12).ConfigureAwait(false)).ConfigureAwait(false);
                         }
                         finally { gate.Release(); }
                     }
@@ -673,9 +681,10 @@ namespace BookDownloader
         }
 
         // ------------------------------------------------------------------ descărcare
-        void DownloadSelectedArticles()
+        void DownloadSelectedArticles() { DownloadArticles(SelectedArticles()); }
+
+        void DownloadArticles(List<Article> sel)
         {
-            var sel = SelectedArticles();
             if (sel.Count == 0) return;
             int queued = 0;
             foreach (var a0 in sel)

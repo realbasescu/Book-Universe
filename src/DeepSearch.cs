@@ -483,19 +483,28 @@ namespace BookDownloader
             };
             if (r.Author.Length > 0) b.Authors.Add(r.Author);
             b.DirectUrls.Add(fileUrl);
+            b.Pages = probe.Pages;
+            // doar un fragment (previzualizarea editurii, „sample”, câteva pagini): nu „descărcabil”, ci separat
+            if (!r.Article && Relevance.LooksLikePreview(probe.Type, probe.Size, probe.Pages, fileUrl))
+            {
+                b.Access = BookAccess.Preview;
+                b.Note = "previzualizare (fragment" + (probe.Pages > 0 ? ", " + probe.Pages + " pagini" : "") + "), nu cartea întreagă · găsit prin " + engine;
+            }
             prog.Found++;
             onHit(b);
         }
 
         // ------------------------------------------------------------------ verificarea unui fișier (primii 64 KB)
-        public class ProbeResult { public string Type, PdfTitle = "", FinalUrl; public long Size = -1; }
+        public class ProbeResult { public string Type, PdfTitle = "", FinalUrl; public long Size = -1; public int Pages = -1; }
 
         /// <summary>Citește primii 64 KB ai unui link și spune ce fel de fișier e (pdf, epub…, „html”), sau null la eroare.</summary>
-        public static async Task<ProbeResult> Probe(string url, CancellationToken ct)
+        public static Task<ProbeResult> Probe(string url, CancellationToken ct) { return Probe(url, ct, 20); }
+
+        public static async Task<ProbeResult> Probe(string url, CancellationToken ct, int seconds)
         {
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                cts.CancelAfter(TimeSpan.FromSeconds(20));
+                cts.CancelAfter(TimeSpan.FromSeconds(seconds));
                 try
                 {
                     var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -522,6 +531,7 @@ namespace BookDownloader
                         if (pr.Type == "pdf")
                         {
                             string head = Encoding.GetEncoding("ISO-8859-1").GetString(buf, 0, len);
+                            pr.Pages = Relevance.PdfPagesFromHead(head);
                             var t = Regex.Match(head, @"/Title\s*\(((?:[^()\\]|\\.){3,200})\)");
                             if (t.Success && !t.Groups[1].Value.StartsWith("þÿ")) pr.PdfTitle = Regex.Replace(t.Groups[1].Value, @"\\(.)", "$1");
                             var x = Regex.Match(Encoding.UTF8.GetString(buf, 0, len), @"<dc:title>[\s\S]*?<rdf:li[^>]*>([\s\S]{1,300}?)</rdf:li>");

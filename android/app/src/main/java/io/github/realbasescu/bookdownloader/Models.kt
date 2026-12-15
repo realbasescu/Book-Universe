@@ -9,6 +9,7 @@ object BookAccess {
     const val BORROW = "împrumut online" // Open Library / archive.org, cere cont
     const val CATALOG = "doar fișă"      // există cartea, fișierul trebuie căutat
     const val PAGE = "pagină web"        // textul cărții se citește pe o pagină (fără fișier)
+    const val PREVIEW = "previzualizare" // doar un fragment (câteva pagini), nu cartea întreagă
 }
 
 class Book(
@@ -35,6 +36,14 @@ class Book(
     var files: List<Book>? = null
     /** Starea verificării din fundal („caut fișiere…”, „2 fișiere (pdf, epub)”, „fără fișier”). */
     var fileCheck: String? = null
+    /** Aceeași carte din mai multe surse (Relevance.group): toate variantele, cea afișată prima. */
+    var variants: List<Book>? = null
+    /** Numărul de pagini, când se știe (PDF verificat). */
+    var pages: Int = -1
+
+    /** O copie a rezultatului, fără variante (pentru lista de variante a unui rând grupat). */
+    fun copy(): Book = Book(id, title, authors.toMutableList(), publisher, year, language, fileSize, fileType, mirror, source,
+        directUrls.toMutableList(), isbn, access, infoUrl, note, rank).also { it.strictWeb = strictWeb; it.files = files; it.fileCheck = fileCheck; it.pages = pages }
 
     val authorsText get() = authors.joinToString(", ")
     val hasMd5 get() = Regex("^[a-f0-9]{32}$").matches(id)
@@ -68,6 +77,11 @@ class Article(
     var citations: Int = -1,
     var rank: Int = 0,
 ) {
+    /** PDF verificat (verificarea din fundal, ca pe Windows). */
+    var verified = false
+    /** Starea verificării din fundal („verific PDF…”). */
+    var check: String? = null
+
     val authorsText get() = if (authors.size > 3) authors.take(3).joinToString(", ") + " et al." else authors.joinToString(", ")
     val key get() = if (doi.isNotEmpty()) "doi:" + doi.lowercase() else "t:" + TextMatch.norm(title)
 

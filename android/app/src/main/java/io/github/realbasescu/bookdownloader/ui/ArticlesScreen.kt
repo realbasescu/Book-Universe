@@ -111,7 +111,7 @@ fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
                 )
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(vm.articles, key = { it.key + "|" + it.source + "|" + it.rank }) { a ->
-                        ArticleCard(a, { detail = a }) { perms.request(); vm.downloadArticle(a) }
+                        ArticleCard(a, vm.articleRev, { detail = a }) { perms.request(); vm.downloadArticle(a) }
                     }
                 }
             }
@@ -164,7 +164,7 @@ private fun DoiPane(vm: AppViewModel, perms: DownloadPermissions) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ArticleCard(a: Article, onOpen: () -> Unit, onDownload: () -> Unit) {
+private fun ArticleCard(a: Article, @Suppress("UNUSED_PARAMETER") rev: Int, onOpen: () -> Unit, onDownload: () -> Unit) {
     val x = LocalExtra.current
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -176,7 +176,8 @@ private fun ArticleCard(a: Article, onOpen: () -> Unit, onDownload: () -> Unit) 
                 Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     when {
-                        a.oaUrl != null -> Tag("PDF liber", x.success, strong = true)
+                        a.check != null -> Tag(a.check!!, MaterialTheme.colorScheme.primary)
+                        a.oaUrl != null -> Tag(if (a.verified) "PDF verificat" else "PDF liber", x.success, strong = true)
                         a.doi.isNotEmpty() -> Tag("DOI", MaterialTheme.colorScheme.primary, strong = true)
                         else -> Tag("doar pagină", x.warning)
                     }

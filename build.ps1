@@ -23,7 +23,7 @@ $exe = Join-Path $app "BookDownloader.exe"
 $sources = Get-ChildItem (Join-Path $root "src") -Filter *.cs | ForEach-Object { $_.FullName }
 # harta (pagina Hartă): WebView2 (Microsoft, din NuGet Microsoft.Web.WebView2) + Leaflet, pagina și instantaneul OpenStreetMap, ca resurse în exe
 $wv2 = Join-Path $root "lib\WebView2"
-$mapAssets = @("map.html", "leaflet.js", "leaflet.css", "bookshops-osm.json", "streets.js", "streets.json.gz")
+$mapAssets = @("map.html", "leaflet.js", "leaflet.css", "bookshops-osm.json")
 $cscArgs = @(
     "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/codepage:65001", "/utf8output",
     "/out:$exe",

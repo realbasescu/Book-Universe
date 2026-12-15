@@ -337,14 +337,14 @@ object StoreSearch {
     }
 
     // ------------------------------------------------------------------ căutarea
-    /** Caută în toate magazinele, câte 10 deodată; fiecare rezultat ajunge la [onResult] imediat ce e gata. */
+    /** Caută în toate magazinele, câte 12 deodată (fiecare cel mult un minut, cu browserul intern); fiecare rezultat ajunge la [onResult] imediat ce e gata. */
     suspend fun searchAll(query: StoreQuery, stores: List<Store>, onResult: (StoreResult) -> Unit) = coroutineScope {
-        val gate = Semaphore(10)
+        val gate = Semaphore(12)
         stores.map { s ->
             async(Dispatchers.IO) {
                 val r = gate.withPermit {
                     try {
-                        withTimeoutOrNull(45_000) { searchOne(s, query) } ?: StoreResult(s).apply { status = StoreStatus.ERROR; message = "timp expirat" }
+                        withTimeoutOrNull(60_000) { searchOne(s, query) } ?: StoreResult(s).apply { status = StoreStatus.ERROR; message = "timp expirat" }
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                         StoreResult(s).apply { status = StoreStatus.ERROR; message = Http.describe(e) }
                     }
@@ -379,79 +379,150 @@ object StoreSearch {
             "shopify" -> "https://${store.domain}/search?q=${Http.enc(query)}&type=product"
             else -> fetchUrl
         }
+        // paginile HTML (nu API-urile JSON) se pot încărca și în browserul intern, când cererea simplă nu ajunge (ca pe Windows)
+        val canRender = PageRenderer.enabled && (store.kind.isEmpty() || store.kind == "browser")
+        var rendered = false
+        var r: HttpResult
         if (store.kind == "browser") {
-            res.status = StoreStatus.BROWSER_ONLY
-            res.message = "se verifică doar în browser"
-            res.ms = System.currentTimeMillis() - t0
-            return res
-        }
-        var r = Http.getText(fetchUrl, TIMEOUT)
-        if (r.status == 404 && store.hasTemplate && r.body.length >= 600 && !softNotFound(r)) {
-            // adresa de căutare s-a schimbat: încerc formularul de pe prima pagină
-            val t2 = discover("https://${store.domain}/")
-            if (t2 != null && t2 != template) {
-                discovered[store.domain] = t2
-                fetchUrl = store.build(query, t2)
-                res.searchUrl = fetchUrl
-                r = Http.getText(fetchUrl, TIMEOUT)
+            if (!canRender) {
+                res.status = StoreStatus.BROWSER_ONLY
+                res.message = "se verifică doar în browser"
+                res.ms = System.currentTimeMillis() - t0
+                return res
             }
-        }
-        res.ms = System.currentTimeMillis() - t0
-        if (r.error != null) { res.status = StoreStatus.ERROR; res.message = r.error; return res }
-        if (refused(r)) {
-            res.status = StoreStatus.BLOCKED
-            res.message = when (r.status) {
-                429 -> "prea multe cereri (429); deschide în browser"
-                404 -> "site-ul refuză cererile automate; deschide în browser"
-                else -> "protejat de verificare anti-robot; deschide în browser"
-            }
-            return res
-        }
-        if (!r.ok && !softNotFound(r)) {
-            res.status = StoreStatus.ERROR
-            res.message = if (r.status >= 500) "site-ul nu răspunde acum (HTTP ${r.status}); încearcă mai târziu" else "HTTP ${r.status}"
-            return res
-        }
-        val baseUrl = r.finalUrl ?: fetchUrl
-        var hits: List<StoreHit> = try {
-            when (store.kind) {
-                "shopify" -> parseShopify(r.body, "https://${store.domain}", tokens)
-                else -> parseHtml(r.body, baseUrl, tokens, isbn)
-            }
-        } catch (e: Exception) {
-            res.status = StoreStatus.ERROR; res.message = "nu am putut citi răspunsul: ${e.message}"; return res
-        }
-        val html = store.kind.isEmpty()
-        if (hits.isNotEmpty() && html && noResults(r.body)) hits = hits.filter { it.titleMatch }
-        val raw = hits.size
-        for (h in hits) if (h.kind.isEmpty()) h.kind = defaultKind(store)
-        if (!isbn) hits = applyMode(hits, sq)
-        hits = hits.sortedByDescending { it.score }.take(if (sq.mode == StoreQuery.AUTHOR_ONLY) 30 else 15)
-        res.hits = hits
-        when {
-            hits.isEmpty() && raw > 0 -> {
-                res.status = StoreStatus.NOT_FOUND
-                res.message = when (sq.mode) {
-                    StoreQuery.AUTHOR_ONLY -> "are cărți despre „${sq.author.trim()}”, dar nu scrise de el"
-                    StoreQuery.TITLE_ONLY -> "termenul apare doar la autor sau în descriere, nu în titlu"
-                    else -> "rezultatele nu se potrivesc cu titlul și autorul"
+            r = render(fetchUrl, tokens)
+            rendered = true
+        } else {
+            r = Http.getText(fetchUrl, TIMEOUT)
+            if (r.status == 404 && store.hasTemplate && r.body.length >= 600 && !softNotFound(r)) {
+                // adresa de căutare s-a schimbat: încerc formularul de pe prima pagină
+                val t2 = discover("https://${store.domain}/")
+                if (t2 != null && t2 != template) {
+                    discovered[store.domain] = t2
+                    template = t2
+                    fetchUrl = store.build(query, t2)
+                    res.searchUrl = fetchUrl
+                    r = Http.getText(fetchUrl, TIMEOUT)
                 }
             }
-            hits.isNotEmpty() -> {
-                res.status = StoreStatus.FOUND
-                val inS = hits.count { it.inStock == true }; val outS = hits.count { it.inStock == false }
-                res.message = "${hits.size} " + (if (hits.size == 1) "potrivire" else "potriviri") +
-                    (if (inS > 0) ", $inS în stoc" else "") + (if (outS > 0) ", $outS epuizate" else "")
+            if (canRender && (r.error != null || refused(r))) {
+                val rr = render(fetchUrl, tokens)
+                if (rr.error == null) { r = rr; rendered = true }
             }
-            !html || noResults(r.body) -> { res.status = StoreStatus.NOT_FOUND; res.message = "nu are cartea" }
-            looksDynamic(r.body) || priceCount(r.body) < 3 || !mentionsQuery(r.body, tokens) -> {
-                // pagina nu repetă termenii căutați: rezultatele vin ulterior prin JavaScript, „nu are” ar fi greșit
-                res.status = StoreStatus.UNVERIFIABLE
-                res.message = "rezultatele se încarcă prin JavaScript; verifică în browser"
-            }
-            else -> { res.status = StoreStatus.NOT_FOUND; res.message = "nicio potrivire în pagina de rezultate" }
         }
-        return res
+
+        var rediscovered = false
+        while (true) {
+            res.ms = System.currentTimeMillis() - t0
+            if (r.error != null) { res.status = StoreStatus.ERROR; res.message = r.error; return res }
+            if (rendered && r.status == 404 && !rediscovered && !renderedChallenge(r) && !softNotFound(r)) {
+                // adresa de căutare nu mai există: caut formularul de pe prima pagină și încerc din nou
+                rediscovered = true
+                val t2 = discover("https://${store.domain}/")
+                if (t2 != null && t2 != template) {
+                    template = t2
+                    fetchUrl = store.build(query, t2)
+                    res.searchUrl = fetchUrl
+                    val rr = render(fetchUrl, tokens)
+                    if (rr.error == null && rr.ok) { discovered[store.domain] = t2; r = rr; continue }
+                }
+                res.status = StoreStatus.ERROR
+                res.message = "adresa de căutare a magazinului nu mai există (404); deschide site-ul"
+                return res
+            }
+            if (if (rendered) renderedChallenge(r) else refused(r)) {
+                res.status = StoreStatus.BLOCKED
+                res.message = when {
+                    rendered -> "site-ul cere verificarea „nu sunt robot”; deschide în browser"
+                    r.status == 429 -> "prea multe cereri (429); deschide în browser"
+                    r.status == 404 -> "site-ul refuză cererile automate; deschide în browser"
+                    else -> "protejat de verificare anti-bot; deschide în browser"
+                }
+                return res
+            }
+            if (!r.ok && !softNotFound(r)) {
+                res.status = StoreStatus.ERROR
+                res.message = if (r.status >= 500) "site-ul nu răspunde acum (HTTP ${r.status}); încearcă mai târziu" else "HTTP ${r.status}"
+                return res
+            }
+            val baseUrl = r.finalUrl ?: fetchUrl
+            var hits: List<StoreHit> = try {
+                when (store.kind) {
+                    "shopify" -> parseShopify(r.body, "https://${store.domain}", tokens)
+                    else -> parseHtml(r.body, baseUrl, tokens, isbn)
+                }
+            } catch (e: Exception) {
+                res.status = StoreStatus.ERROR; res.message = "nu am putut citi răspunsul: ${e.message}"; return res
+            }
+            val html = store.kind.isEmpty() || store.kind == "browser"
+            // pagina spune explicit că nu a găsit nimic: rămân doar produsele cu termenul în titlu
+            if (hits.isNotEmpty() && html && noResults(r.body)) hits = hits.filter { it.titleMatch }
+            val raw = hits.size
+            for (h in hits) if (h.kind.isEmpty()) h.kind = defaultKind(store)
+            if (!isbn) hits = applyMode(hits, sq)
+            hits = hits.sortedByDescending { it.score }.take(if (sq.mode == StoreQuery.AUTHOR_ONLY) 30 else 15)
+            res.hits = hits
+            when {
+                hits.isEmpty() && raw > 0 -> {
+                    res.status = StoreStatus.NOT_FOUND
+                    res.message = when (sq.mode) {
+                        StoreQuery.AUTHOR_ONLY -> "are cărți despre „${sq.author.trim()}”, dar nu scrise de el"
+                        StoreQuery.TITLE_ONLY -> "termenul apare doar la autor sau în descriere, nu în titlu"
+                        else -> "rezultatele nu se potrivesc cu titlul și autorul"
+                    }
+                    return res
+                }
+                hits.isNotEmpty() -> {
+                    res.status = StoreStatus.FOUND
+                    val inS = hits.count { it.inStock == true }; val outS = hits.count { it.inStock == false }
+                    res.message = "${hits.size} " + (if (hits.size == 1) "potrivire" else "potriviri") +
+                        (if (inS > 0) ", $inS în stoc" else "") + (if (outS > 0) ", $outS epuizate" else "")
+                }
+                !html || noResults(r.body) -> { res.status = StoreStatus.NOT_FOUND; res.message = "nu are cartea" }
+                looksDynamic(r.body) || priceCount(r.body) < 3 || !mentionsQuery(r.body, tokens) -> {
+                    // (o pagină de rezultate randată pe server repetă de obicei termenii căutați; dacă nu apar deloc,
+                    //  rezultatele sunt aduse ulterior prin JavaScript și „nu are” ar fi o concluzie greșită)
+                    if (canRender && !rendered) {
+                        val rr = render(fetchUrl, tokens)
+                        if (rr.error == null) { r = rr; rendered = true; continue }
+                    }
+                    if (rendered && (echoesQuery(r.body, tokens) || priceCount(r.body) >= 3 && mentionsQuery(r.body, tokens))) {
+                        // pagina randată complet repetă căutarea (sau arată alte produse), dar nu are cartea
+                        res.status = StoreStatus.NOT_FOUND
+                        res.message = "nicio potrivire în pagina de rezultate"
+                    } else {
+                        res.status = StoreStatus.UNVERIFIABLE
+                        res.message = when {
+                            rendered && visibleText(r.body).length < 400 -> "site-ul nu afișează nimic (poate e în lucru); verifică în browser"
+                            rendered -> "pagina nu arată rezultatele în formă de listă; verifică în browser"
+                            else -> "rezultatele se încarcă prin JavaScript; verifică în browser"
+                        }
+                    }
+                }
+                else -> { res.status = StoreStatus.NOT_FOUND; res.message = "nicio potrivire în pagina de rezultate" }
+            }
+            if (rendered && res.message.isNotEmpty() && res.status != StoreStatus.UNVERIFIABLE) res.message += " (browser intern)"
+            return res
+        }
+    }
+
+    private suspend fun render(url: String, tokens: List<String>) = PageRenderer.render(url, tokens, 20_000)
+
+    /** În browserul intern, doar o pagină care rămâne la verificare (nu un cod HTTP vechi) înseamnă blocaj. */
+    private fun renderedChallenge(r: HttpResult): Boolean {
+        if (r.error != null) return false
+        val b = r.body
+        if (Http.isChallenge(r)) return true
+        if (r.status == 403 || r.status == 429 || r.status == 503 || r.status == 401) return visibleText(b).length < 1500
+        if (r.status == 404 && b.length < 600) return true   // „Not Found” de câțiva octeți: filtru anti-bot (Akamai)
+        return challengeRx.containsMatchIn(b) && visibleText(b).length < 1500
+    }
+    private val challengeRx = Regex("captcha-delivery|px-captcha|g-recaptcha|h-captcha|cf-turnstile|challenges\\.cloudflare\\.com", RegexOption.IGNORE_CASE)
+
+    private fun echoesQuery(html: String, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return false
+        val t = visibleText(html)
+        return tokens.all { hasTerm(t, it) }
     }
 
     private fun softNotFound(r: HttpResult) = r.error == null && (r.status == 404 || r.status == 410) && r.body.length > 5000 && noResults(r.body)

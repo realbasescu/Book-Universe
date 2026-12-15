@@ -88,7 +88,7 @@ namespace BookDownloader
                 byte[] net = await Download(z, x, y).ConfigureAwait(false);
                 if (net != null) { Save(path, net); return net; }
             }
-            // serverul n-a trimis placa: harta merge offline (plăcile salvate, plus străzile din jurul magazinelor desenate de pagină)
+            // serverul n-a trimis placa: harta merge offline cu plăcile salvate
             lock (sync) { if (!offlineAnnounced) { offlineAnnounced = true; offlineNotice = true; } }
             byte[] off = fi.Exists ? ReadFile(path) : null;
             if (off == null) off = FromAncestor(z, x, y);
@@ -97,9 +97,6 @@ namespace BookDownloader
         }
 
         /// <summary>true o singură dată, prima oară când harta a trecut pe plăcile salvate.</summary>
-        /// <summary>Harta a folosit în această sesiune plăcile salvate (serverele n-au trimis harta).</summary>
-        public static bool WentOffline { get { lock (sync) return offlineAnnounced; } }
-
         public static bool TakeOfflineNotice()
         {
             lock (sync) { bool r = offlineNotice; offlineNotice = false; return r; }

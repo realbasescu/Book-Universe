@@ -84,6 +84,7 @@ import io.github.realbasescu.bookdownloader.Http
 import io.github.realbasescu.bookdownloader.Lang
 import io.github.realbasescu.bookdownloader.Languages
 import io.github.realbasescu.bookdownloader.LibGen
+import io.github.realbasescu.bookdownloader.Relevance
 import io.github.realbasescu.bookdownloader.Settings
 import io.github.realbasescu.bookdownloader.Sources
 
@@ -132,6 +133,7 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         item {
+                            Settings.version.collectAsState().value   // eticheta urmează setările și în LazyRow
                             AssistChip(onClick = { sheet = "topicLangs" }, label = run { val t = "Limbi: " + langsText(Settings.topicLangs); { Text(t) } },
                                 leadingIcon = { Icon(Icons.Outlined.Translate, null, Modifier.size(18.dp)) })
                         }
@@ -144,10 +146,12 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         item {
+                            Settings.version.collectAsState().value   // eticheta urmează setările și în LazyRow
                             AssistChip(onClick = { sheet = "deepLangs" }, label = run { val t = "Limbi: " + langsText(Settings.deepLangs, "doar originalul"); { Text(t) } },
                                 leadingIcon = { Icon(Icons.Outlined.Translate, null, Modifier.size(18.dp)) })
                         }
                         item {
+                            Settings.version.collectAsState().value
                             DropChip("Căutare", listOf("rapidă (~2 min)" to false, "completă (~6 min)" to true), Settings.deepThorough) { Settings.deepThorough = it }
                         }
                         item {
@@ -159,10 +163,10 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
             }
             // filtrele rezultatelor (toate modurile)
             LazyRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                item { DropChip("Limbă", Languages.OPTIONS.map { it.first to (it.second ?: "") }, Settings.bookLang) { Settings.bookLang = it } }
-                item { DropChip("Format", BOOK_FORMATS, Settings.bookFormat) { Settings.bookFormat = it } }
-                item { DropChip("Ordine", BOOK_SORTS, vm.bookSort) { vm.bookSort = it } }
-                if (vm.bookMode == 0) item { DropChip("Rezultate", listOf("50" to 50, "25" to 25, "100" to 100), Settings.bookCount) { Settings.bookCount = it } }
+                item { Settings.version.collectAsState().value; DropChip("Limbă", Languages.OPTIONS.map { it.first to (it.second ?: "") }, Settings.bookLang) { Settings.bookLang = it } }
+                item { Settings.version.collectAsState().value; DropChip("Format", BOOK_FORMATS, Settings.bookFormat) { Settings.bookFormat = it } }
+                item { Settings.version.collectAsState().value; DropChip("Ordine", BOOK_SORTS, vm.bookSort) { vm.bookSort = it } }
+                if (vm.bookMode == 0) item { Settings.version.collectAsState().value; DropChip("Rezultate", listOf("50" to 50, "25" to 25, "100" to 100), Settings.bookCount) { Settings.bookCount = it } }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val canSearch = when (vm.bookMode) { 1 -> vm.topicQuery.isNotBlank(); 2 -> vm.deepTitle.isNotBlank(); else -> vm.bookQuery.isNotBlank() }
@@ -192,7 +196,7 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
                     if (!t.searched) when (vm.bookMode) {
                         1 -> "Scrie tema (de exemplu „filosofia lui Leibniz”). Aplicația o traduce în limbile alese și caută în Crossref, Google Books, Open Library, archive.org și LibGen; apoi verifică ce fișe au fișiere."
                         2 -> "Ultima soluție când cartea nu e în biblioteci: caută în textul cărților de pe archive.org, în Europeana și pe web, în limbile alese. Fiecare fișier e verificat (să fie chiar cartea, nu un program)."
-                        else -> "Scrie titlul, autorul sau ISBN-ul. Aplicația caută în LibGen, Memory of the World, Randombook, archive.org, Gutenberg și Open Library, apoi descarcă de pe cel mai rapid server și verifică fișierul."
+                        else -> "Scrie titlul, autorul sau ISBN-ul. Aplicația caută în 9 surse (LibGen, Memory of the World, Randombook, archive.org, Anna's Archive, Gutenberg, Open Library, Wikisource, Google Books), apoi descarcă de pe cel mai rapid server și verifică fișierul."
                     } else if (hidden > 0) "Alege „Orice limbă” / „Orice format” sau apasă „Arată tot”." else t.empty ?: "Încearcă alte cuvinte sau alte surse.",
                 )
             } else if (visible.isEmpty() && t.empty != null) {
@@ -220,6 +224,7 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
             onDownload = { perms.request(); vm.downloadBook(b); detail = null },
             onStores = { vm.checkInStores(b); detail = null },
             onDeep = { vm.deepFrom(b); detail = null },
+            onVariant = { v -> perms.request(); vm.downloadBook(v); detail = null },
         )
     }
 }
@@ -277,9 +282,13 @@ private fun BookCard(b: Book, rev: Int, onOpen: () -> Unit, onDownload: () -> Un
                 if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = x.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (b.fileType.isNotEmpty()) Tag(b.fileType.uppercase(), MaterialTheme.colorScheme.primary, strong = true)
+                    // un rând poate avea mai multe surse (aceeași carte): formatele și sursele tuturor variantelor
+                    val fmts = Relevance.formatsOf(b)
+                    if (fmts.size > 1) Tag(fmts.joinToString(", ") { it.uppercase() }, MaterialTheme.colorScheme.primary, strong = true)
+                    else if (b.fileType.isNotEmpty()) Tag(b.fileType.uppercase(), MaterialTheme.colorScheme.primary, strong = true)
                     if (b.fileSize.isNotEmpty()) Tag(b.fileSize)
-                    Tag(b.source)
+                    val srcs = Relevance.sourcesOf(b)
+                    Tag(if (srcs.size > 2) srcs.take(2).joinToString(", ") + " +" + (srcs.size - 2) else srcs.joinToString(", "))
                     val fc = b.fileCheck
                     when {
                         fc != null -> Tag(fc, if (fc.first().isDigit()) x.success else x.muted, strong = fc.first().isDigit())
@@ -291,7 +300,7 @@ private fun BookCard(b: Book, rev: Int, onOpen: () -> Unit, onDownload: () -> Un
             val icon = when {
                 b.access == BookAccess.FILE -> Icons.Outlined.Download
                 !b.files.isNullOrEmpty() -> Icons.Outlined.FolderOpen
-                b.access == BookAccess.CATALOG -> Icons.Outlined.Search
+                b.access == BookAccess.CATALOG || b.access == BookAccess.PREVIEW -> Icons.Outlined.Search
                 else -> Icons.Outlined.OpenInBrowser
             }
             FilledTonalIconButton(onClick = onDownload, modifier = Modifier.padding(start = 4.dp)) { Icon(icon, primaryLabel(b)) }
@@ -302,13 +311,13 @@ private fun BookCard(b: Book, rev: Int, onOpen: () -> Unit, onDownload: () -> Un
 private fun primaryLabel(b: Book) = when {
     b.access == BookAccess.FILE -> "Descarcă"
     !b.files.isNullOrEmpty() -> "Vezi fișierele (${b.files!!.size})"
-    b.access == BookAccess.CATALOG -> "Caută fișierele cărții"
+    b.access == BookAccess.CATALOG || b.access == BookAccess.PREVIEW -> "Caută fișierele cărții"
     else -> "Deschide pagina cărții"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BookSheet(b: Book, rev: Int, onDismiss: () -> Unit, onDownload: () -> Unit, onStores: () -> Unit, onDeep: () -> Unit) {
+private fun BookSheet(b: Book, rev: Int, onDismiss: () -> Unit, onDownload: () -> Unit, onStores: () -> Unit, onDeep: () -> Unit, onVariant: (Book) -> Unit = {}) {
     val ctx = LocalContext.current
     val x = LocalExtra.current
     if (rev < 0) return
@@ -327,6 +336,18 @@ private fun BookSheet(b: Book, rev: Int, onDismiss: () -> Unit, onDownload: () -
                 Row(Modifier.padding(vertical = 3.dp)) {
                     Text(k, style = MaterialTheme.typography.bodyMedium, color = x.muted, modifier = Modifier.width(84.dp))
                     Text(v, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            b.variants?.let { vs ->
+                // aceeași carte din mai multe surse: ce diferă (format, mărime, an, editură) și descărcarea variantei alese
+                Spacer(Modifier.height(12.dp))
+                Text("Surse (${vs.size}): alege varianta", style = MaterialTheme.typography.titleSmall)
+                vs.forEach { v ->
+                    Row(Modifier.fillMaxWidth().clickable { onVariant(v) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(Relevance.variantText(v), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Icon(if (v.access == BookAccess.FILE) Icons.Outlined.Download else if (v.access == BookAccess.CATALOG) Icons.Outlined.Search else Icons.Outlined.OpenInBrowser,
+                            primaryLabel(v), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp))
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -485,10 +506,6 @@ private fun SourcesSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("Colecția (LibGen, Randombook)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 20.dp))
-            Spacer(Modifier.height(8.dp))
-            ChipRow(LibGen.TOPICS, vm.bookTopics, { vm.bookTopics = it })
         }
     }
 }

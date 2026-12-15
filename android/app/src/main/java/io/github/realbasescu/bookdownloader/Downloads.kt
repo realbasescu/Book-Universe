@@ -49,6 +49,8 @@ class DownloadItem(
     /** Fișier de pe un site oarecare: se acceptă doar formate de carte, verificate după conținut. */
     val strictBook: Boolean = false,
     var browserFallback: String? = null,
+    /** O carte (nu un articol): un PDF de câteva pagini e doar o previzualizare. */
+    val isBook: Boolean = false,
 ) {
     val id: String = UUID.randomUUID().toString().substring(0, 8)
     val sources = mutableListOf<DownloadSource>()
@@ -619,6 +621,12 @@ object DownloadManager {
         } else if (real != null && real != "txt" && FileNames.ext(name) != real && FileNames.ext(name) !in setOf("azw3", "azw", "cbz", "cbr")) {
             name = FileNames.stem(name) + "." + real
         }
+        var previewPages = -1
+        if (item.isBook && (real == "pdf" || FileNames.ext(name).equals("pdf", true))) {
+            // o „carte” de câteva pagini e de obicei previzualizarea editurii sau a magazinului, nu cartea întreagă
+            val pages = withContext(Dispatchers.IO) { Relevance.pdfPagesInFile(part) }
+            if (pages in 1..Relevance.PREVIEW_MAX_PAGES) previewPages = pages
+        }
         setStatus(item, "Salvez fișierul…")
         val (uri, savedName) = withContext(Dispatchers.IO) { publish(part, name) }
         item.resultUri = uri
@@ -626,6 +634,10 @@ object DownloadManager {
         item.mime = FileSafety.mimeFor(FileNames.ext(savedName))
         if (item.total <= 0) item.total = item.received
         if (src.isAlternative) item.note = "alt fișier al aceleiași cărți"
+        if (previewPages > 0) {
+            item.note = "PREVIZUALIZARE: doar $previewPages " + (if (previewPages == 1) "pagină" else "pagini") + ", nu cartea întreagă"
+            item.log("Fișierul are doar $previewPages pagini: pare o previzualizare (fragment), nu cartea întreagă. Încearcă altă sursă.")
+        }
         ProviderStats.recordSuccess(host)
         return true
     }

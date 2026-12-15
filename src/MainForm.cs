@@ -27,8 +27,8 @@ namespace BookDownloader
         const string GConvert = "", GEye = "", GEyeOff = "", GSave = "";
 
         Panel content;
-        Panel pageBooks, pageStores, pageArticles, pageDownloads, pageMirrors, pageSettings;
-        NavButton navBooks, navStores, navArticles, navDownloads, navMirrors, navSettings;
+        Panel pageBooks, pageStores, pageArticles, pageBiblio, pageDownloads, pageMirrors, pageSettings;
+        NavButton navBooks, navStores, navArticles, navBiblio, navDownloads, navMirrors, navSettings;
         NeonButton btnTheme;
         readonly List<ContextMenuStrip> menus = new List<ContextMenuStrip>();
         readonly List<Action> themeHooks = new List<Action>();   // controale cu culori derivate (amestecuri), recalculate la schimbarea temei
@@ -41,7 +41,7 @@ namespace BookDownloader
 
         // Cărți
         InputBox txtQuery;
-        DarkCombo cmbColumn, cmbTopic, cmbExt, cmbLang, cmbCount, cmbDeepDepth;
+        DarkCombo cmbColumn, cmbExt, cmbLang, cmbCount, cmbDeepDepth;
         CheckDropDown ddSources, ddTopicSources, ddTopicLangs, ddDeepLangs;
         Segmented segBooks;
         Label lblModeHint;
@@ -112,11 +112,12 @@ namespace BookDownloader
             pageStores = BuildStoresPage();
             pageMap = BuildMapPage();
             pageArticles = BuildArticlesPage();
+            pageBiblio = BuildBiblioPage();
             pageDownloads = BuildDownloadsPage();
             pageMirrors = BuildMirrorsPage();
             pageSettings = BuildSettingsPage();
             ConfirmSettingChanges(pageSettings);
-            content.Controls.AddRange(new Control[] { pageBooks, pageStores, pageArticles, pageMap, pageDownloads, pageMirrors, pageSettings });
+            content.Controls.AddRange(new Control[] { pageBooks, pageStores, pageArticles, pageBiblio, pageMap, pageDownloads, pageMirrors, pageSettings });
 
             var sidebar = BuildSidebar();
             var divider = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Theme.Border };
@@ -324,6 +325,7 @@ namespace BookDownloader
             navStores = new NavButton("Disponibilitate", GShop);
             navMap = new NavButton("Hartă", GMap);
             navArticles = new NavButton("Articole", GArticle);
+            navBiblio = new NavButton("Bibliografie", GBiblio);
             navDownloads = new NavButton("Descărcări", GDownload);
             navMirrors = new NavButton("Oglinzi", GGlobe);
             navSettings = new NavButton("Setări", GSettings);
@@ -331,6 +333,7 @@ namespace BookDownloader
             navStores.Click += (s, e) => ShowPage(pageStores, navStores);
             navMap.Click += (s, e) => ShowPage(pageMap, navMap);
             navArticles.Click += (s, e) => ShowPage(pageArticles, navArticles);
+            navBiblio.Click += (s, e) => ShowPage(pageBiblio, navBiblio);
             navDownloads.Click += (s, e) => ShowPage(pageDownloads, navDownloads);
             navMirrors.Click += (s, e) => ShowPage(pageMirrors, navMirrors);
             navSettings.Click += (s, e) => ShowPage(pageSettings, navSettings);
@@ -345,7 +348,7 @@ namespace BookDownloader
             dotLibGen = new StatusDot(); dotLibGen.Set("LibGen", "—", Theme.Muted);
             dotSciHub = new StatusDot(); dotSciHub.Set("Sci-Hub", "—", Theme.Muted);
             dotSlum = new StatusDot(); dotSlum.Set("SLUM", "se încarcă…", Theme.Muted);
-            var ver = Theme.MakeLabel("v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + "  ·  Ctrl+1…7  ·  Ctrl+T", Theme.Small, Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
+            var ver = Theme.MakeLabel("v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + "  ·  Ctrl+1…8  ·  Ctrl+T", Theme.Small, Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
             themeHooks.Add(() => ver.ForeColor = Theme.Mix(Theme.Muted, Theme.Sidebar, 0.3f));
             var verP = new Panel { Dock = DockStyle.Top, Height = S(30), BackColor = Theme.Sidebar };
             ver.Location = new Point(S(24), S(10)); verP.Controls.Add(ver);
@@ -364,7 +367,7 @@ namespace BookDownloader
             btnUpdate.Click += (s, e) => PromptUpdate();
             updateRow.Controls.Add(btnUpdate);
 
-            Stack(side, brand, navLabel, navBooks, navStores, navArticles, navMap, navDownloads, navMirrors, navSettings, bottom, themeRow, updateRow);
+            Stack(side, brand, navLabel, navBooks, navStores, navArticles, navBiblio, navMap, navDownloads, navMirrors, navSettings, bottom, themeRow, updateRow);
             return side;
         }
 
@@ -415,10 +418,11 @@ namespace BookDownloader
         void ShowPage(Panel page, NavButton nav)
         {
             foreach (Control c in content.Controls) c.Visible = c == page;
-            foreach (var n in new[] { navBooks, navStores, navArticles, navMap, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
+            foreach (var n in new[] { navBooks, navStores, navArticles, navBiblio, navMap, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
             if (page == pageBooks) txtQuery.Box.Focus();
             else if (page == pageStores) txtStoreQuery.Box.Focus();
             else if (page == pageArticles) { if (artMode == 0) txtDois.Box.Focus(); else txtArtQuery.Box.Focus(); }
+            else if (page == pageBiblio) txtBiblio.Box.Focus();
             else if (page == pageMirrors) FillProviderList();
             else if (page == pageMap) EnsureMap();
         }
@@ -434,6 +438,7 @@ namespace BookDownloader
                 case Keys.Control | Keys.D5: ShowPage(pageDownloads, navDownloads); return true;
                 case Keys.Control | Keys.D6: ShowPage(pageMirrors, navMirrors); return true;
                 case Keys.Control | Keys.D7: ShowPage(pageSettings, navSettings); return true;
+                case Keys.Control | Keys.D8: ShowPage(pageBiblio, navBiblio); return true;
                 case Keys.Control | Keys.T: CycleTheme(); return true;
                 case Keys.Control | Keys.F:
                 case Keys.Control | Keys.L:
@@ -487,7 +492,6 @@ namespace BookDownloader
             // --- filtrele căutării precise
             rowPrecise = FilterRow();
             cmbColumn = Combo(LibGen.Columns.Select(c => c[0]), 96);
-            cmbTopic = Combo(LibGen.Topics.Select(c => c[0]), 140);
             cmbExt = Combo(new[] { "Orice format", "pdf", "epub", "mobi", "azw3", "djvu", "fb2", "txt", "doc", "rtf" }, 120);
             cmbExt.SelectedIndexChanged += (s, e) => ShowResults();
             cmbLang = Combo(Languages.Options.Select(o => o[0]), 120);
@@ -502,7 +506,6 @@ namespace BookDownloader
             AddFilter(rowPrecise, "Câmp", cmbColumn);
             AddFilter(rowPrecise, "Format", cmbExt);
             AddFilter(rowPrecise, "Limbă", cmbLang);
-            AddFilter(rowPrecise, "Colecție LibGen", cmbTopic);
             AddFilter(rowPrecise, "Rezultate", cmbCount);
 
             // --- filtrele căutării tematice
@@ -862,7 +865,11 @@ namespace BookDownloader
             dDownload = new NeonButton("Descarcă", GDownload, ButtonKind.Primary) { Dock = DockStyle.Top, Height = S(42) };
             dDownload.Click += (s, e) => DownloadSelectedBooks();
             dLinks = new NeonButton("Arată linkurile", GLink, ButtonKind.Secondary) { Dock = DockStyle.Top };
-            dLinks.Click += (s, e) => ShowLinks();
+            dLinks.Click += (s, e) =>
+            {
+                var sel = SelectedBooks();
+                if (sel.Count == 1 && sel[0].Variants != null) ShowVariants(sel[0]); else ShowLinks();
+            };
             dOpen = new NeonButton("Deschide în browser", GOpen, ButtonKind.Secondary) { Dock = DockStyle.Top };
             dOpen.Click += (s, e) => OpenBookPage(true);
             dCopy = new NeonButton("Copiază MD5", GCopy, ButtonKind.Ghost) { Dock = DockStyle.Top };
@@ -906,94 +913,13 @@ namespace BookDownloader
             await DoSearchAsync(txtQuery.Text.Trim(), true);
         }
 
-        /// <summary>Rezultatele unei căutări în toate sursele alese.</summary>
-        class SearchRun
+        /// <summary>Căutarea precisă în sursele alese (BookSearch.SearchAll), cu limbile Wikisource din Setări.</summary>
+        Task<SearchRun> SearchAllSources(string q, string columns, string topics, int count, ICollection<string> srcs, CancellationToken ct,
+                                         Action<SearchRun, List<string>> onProgress)
         {
-            public List<Book> Books = new List<Book>();
-            public List<string> Parts = new List<string>(), Errors = new List<string>();
-            public string Mirror;
-        }
-
-        /// <summary>
-        /// Caută în toate sursele alese, în paralel. onProgress primește rezultatele adunate până acum și sursele
-        /// încă în așteptare, după fiecare sursă care termină: LibGen răspunde uneori în 20–30 s la căutări noi,
-        /// iar rezultatele celorlalte surse nu trebuie să-l aștepte.
-        /// </summary>
-        async Task<SearchRun> SearchAllSources(string q, string columns, string topics, int count, ICollection<string> srcs, CancellationToken ct,
-                                               Action<SearchRun, List<string>> onProgress)
-        {
-            string mirror = null;
-            string field = columns.Contains(",") ? "q" : columns;
-            var jobs = new List<KeyValuePair<string, Task<List<Book>>>>();
-            Action<string, Func<Task<List<Book>>>, int> add = (name, f, secs) =>
-            {
-                Task<List<Book>> t;
-                try { t = Capped(f(), secs, ct); }
-                catch (Exception ex) { var tcs = new TaskCompletionSource<List<Book>>(); tcs.SetException(ex); t = tcs.Task; }
-                jobs.Add(new KeyValuePair<string, Task<List<Book>>>(name, t));
-            };
-            // o sursă care nu răspunde nu ține căutarea pe loc: după limita ei e trecută la erori
-            if (srcs.Contains("LibGen")) add("LibGen", async () => { var o = await LibGen.Search(q, columns, topics, count, ct); mirror = o.Mirror; return o.Books; }, 45);
-            if (srcs.Contains("MotW")) add("MotW", () => Sources.SearchMotw(q, columns, ct), 25);
-            if (srcs.Contains("Randombook")) add("Randombook", () => Sources.SearchRandombook(q, topics, ct), 25);
-            if (srcs.Contains("archive.org")) add("archive.org", () => Sources.SearchArchive(q, columns, count, ct), 25);
-            // Anna's Archive trece de obicei prin verificarea automată a browserului intern (până la ~25 s)
-            if (srcs.Contains("Anna's")) add("Anna's", () => Sources.SearchAnna(q, ct), 60);
-            if (srcs.Contains("Gutenberg")) add("Gutenberg", () => Discovery.Gutenberg(q, field, ct), 20);
-            if (srcs.Contains("Open Library")) add("Open Library", () => Discovery.OpenLibrary(q, field, null, Math.Min(count, 40), ct), 20);
-            if (srcs.Contains("Wikisource") && (field == "t" || field == "q")) add("Wikisource", () => WikisourceAll(q, field == "t", ct), 20);
-            if (srcs.Contains("Google Books"))
-            {
-                string gq = field == "t" ? "intitle:" + q : field == "a" ? "inauthor:" + q : field == "i" ? "isbn:" + q : field == "p" ? "inpublisher:" + q : q;
-                add("Google Books", () => Discovery.GoogleBooks(gq, null, Math.Min(count, 40), ct), 15);
-            }
-            if (jobs.Count == 0) throw new Exception("Nicio sursă bifată. Alege cel puțin o sursă din lista „Surse”.");
-
-            var names = new Dictionary<Task, string>();
-            foreach (var kv in jobs) names[kv.Value] = kv.Key;
-            var pending = names.Keys.ToList();
-
-            // rezultatele surselor terminate, în ordinea fixă a surselor
-            Func<SearchRun> build = () =>
-            {
-                var run = new SearchRun { Mirror = mirror };
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var kv in jobs)
-                {
-                    if (!kv.Value.IsCompleted) continue;
-                    if (kv.Value.Status != TaskStatus.RanToCompletion) { run.Errors.Add(kv.Key + ": " + TaskError(kv.Value)); continue; }
-                    if (kv.Value.Result == null) continue;
-                    int added = 0;
-                    foreach (var b in kv.Value.Result.Take(kv.Key == "Gutenberg" ? count * 2 : count)) if (seen.Add(b.Source + "|" + b.Id)) { run.Books.Add(b); added++; }
-                    run.Parts.Add(kv.Key + " " + added);
-                }
-                return run;
-            };
-
-            while (pending.Count > 0)
-            {
-                var done = await Task.WhenAny(pending);
-                pending.Remove(done);
-                ct.ThrowIfCancellationRequested();
-                if (pending.Count > 0 && onProgress != null) onProgress(build(), pending.Select(p => names[p]).ToList());
-            }
-            var final = build();
-            if (final.Books.Count == 0 && final.Parts.Count == 0)
-                throw new Exception(string.Join("\n", final.Errors));
-            return final;
-        }
-
-        /// <summary>Wikisource în limbile alese (cel mult trei), plus engleza.</summary>
-        async Task<List<Book>> WikisourceAll(string q, bool titleOnly, CancellationToken ct)
-        {
-            var langs = (settings.TopicLangs ?? "ro,en").Split(',').Where(x => x.Length == 2 && x != "la").Take(3).ToList();
-            if (!langs.Contains("en")) langs.Add("en");
-            var tasks = langs.Select(l => Discovery.Wikisource(q, l, titleOnly, 6, ct)).ToList();
-            try { await Task.WhenAll(tasks); } catch { }
-            var ok = tasks.Where(t => t.Status == TaskStatus.RanToCompletion).ToList();
-            if (ok.Count == 0) throw new Exception("Wikisource nu răspunde");
-            var tok = StoreSearch.Tokens(q);
-            return ok.SelectMany(t => t.Result).Where(b => tok.Count == 0 || tok.All(x => StoreSearch.Fold(b.Title).Contains(x))).ToList();
+            var langs = (settings.TopicLangs ?? "ro,en").Split(',').ToList();
+            // fără ConfigureAwait(false) în BookSearch: onProgress rulează pe firul interfeței, în ordine
+            return BookSearch.SearchAll(q, columns, topics, count, srcs, langs, ct, onProgress);
         }
 
         static async Task<T> Capped<T>(Task<T> task, int seconds, CancellationToken ct)
@@ -1012,7 +938,7 @@ namespace BookDownloader
                 TabLabel(tab, "Se caută „" + q + "”  ·  se așteaptă " + string.Join(", ", waiting) + "…");
                 return;
             }
-            TabBooks(tab, run.Books);
+            TabBooks(tab, Relevance.Group(run.Books));
             TabLabel(tab, (run.Books.Count > 0 ? run.Books.Count + " rezultate până acum pentru „" + q + "”" : "Se caută „" + q + "”") +
                               "  ·  se așteaptă " + string.Join(", ", waiting) + "…");
         }
@@ -1027,7 +953,7 @@ namespace BookDownloader
             var ct = cts.Token;
 
             string columns = LibGen.Columns[cmbColumn.SelectedIndex][1];
-            string topics = LibGen.Topics[cmbTopic.SelectedIndex][1];
+            string topics = LibGen.AllTopics;   // căutare generală în toate colecțiile LibGen
             int count = new[] { 25, 50, 100 }[cmbCount.SelectedIndex];
             if (cmbLang.SelectedIndex > 0) count = 100;   // filtrul de limbă elimină o parte din rezultate
             var srcs = ddSources.CheckedKeys;
@@ -1058,9 +984,10 @@ namespace BookDownloader
                 }
                 if (ct.IsCancellationRequested) return;
 
-                TabBooks(tab, run.Books);
+                var rows = Relevance.Group(run.Books);   // aceeași carte din mai multe surse: un rând cu variante
+                TabBooks(tab, rows);
                 UpdateNetworkDots();
-                string info = run.Books.Count + " rezultate" + (shown != q ? " pentru „" + shown + "”" : "") + "  ·  " + string.Join(", ", run.Parts) +
+                string info = rows.Count + (rows.Count == 1 ? " carte" : " cărți") + (rows.Count != run.Books.Count ? " (" + run.Books.Count + " rezultate)" : "") + (shown != q ? " pentru „" + shown + "”" : "") + "  ·  " + string.Join(", ", run.Parts) +
                               (run.Mirror != null ? "  ·  " + run.Mirror : "") + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
                 TabLabel(tab, run.Books.Count == 0 ? "Niciun rezultat pentru „" + q + "”" : info);
                 // am căutat varianta corectată: utilizatorul poate reveni la ce a scris
@@ -1086,14 +1013,21 @@ namespace BookDownloader
             lvBooks.BeginUpdate();
             lvBooks.Items.Clear();
             int lang = bookMode != 0 ? 0 : cmbLang.SelectedIndex;
-            foreach (var b in lastResults)
+            for (int ri = 0; ri < lastResults.Count; ri++)
             {
-                if (ext != null && !string.Equals(b.FileType, ext, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!Languages.Matches(string.IsNullOrEmpty(b.Language) ? TopicFilter.Guess(b.Title) ?? "" : b.Language, lang)) continue;
+                var b0 = lastResults[ri];
+                // un rând poate avea mai multe variante (aceeași carte din mai multe surse): filtrele aleg varianta potrivită
+                Func<Book, bool> ok = v => (ext == null || string.Equals(v.FileType, ext, StringComparison.OrdinalIgnoreCase)) &&
+                                           Languages.Matches(string.IsNullOrEmpty(v.Language) ? TopicFilter.Guess(v.Title) ?? "" : v.Language, lang);
+                var b = ok(b0) ? b0 : b0.Variants == null ? null : b0.Variants.FirstOrDefault(ok);
+                if (b == null) continue;
+                if (b != b0) { b.Variants = b0.Variants; b0.Variants = null; lastResults[ri] = b; }   // varianta potrivită devine rândul afișat
+                var srcs = Relevance.SourcesOf(b).Select(ShortSource).ToList();
+                var fmts = Relevance.FormatsOf(b);
                 var it = new ListViewItem(new[]
                 {
                     b.Title, b.AuthorsText, b.Year.HasValue ? b.Year.Value.ToString() : "", Languages.DisplayFor(b.Language, b.Title, false),
-                    b.FileSize, b.FileType, AccessText(b), b.Source == "Web" ? b.Mirror : ShortSource(b.Source)
+                    b.FileSize, fmts.Count > 1 ? string.Join(", ", fmts) : b.FileType, AccessText(b), string.Join(", ", srcs)
                 });
                 it.Tag = b;
                 lvBooks.Items.Add(it);
@@ -1102,7 +1036,7 @@ namespace BookDownloader
             lvBooks.Visible = lvBooks.Items.Count > 0;
             booksEmpty.Visible = !lvBooks.Visible;
             if (!lvBooks.Visible && booksSearched)
-                booksEmpty.Text = lastResults.Count == 0 ? "Niciun rezultat.\nÎncearcă alt termen sau altă colecție."
+                booksEmpty.Text = lastResults.Count == 0 ? "Niciun rezultat.\nÎncearcă alt termen sau alt câmp (ex. Oriunde)."
                                 : "Niciun rezultat în formatul sau limba aleasă.\nAlege „Orice format” / „Orice limbă”.";
             lvBooks.FitColumn();
             UpdateBookInfo();
@@ -1167,10 +1101,12 @@ namespace BookDownloader
                 dMd5.Text = (b.HasMd5 ? "MD5  " + b.Id : "Sursă: " + (b.Source == "Web" ? b.Mirror : b.Source)) +
                             (b.Note.Length > 0 ? "\n" + b.Note : "") +
                             (!file ? "\nDisponibilitate: " + AccessText(b) : "") +
-                            (b.StrictWeb ? "\nFișier de pe un site necunoscut: se acceptă doar dacă e o carte și e scanat cu Microsoft Defender." : "");
+                            (b.StrictWeb ? "\nFișier de pe un site necunoscut: se acceptă doar dacă e o carte și e scanat cu Microsoft Defender." : "") +
+                            (b.Variants != null ? "\n\nSurse (" + b.Variants.Count + "):\n" + string.Join("\n", b.Variants.Select(v => "• " + Relevance.VariantText(v))) : "");
                 dMetaRows.Visible = true;
                 dDownload.Text = file ? "Descarcă" : b.Access == BookAccess.Page ? "Deschide pagina" : b.Files != null && b.Files.Count > 0 ? "Arată fișierele (" + b.Files.Count + ")" : "Caută fișierele";
-                dLinks.Enabled = file;
+                dLinks.Text = b.Variants != null ? "Alege sursa (" + b.Variants.Count + ")" : "Arată linkurile";
+                dLinks.Enabled = file || b.Variants != null;
                 dOpen.Enabled = dCopy.Enabled = true;
             }
             else
@@ -1180,6 +1116,7 @@ namespace BookDownloader
                 dMd5.Text = "Toate vor fi puse în coada de descărcare.";
                 dMetaRows.Visible = false;
                 dDownload.Text = "Descarcă toate (" + sel.Count + ")";
+                dLinks.Text = "Arată linkurile";
                 dLinks.Enabled = false;
                 dOpen.Enabled = dCopy.Enabled = true;
             }
@@ -1250,13 +1187,16 @@ namespace BookDownloader
             };
         }
 
-        void DownloadSelectedBooks()
+        void DownloadSelectedBooks() { DownloadBooks(SelectedBooks(), lastResults); }
+
+        /// <summary>Descarcă fișierele cărților; results = lista din care vin (rezervele: aceeași carte din alte surse).</summary>
+        void DownloadBooks(List<Book> all, List<Book> results)
         {
-            var all = SelectedBooks();
             if (all.Count == 0) return;
             var sel = all.Where(b => b.Access == BookAccess.File).ToList();
-            if (sel.Count == 0) { ActOnCatalogBook(all[0]); return; }
-            var pool = lastResults.Where(b => b.Access == BookAccess.File).ToList();
+            if (sel.Count == 0) { ShowPage(pageBooks, navBooks); ActOnCatalogBook(all[0]); return; }
+            // rezervele: aceeași carte din alte surse (variantele rândurilor și celelalte rezultate)
+            var pool = results.SelectMany(b => b.Variants ?? new List<Book> { b }).Where(b => b.Access == BookAccess.File).Distinct().ToList();
             foreach (var b in sel)
             {
                 var book = b;
@@ -1268,6 +1208,7 @@ namespace BookDownloader
                     ExpectedMd5 = book.HasMd5 ? book.Id.ToLowerInvariant() : null,
                     BrowserFallback = BookPage(book, true),
                     StrictBook = book.StrictWeb,
+                    IsBook = true,
                 };
                 item.Sources.Add(MakeSource(book, false));
                 // dacă fișierul cerut nu se poate lua de nicăieri, aplicația încearcă alte fișiere ale aceleiași cărți

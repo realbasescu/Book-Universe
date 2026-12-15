@@ -37,6 +37,8 @@ import io.github.realbasescu.bookdownloader.Http
 import io.github.realbasescu.bookdownloader.LandingPdf
 import io.github.realbasescu.bookdownloader.Mirrors
 import io.github.realbasescu.bookdownloader.SciHub
+import io.github.realbasescu.bookdownloader.LibGen
+import io.github.realbasescu.bookdownloader.Relevance
 import io.github.realbasescu.bookdownloader.Settings
 import io.github.realbasescu.bookdownloader.Sources
 import io.github.realbasescu.bookdownloader.Updater
@@ -44,6 +46,9 @@ import io.github.realbasescu.bookdownloader.safe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.github.realbasescu.bookdownloader.Bibliography
+import io.github.realbasescu.bookdownloader.Work
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 const val BACK_TEXT = "← Înapoi la rezultatele anterioare"
@@ -79,7 +84,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var bookQuery by mutableStateOf("")
     var bookColumn by mutableStateOf("t")
-    var bookTopics by mutableStateOf("l")
+    /** Căutare generală în toate colecțiile LibGen (filtrul „Colecție” a fost scos, ca pe Windows). */
+    val bookTopics = LibGen.ALL_TOPICS
     var topicQuery by mutableStateOf("")
     var deepTitle by mutableStateOf("")
     var deepAuthor by mutableStateOf("")
@@ -108,7 +114,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val run: suspend (String) -> BookSearch.Outcome = { text ->
                     withContext(Dispatchers.IO) {
-                        BookSearch.search(text, bookColumn, bookTopics, sources, count, Settings.topicLangs.toList()) { partial -> viewModelScope.launch { if (t.busy) t.results = partial } }
+                        BookSearch.search(text, bookColumn, bookTopics, sources, count, Settings.topicLangs.toList()) { partial -> viewModelScope.launch { if (t.busy) t.results = Relevance.group(partial) } }
                     }
                 }
                 var out = run(q)
@@ -122,11 +128,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (second.books.isNotEmpty()) { out = second; shown = sugg }
                     }
                 }
-                t.results = out.books
+                // aceeași carte din mai multe surse: un rând cu variante (ca pe Windows)
+                val rows = Relevance.group(out.books)
+                t.results = rows
                 t.errors = out.errors
                 if (shown != q) { t.linkText = "Am căutat „$shown”. Caută exact „$q”"; t.linkQuery = "=$q" }
                 t.status = if (out.books.isEmpty()) "Nimic găsit" + (if (out.errors.isNotEmpty()) " (unele surse nu au răspuns)" else "")
-                else "${out.books.size} rezultate · " + out.counts.filter { it.value > 0 }.entries.joinToString(", ") { "${it.key} ${it.value}" }
+                else "${rows.size} " + (if (rows.size == 1) "carte" else "cărți") + (if (rows.size != out.books.size) " (${out.books.size} rezultate)" else "") + " · " + out.counts.filter { it.value > 0 }.entries.joinToString(", ") { "${it.key} ${it.value}" }
                 if (out.books.isEmpty()) t.empty = "Încearcă alt câmp (Oriunde), mai puține cuvinte sau alte surse."
                 verifyGoogleLinks(out.books)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
@@ -165,22 +173,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     Discovery.topicSearch(q, langs, sources, { v ->
                         forms = v.joinToString(" · ") { it.text }
                         viewModelScope.launch { t.status = "Caut: $forms" }
-                    }) { now -> viewModelScope.launch { if (t.busy) { t.results = now; t.status = "${now.size} cărți până acum · $forms" } } }
+                    }) { now -> viewModelScope.launch { if (t.busy) { t.results = Relevance.group(Relevance.workFilter(now, q)); t.status = "${t.results.size} cărți până acum · $forms" } } }
                 }
-                t.results = out.books
+                // tema e chiar titlul unei opere („Moartea fericită”): doar opera, traducerile ei și cărțile cu expresia în titlu
+                val kept = Relevance.workFilter(out.books, q)
+                val dropped = out.dropped + (out.books.size - kept.size)
+                val books = Relevance.group(kept)
+                t.results = books
                 t.errors = out.errors
                 val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - started) / 1000.0)
-                t.status = if (out.books.isEmpty()) "Nicio carte găsită pentru „$q”" else
-                    out.books.size.toString() + (if (out.partial) " cărți cu o parte din cuvintele temei" else " cărți despre „$q”") + " · " +
-                        out.books.groupBy { it.source }.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} ${it.value.size}" } +
+                t.status = if (books.isEmpty()) "Nicio carte găsită pentru „$q”" else
+                    books.size.toString() + (if (out.partial) " cărți cu o parte din cuvintele temei" else " cărți despre „$q”") + " · " +
+                        kept.groupBy { it.source }.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} ${it.value.size}" } +
                         " · ${out.variants.size} " + (if (out.variants.size == 1) "limbă" else "limbi") +
-                        (if (out.dropped > 0) " · ${out.dropped} ascunse (altă temă sau altă limbă)" else "") + " · $secs s" +
+                        (if (dropped > 0) " · ${dropped} ascunse (altă temă sau altă limbă)" else "") + " · $secs s" +
                         (if (Discovery.crossrefFellBack) " · Crossref ocupat: rezerva OpenAlex" else "")
-                t.empty = if (out.books.isNotEmpty()) null else if (out.dropped > 0)
-                    "Niciun rezultat pe temă în limbile alese (${out.dropped} cărți ascunse: altă temă sau altă limbă). Încearcă o formulare mai generală sau mai multe limbi."
+                t.empty = if (books.isNotEmpty()) null else if (dropped > 0)
+                    "Niciun rezultat pe temă în limbile alese (${dropped} cărți ascunse: altă temă sau altă limbă). Încearcă o formulare mai generală sau mai multe limbi."
                 else "Niciun rezultat. Încearcă o formulare mai generală sau mai multe limbi și cataloage."
-                startFileChecks(out.books.filter { it.access != BookAccess.FILE && it.access != BookAccess.PAGE }.take(15))
-                verifyGoogleLinks(out.books)
+                startFileChecks(books.filter { it.access != BookAccess.FILE && it.access != BookAccess.PAGE }.take(15))
+                verifyGoogleLinks(kept)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 t.status = "Căutarea tematică a eșuat: ${e.message}"; t.empty = null
             } finally { t.busy = false }
@@ -375,7 +387,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun visibleBooks(list: List<Book>): List<Book> {
         val lang = Settings.bookLang.ifEmpty { null }
         val fmt = Settings.bookFormat
-        val f = list.filter { (fmt.isEmpty() || it.fileType.equals(fmt, true)) && Languages.matches(it.language, it.title, lang) }
+        // un rând poate avea mai multe variante (aceeași carte din mai multe surse): filtrele aleg varianta potrivită
+        fun ok(v: Book) = (fmt.isEmpty() || v.fileType.equals(fmt, true)) && Languages.matches(v.language, v.title, lang)
+        val f = list.mapNotNull { b0 ->
+            if (ok(b0)) b0 else b0.variants?.firstOrNull { ok(it) }?.let { v -> v.copy().also { it.variants = b0.variants } }
+        }
         return when (bookSort) {
             1 -> f.sortedByDescending { it.year ?: 0 }
             2 -> f.sortedBy { it.year ?: 9999 }
@@ -440,13 +456,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadBook(b: Book) {
-        if (b.access != BookAccess.FILE && (b.access == BookAccess.CATALOG || !b.files.isNullOrEmpty())) { actOnCatalogBook(b); return }
+        // o previzualizare (fragment) nu e cartea: se caută fișierele cărții întregi, ca la o fișă de catalog
+        if (b.access != BookAccess.FILE && (b.access == BookAccess.CATALOG || b.access == BookAccess.PREVIEW || !b.files.isNullOrEmpty())) { actOnCatalogBook(b); return }
         if (b.access != BookAccess.FILE) { Files.openUrl(ctx, b.infoUrl ?: Sources.browserPagesFor(b).firstOrNull()); return }
         val name = b.suggestedFileName()
-        val item = DownloadItem(name, b.source, strictBook = b.strictWeb, browserFallback = Sources.browserPagesFor(b).firstOrNull())
+        val item = DownloadItem(name, b.source, strictBook = b.strictWeb, browserFallback = Sources.browserPagesFor(b).firstOrNull(), isBook = true)
         item.sizeHint = Fmt.parseSize(b.fileSize)
         item.sources.add(sourceFor(b, false))
-        for (alt in Sources.equivalents(b, tab.results)) item.sources.add(sourceFor(alt, true))
+        // rezervele: aceeași carte din alte surse (variantele rândului și celelalte rezultate)
+        val pool = (b.variants ?: emptyList()) + tab.results.flatMap { it.variants ?: listOf(it) }
+        for (alt in Sources.equivalents(b, pool.distinct())) item.sources.add(sourceFor(alt, true))
         DownloadManager.enqueue(item)
         Files.toast(ctx, "Adăugat în Descărcări: ${b.title}")
     }
@@ -489,10 +508,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 articles = out.articles
                 articleErrors = out.errors
+                startArticleChecks(out.articles.take(60))
                 val free = out.articles.count { it.oaUrl != null }
                 articleStatus = (if (out.articles.isEmpty()) "Nimic găsit" else "${out.articles.size} articole · $free cu PDF liber") +
                     (if (out.variants.size > 1) " · " + out.variants.joinToString(" · ") { it.text } else "") +
-                    (if (out.hidden > 0) " · ${out.hidden} ascunse (" + (if (articleSearchMode == 0) "altă temă sau altă limbă" else "altă limbă") + (if (onlyPdf) " sau fără PDF" else "") + ")" else "")
+                    (if (out.hidden > 0) " · ${out.hidden} ascunse (" + (if (articleSearchMode == 0) "altă temă sau altă limbă" else if (articleSearchMode == 2) "alt autor sau altă limbă" else "alt titlu sau altă limbă") + (if (onlyPdf) " sau fără PDF" else "") + ")" else "")
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 articleStatus = "Căutarea a eșuat: ${e.message}"
             } finally { articleBusy = false }
@@ -500,6 +520,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopArticles() { articleJob?.cancel(); articleBusy = false }
+
+    /** Crește când articolele afișate se schimbă pe loc (verificarea PDF-urilor). */
+    var articleRev by mutableStateOf(0); private set
+    private var articleCheckJob: Job? = null
+
+    /**
+     * Verifică în fundal (ca pe Windows) ce scrie la „PDF liber”: linkul chiar duce la un PDF (altfel se caută PDF-ul pe
+     * pagina lui sau linkul se scoate), iar pentru articolele doar cu DOI se caută un PDF liber pe pagina articolului.
+     * 8 în paralel, cu limite scurte: e doar o indicație, descărcarea încearcă oricum tot.
+     */
+    private fun startArticleChecks(list: List<Article>) {
+        articleCheckJob?.cancel()
+        val todo = list.filter { it.source != "Web" && !it.verified && (it.oaUrl != null || it.doi.isNotEmpty()) }.take(40)
+        if (todo.isEmpty()) return
+        todo.forEach { it.check = "verific PDF…" }
+        articleRev++
+        articleCheckJob = viewModelScope.launch {
+            val gate = Semaphore(8)
+            try {
+                todo.map { a ->
+                    launch {
+                        gate.withPermit {
+                            val hadOa = a.oaUrl != null
+                            val found = withContext(Dispatchers.IO) { safe { verifyArticlePdf(a) } }
+                            a.check = null
+                            if (found != null) {
+                                a.oaUrl = found.first; a.verified = true
+                                a.note = "PDF verificat" + (if (found.second > 0) ", " + Fmt.size(found.second) else "") + " pe " + Http.hostOf(found.first)
+                            } else if (hadOa) {
+                                a.oaUrl = null   // linkul „liber” nu duce la un PDF: nu-l mai prezentăm ca descărcabil
+                                a.note = "linkul liber oferit de sursă nu duce la un PDF"
+                            }
+                            articleRev++
+                        }
+                    }
+                }.joinAll()
+            } finally { todo.forEach { it.check = null }; articleRev++ }
+        }
+    }
+
+    /** PDF-ul liber al unui articol: linkul sursei, PDF-ul de pe pagina lui, apoi de pe pagina articolului (DOI); null dacă nu e. */
+    private suspend fun verifyArticlePdf(a: Article): Pair<String, Long>? {
+        val tried = HashSet<String>()
+        // candidații de pe o pagină se încearcă în paralel; câștigă primul din listă care e chiar un PDF
+        suspend fun tryAll(urls: List<String?>): Pair<String, Long>? = kotlinx.coroutines.coroutineScope {
+            val cand = urls.filterNotNull().filter { tried.add(it) }.take(3)
+            val probes = cand.map { u -> async { safe { DeepSearch.probe(u, 10_000) } } }.awaitAll()
+            cand.indices.firstOrNull { probes[it]?.type == "pdf" }?.let { cand[it] to (probes[it]?.size ?: -1L) }
+        }
+        val oa = a.oaUrl
+        if (oa != null) { tryAll(listOf(oa))?.let { return it }; tryAll(LandingPdf.find(oa, 12_000))?.let { return it } }
+        val landing = a.pageUrl ?: (if (a.doi.isNotEmpty()) "https://doi.org/" + a.doi else null)
+        if (landing != null && landing != oa) tryAll(LandingPdf.find(landing, 12_000))?.let { return it }
+        return null
+    }
 
     fun downloadArticle(a: Article) {
         if (a.oaUrl == null && a.doi.isEmpty()) { Files.openUrl(ctx, a.pageUrl); return }
@@ -595,7 +670,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     Updater.download(ctx, info) { f -> Updater.setStatus(Updater.Status.Downloading(info, f)) }
                 }
                 Updater.setStatus(Updater.Status.Installing(info))
-                withContext(Dispatchers.IO) { Updater.install(ctx, apk) }
+                try { withContext(Dispatchers.IO) { Updater.install(ctx, apk) } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    // unele telefoane refuză sesiunea PackageInstaller: instalatorul obișnuit al telefonului
+                    Updater.setStatus(Updater.Status.Error("Instalarea automată a fost refuzată (${e.message}); apasă „Instalează manual”.", info))
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 Updater.setStatus(Updater.Status.Error(e.message ?: Http.describe(e), info))
             }
@@ -614,4 +694,89 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (Settings.autoUpdateMirrors) refreshMirrors(silent = true)
         if (Settings.autoCheckUpdates) checkUpdates(manual = false)
     }
+
+    // ------------------------------------------------------------------ Bibliografie
+    var biblioQuery by mutableStateOf("")
+    var biblioWhat by mutableStateOf(0)               // 0 cărți și articole, 1 doar cărți, 2 doar articole
+    var biblioOnlyDownloadable by mutableStateOf(false)
+    var biblioWorks by mutableStateOf<List<Work>>(emptyList()); private set
+    var biblioBusy by mutableStateOf(false); private set
+    var biblioStatus by mutableStateOf(""); private set
+    var biblioErrors by mutableStateOf<List<String>>(emptyList()); private set
+    var biblioSearched by mutableStateOf(false); private set
+    private var biblioJob: Job? = null
+
+    /** Toată opera autorului: cărți și articole, câte un rând pe lucrare (Bibliography, ca pe Windows). */
+    fun searchBiblio() {
+        val q = biblioQuery.trim()
+        if (q.isEmpty()) return
+        biblioJob?.cancel()
+        biblioBusy = true; biblioSearched = true; biblioWorks = emptyList(); biblioErrors = emptyList()
+        biblioStatus = "Caut cărțile și articolele lui „$q”…"
+        val t0 = System.currentTimeMillis()
+        biblioJob = viewModelScope.launch {
+            try {
+                val run = withContext(Dispatchers.IO) {
+                    Bibliography.collect(q, biblioWhat != 2, biblioWhat != 1, Settings.topicLangs.toList()) { part ->
+                        viewModelScope.launch {
+                            if (!biblioBusy) return@launch
+                            biblioWorks = part.works
+                            biblioStatus = summary(part) + " · caut în continuare" + (if (part.booksDone) " articolele" else if (part.articlesDone) " cărțile" else "") + "…"
+                        }
+                    }
+                }
+                biblioWorks = run.works
+                biblioErrors = run.errors
+                biblioStatus = if (run.works.isEmpty()) "Nicio lucrare a lui „$q”" else summary(run) + " · " + "%.1f s".format((System.currentTimeMillis() - t0) / 1000.0)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                biblioStatus = "Căutarea a eșuat: ${e.message}"
+            } finally { biblioBusy = false }
+        }
+    }
+
+    private fun summary(r: Bibliography.Run): String {
+        val langs = r.works.flatMap { it.languages }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(4).map { it.key }
+        return "${r.works.size} lucrări: ${r.books} cărți, ${r.articles} articole" + (if (langs.isNotEmpty()) " · " + langs.joinToString(", ") else "")
+    }
+
+    fun stopBiblio() { biblioJob?.cancel(); biblioBusy = false; biblioStatus = "Oprit. " + biblioStatus.substringBefore(" · caut") }
+
+    /** Descarcă lucrarea: cartea din cea mai bună sursă (celelalte sunt rezerve), articolul ca PDF (liber, apoi după DOI). */
+    fun downloadWork(w: Work) {
+        if (w.isArticle) {
+            val a = w.articles.sortedWith(compareBy<Article>({ if (it.oaUrl != null) 0 else 1 }, { if (it.doi.isNotEmpty()) 0 else 1 })).firstOrNull() ?: return
+            downloadArticle(a); return
+        }
+        val b = w.book ?: return
+        val vs = b.variants ?: listOf(b)
+        val file = vs.firstOrNull { it.access == BookAccess.FILE }
+        if (file == null) { openWorkInBooks(w); return }
+        val pick = file.copy().also { it.variants = vs }
+        downloadBook(pick)
+    }
+
+    /** Toate exemplarele lucrării în pagina Cărți (de unde se alege sursa) sau înregistrările ei în pagina Articole. */
+    fun openWorkInBooks(w: Work) {
+        if (w.isArticle) {
+            articleMode = 1
+            articles = w.articles.toList()
+            articleErrors = emptyList()
+            articleSearched = true
+            articleStatus = "${w.articles.size} " + (if (w.articles.size == 1) "înregistrare" else "înregistrări") + " pentru „" + Discovery.shortTitle(w.title) + "” (din Bibliografie)"
+            startArticleChecks(articles)
+            navRequest = "articles"
+            return
+        }
+        val b = w.book ?: return
+        val vs = (b.variants ?: listOf(b)).map { it.copy() }
+        bookMode = 0
+        val t = tab
+        t.job?.cancel(); t.busy = false
+        rememberBack(t)
+        t.results = vs
+        t.status = "${vs.size} " + (if (vs.size == 1) "exemplar" else "exemplare") + " pentru „" + Discovery.shortTitle(w.title) + "” (din Bibliografie)"
+        t.linkText = BACK_TEXT; t.linkQuery = null
+        navRequest = "books"
+    }
+
 }

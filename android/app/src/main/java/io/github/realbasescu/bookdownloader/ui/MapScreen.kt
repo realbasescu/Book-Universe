@@ -72,8 +72,7 @@ private object TileProxy {
     @Volatile private var client: OkHttpClient? = null
     /** Se apelează o dată pe sesiune, când harta trece pe plăcile salvate. */
     @Volatile var onOffline: (() -> Unit)? = null
-    /** Harta a trecut pe datele salvate în această sesiune (plăcile salvate și străzile offline). */
-    @Volatile var announced = false; private set
+    @Volatile private var announced = false
     private val ancestors = object : LruCache<String, Bitmap>(12) {}
 
     private fun client(ctx: Context): OkHttpClient = client ?: synchronized(this) {
@@ -89,7 +88,7 @@ private object TileProxy {
         val m = tileRx.find(url) ?: return missing()
         val (z, x, y) = m.destructured.toList().map { it.toInt() }
         if (System.currentTimeMillis() >= pauseUntil) network(ctx, url)?.let { return png(it) }
-        // serverul n-a trimis placa: harta merge offline (plăcile salvate, plus străzile din jurul magazinelor desenate de pagină)
+        // serverul n-a trimis placa: harta merge offline cu plăcile salvate
         offlineUsed()
         offline(ctx, z, x, y)?.let { return png(it) }
         return missing()
@@ -214,7 +213,6 @@ private class MapBridge(private val ctx: Context, private val web: () -> WebView
                 val f = Settings.mapFilters.split(',')
                 send(JSONObject().put("type", "filters").put("a", "a" in f).put("l", "l" in f).put("site", "site" in f).toString())
                 send(JSONObject().put("type", "busy").put("text", "Încarc anticariatele și librăriile…").toString())
-                if (TileProxy.announced) send("{\"type\":\"offline\"}")
                 io.launch {
                     val data = runCatching { MapData.get(ctx) }.getOrNull()
                     send(JSONObject().put("type", "busy").put("text", "").toString())
@@ -250,10 +248,22 @@ fun MapScreen() {
     DisposableEffect(Unit) {
         TileProxy.onOffline = {
             bridge.send(JSONObject().put("type", "toast").put("ms", 9000)
-                .put("text", "Serverele OpenStreetMap nu trimit acum harta: folosesc harta și străzile salvate în aplicație (offline).").toString())
-            bridge.send("{\"type\":\"offline\"}")
+                .put("text", "Serverele OpenStreetMap nu trimit acum harta: folosesc harta salvată în aplicație (offline).").toString())
         }
         onDispose { TileProxy.onOffline = null; bridge.close() }
+    }
+    // în fundal WebView-ul nu mai desenează; la revenire își reia desenarea (altfel harta putea rămâne înghețată)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> holder[0]?.onPause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> holder[0]?.onResume()
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
     }
 
     AndroidView(

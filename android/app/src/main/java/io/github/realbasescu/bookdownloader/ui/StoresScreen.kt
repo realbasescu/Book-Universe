@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.realbasescu.bookdownloader.Files
@@ -74,12 +75,13 @@ import io.github.realbasescu.bookdownloader.StoreStatus
 @Composable
 fun ShopsScreen(vm: AppViewModel) {
     var seg by rememberSaveable { mutableStateOf(0) }
+    val focus = LocalFocusManager.current
     androidx.compose.runtime.LaunchedEffect(vm.navRequest) { if (vm.navRequest == "shops") { seg = 0; vm.navRequest = null } }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 listOf("Disponibilitate", "Hartă").forEachIndexed { i, m ->
-                    SegmentedButton(selected = seg == i, onClick = { seg = i }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(m) }
+                    SegmentedButton(selected = seg == i, onClick = { focus.clearFocus(force = true); seg = i }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(m) }
                 }
             }
         }
@@ -119,11 +121,12 @@ fun StoresScreen(vm: AppViewModel) {
             Text(StoreQuery.HINTS[Settings.storeMode] ?: "", style = MaterialTheme.typography.bodySmall, color = x.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                 item {
+                    Settings.version.collectAsState().value   // eticheta urmează setările și în LazyRow
                     val n = StoreCatalog.active(Settings.storeCategories, Settings.storeCities, Settings.storeOnline).size
                     AssistChip(onClick = { filters = true }, label = run { val t = "Magazine: $n" + if (Settings.storeCities.isEmpty()) "" else " · " + Settings.storeCities.size + " orașe"; { Text(t) } },
                         leadingIcon = { Icon(Icons.Outlined.Place, null, Modifier.size(18.dp)) })
                 }
-                item { DropChip("Ediția", KINDS, kind) { Settings.storeKind = it } }
+                item { Settings.version.collectAsState().value; DropChip("Ediția", KINDS, kind) { Settings.storeKind = it } }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.searchStores() }, enabled = vm.storeTitle.isNotBlank() || vm.storeAuthor.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Verifică disponibilitatea") }

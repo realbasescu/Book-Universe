@@ -18,6 +18,10 @@ class DownloadLinks(val mirror: String, val adsPage: String) {
 object LibGen {
     /** Câmpurile de căutare: eticheta și coloanele LibGen. */
     val COLUMNS = listOf("Titlu" to "t", "Autor" to "a", "ISBN" to "i", "Serie" to "s", "Editură" to "p", "Oriunde" to "t,a,s,y,p,i")
+    /** Rândurile unei pagini de rezultate LibGen. */
+    const val PAGE_SIZE = 25
+    /** Toate colecțiile LibGen: căutarea generală (filtrul „Colecție” a fost scos). */
+    const val ALL_TOPICS = "l,f,r,c,m"
     val TOPICS = listOf("Non-ficțiune" to "l", "Ficțiune" to "f", "Ficțiune rusă" to "r", "Benzi desenate" to "c", "Reviste" to "m", "Toate colecțiile" to "l,f,r,c,m")
 
     private const val COL_TITLE = 0; private const val COL_AUTHORS = 1; private const val COL_PUBLISHER = 2; private const val COL_YEAR = 3
@@ -66,7 +70,13 @@ object LibGen {
                     if (next < mirrors.size) startNext()
                     continue
                 }
-                val books = parseSearchResults(r.body)
+                val books = parseSearchResults(r.body).toMutableList()
+                // LibGen trimite 25 de rânduri pe pagină oricât ar cere „res”: pentru 50 sau 100 se cer și paginile următoare
+                if (books.size >= PAGE_SIZE && results > PAGE_SIZE) {
+                    val more = (2..(results + PAGE_SIZE - 1) / PAGE_SIZE).map { pg -> async { safe { Http.getText("https://$mirror/$path&page=$pg") } } }.awaitAll()
+                    val ids = books.map { it.id }.toHashSet()
+                    for (m in more) if (m != null && m.ok) parseSearchResults(m.body).forEach { if (ids.add(it.id)) books.add(it) }
+                }
                 books.forEach { it.mirror = mirror }
                 Mirrors.workingLibGen = mirror
                 return@coroutineScope books

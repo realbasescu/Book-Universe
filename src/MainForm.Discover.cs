@@ -71,6 +71,7 @@ namespace BookDownloader
                 case BookAccess.Free: return "liber online";
                 case BookAccess.Borrow: return "împrumut online";
                 case BookAccess.Page: return "pagină web";
+                case BookAccess.Preview: return "previzualizare";
                 default: return "doar fișă";
             }
         }
@@ -79,7 +80,7 @@ namespace BookDownloader
         {
             string t = AccessText(b);
             if (t == "descărcabil" || t == "fișier verificat" || Regex.IsMatch(t, @"^\d+ fișier")) return Theme.Success;
-            if (t == "fișier probabil") return Theme.Warning;
+            if (t == "fișier probabil" || t == "previzualizare") return Theme.Warning;
             if (t == "liber online" || t == "pagină web") return Theme.Accent;
             if (t == "împrumut online") return Theme.Ink(0xFB923C);
             if (t.StartsWith("caut")) return Theme.Accent2;
@@ -212,7 +213,7 @@ namespace BookDownloader
                             if (res == null) { if (!errors.Any(e => e.StartsWith(job.Key))) errors.Add(job.Key + ": " + err); return; }
                             slots[idx] = res;
                             int n; counts.TryGetValue(job.Key, out n); counts[job.Key] = n + res.Count;
-                            var now = TopicFilter.Apply(Discovery.Interleave(slots.Where(x => x != null).ToList(), 400), variants, langs);
+                            var now = Relevance.Group(Relevance.WorkFilter(TopicFilter.Apply(Discovery.Interleave(slots.Where(x => x != null).ToList(), 400), variants, langs), q));
                             TabBooks(tab, now);
                             TabLabel(tab, now.Count + " cărți până acum  ·  " + forms);
                         });
@@ -223,8 +224,10 @@ namespace BookDownloader
                 ct.ThrowIfCancellationRequested();
                 var all = Discovery.Interleave(slots.Where(x => x != null).ToList(), 400);
                 bool partial;
-                var final = TopicFilter.Apply(all, variants, langs, out partial);
-                int dropped = all.Count - final.Count;
+                // tema e chiar titlul unei opere („Moartea fericită”): doar opera, traducerile ei și cărțile care au expresia în titlu
+                var kept = Relevance.WorkFilter(TopicFilter.Apply(all, variants, langs, out partial), q);
+                int dropped = all.Count - kept.Count;
+                var final = Relevance.Group(kept);
                 TabBooks(tab, final);
                 string info = final.Count + (partial ? " cărți cu o parte din cuvintele temei „" + q + "” (niciuna nu le are pe toate)  ·  " : " cărți despre „" + q + "”  ·  ") + string.Join(", ", final.GroupBy(b => b.Source).OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count())) +
                               "  ·  " + variants.Count + (variants.Count == 1 ? " limbă" : " limbi") +
@@ -264,7 +267,14 @@ namespace BookDownloader
                     if (ct.IsCancellationRequested) return;
                     BeginInvokeSafe(() =>
                     {
-                        if (p != null && FileSafety.BookTypes.Contains(p.Type))
+                        if (p != null && FileSafety.BookTypes.Contains(p.Type) && Relevance.LooksLikePreview(p.Type, p.Size, p.Pages, url))
+                        {
+                            // Google Books dă uneori doar câteva pagini: previzualizare, nu carte
+                            b.Access = BookAccess.Preview;
+                            b.Pages = p.Pages;
+                            b.Note = "previzualizare: " + (p.Pages > 0 ? p.Pages + " pagini" : "fragment") + ", nu cartea întreagă";
+                        }
+                        else if (p != null && FileSafety.BookTypes.Contains(p.Type))
                         {
                             b.Note = "verificat: " + p.Type.ToUpperInvariant() + (p.Size > 0 ? ", " + DownloadItem.FormatSize(p.Size) : "");
                             if (p.Size > 0) b.FileSize = DownloadItem.FormatSize(p.Size);
@@ -381,13 +391,23 @@ namespace BookDownloader
             tab.BackLinkQuery = tab.LinkQuery;
         }
 
-        void ShowFilesView(Book b, List<Book> files)
+        /// <summary>Variantele unui rând (aceeași carte din mai multe surse), fiecare cu formatul, mărimea, anul, editura și sursa ei.</summary>
+        void ShowVariants(Book b)
+        {
+            // copii fără variante: rândul grupat rămâne neschimbat în lista la care se revine
+            var vs = b.Variants.Select(v => v.Copy()).ToList();
+            ShowFilesView(b, vs, vs.Count + " surse pentru „" + ShortTitle(b.Title) + "”: alege varianta de descărcat");
+        }
+
+        void ShowFilesView(Book b, List<Book> files) { ShowFilesView(b, files, null); }
+
+        void ShowFilesView(Book b, List<Book> files, string label)
         {
             var tab = CurTab;
             RememberBack(tab);
             lastResults = files.ToList();
             ShowResults();
-            TabLabel(tab, files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + ShortTitle(b.Title) + "”");
+            TabLabel(tab, label ?? files.Count + (files.Count == 1 ? " fișier" : " fișiere") + " pentru „" + ShortTitle(b.Title) + "”");
             TabLink(tab, BackText, null);
             if (lvBooks.Items.Count > 0) { lvBooks.Items[0].Selected = true; lvBooks.Focus(); }
         }

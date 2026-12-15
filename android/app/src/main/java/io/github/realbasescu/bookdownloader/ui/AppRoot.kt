@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.realbasescu.bookdownloader.BuildConfig
 import io.github.realbasescu.bookdownloader.DownloadManager
@@ -69,6 +71,7 @@ import io.github.realbasescu.bookdownloader.Updater
 enum class Tab(val key: String, val label: String, val icon: ImageVector) {
     BOOKS("books", "Cărți", Icons.AutoMirrored.Outlined.MenuBook),
     ARTICLES("articles", "Articole", Icons.AutoMirrored.Outlined.Article),
+    BIBLIO("biblio", "Bibliografie", Icons.AutoMirrored.Outlined.LibraryBooks),
     SHOPS("shops", "Librării", Icons.Outlined.Storefront),
     DOWNLOADS("downloads", "Descărcări", Icons.Outlined.Download),
     SETTINGS("settings", "Setări", Icons.Outlined.Settings),
@@ -83,7 +86,13 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
     LaunchedEffect(requestedTab) {
         if (requestedTab != null) { Tab.entries.firstOrNull { it.key == requestedTab }?.let { tab = it }; onTabConsumed() }
     }
-    LaunchedEffect(vm.navRequest) { if (vm.navRequest == "shops") tab = Tab.SHOPS }
+    LaunchedEffect(vm.navRequest) {
+        when (vm.navRequest) {
+            "shops" -> tab = Tab.SHOPS
+            "books" -> { tab = Tab.BOOKS; vm.navRequest = null }
+            "articles" -> { tab = Tab.ARTICLES; vm.navRequest = null }
+        }
+    }
     val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     val perms = remember {
@@ -107,6 +116,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
                 when (tab) {
                     Tab.BOOKS -> BooksScreen(vm, perms)
                     Tab.ARTICLES -> ArticlesScreen(vm, perms)
+                    Tab.BIBLIO -> BiblioScreen(vm, perms)
                     Tab.SHOPS -> ShopsScreen(vm)
                     Tab.DOWNLOADS -> DownloadsScreen()
                     Tab.SETTINGS -> SettingsScreen(vm)
@@ -144,7 +154,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
                         NavigationBarItem(
                             selected = tab == t, onClick = { tab = t },
                             icon = { TabIcon(t, active) },
-                            label = { Text(t.label, maxLines = 1, overflow = TextOverflow.Clip, style = MaterialTheme.typography.labelSmall) },
+                            label = { Text(t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp)) },
                             colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
                         )
                     }
@@ -158,6 +168,11 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
 private fun TabIcon(t: Tab, active: Int) {
     if (t == Tab.DOWNLOADS && active > 0) BadgedBox(badge = { Badge { Text("$active") } }) { Icon(t.icon, t.label) }
     else Icon(t.icon, t.label)
+}
+
+private fun manualInstall(ctx: android.content.Context, apk: java.io.File) {
+    try { ctx.startActivity(Updater.manualInstallIntent(ctx, apk)) }
+    catch (e: Exception) { Updater.setStatus(Updater.Status.Error("Nu pot deschide instalatorul: ${e.message}")) }
 }
 
 /** Versiune nouă pe GitHub: banda de sus, cu descărcarea și instalarea. */
@@ -193,10 +208,16 @@ fun UpdateBanner(vm: AppViewModel) {
                 val s = st
                 if (s is Updater.Status.Downloading) LinearProgressIndicator(progress = { s.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 val info = when (s) { is Updater.Status.Available -> s.info; is Updater.Status.Error -> s.info; else -> null }
+                // după descărcare: instalatorul obișnuit al telefonului, dacă fereastra de confirmare nu apare sau instalarea e refuzată
+                val apk = Updater.lastApk?.takeIf { it.exists() && (s is Updater.Status.Installing || s is Updater.Status.Error) }
+                if (apk != null && info == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { manualInstall(ctx, apk) }) { Text("Instalează manual") }
+                }
                 if (info != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         if (info.notes.isNotBlank()) TextButton(onClick = { notes = true }) { Text("Ce e nou") }
-                        TextButton(onClick = { vm.skipUpdate(info) }) { Text("Mai târziu") }
+                        if (apk != null) TextButton(onClick = { manualInstall(ctx, apk) }) { Text("Instalează manual") }
+                        else TextButton(onClick = { vm.skipUpdate(info) }) { Text("Mai târziu") }
                         TextButton(onClick = {
                             if (!Updater.canInstall(ctx)) needPermission = true else vm.installUpdate(info)
                         }) { Text(if (s is Updater.Status.Error) "Încearcă din nou" else "Actualizează") }

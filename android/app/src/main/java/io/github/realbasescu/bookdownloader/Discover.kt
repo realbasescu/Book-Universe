@@ -576,14 +576,20 @@ object DeepSearch {
         b.strictWeb = true
         if (r.author.isNotEmpty()) b.authors.add(r.author)
         b.directUrls.add(fileUrl)
+        b.pages = probe.pages
+        // doar un fragment (previzualizarea editurii, „sample”, câteva pagini): nu „descărcabil”, ci separat
+        if (Relevance.looksLikePreview(probe.type, probe.size, probe.pages, fileUrl)) {
+            b.access = BookAccess.PREVIEW
+            b.note = "previzualizare (fragment" + (if (probe.pages > 0) ", ${probe.pages} pagini" else "") + "), nu cartea întreagă · găsit prin " + engine
+        }
         prog.found++
         onHit(b)
     }
 
-    class Probe(val type: String, val size: Long, val pdfTitle: String, val finalUrl: String)
+    class Probe(val type: String, val size: Long, val pdfTitle: String, val finalUrl: String, val pages: Int = -1)
 
     /** Primii 64 KB ai unui link: ce fel de fișier e (pdf, epub…, „html”), sau null la eroare. */
-    suspend fun probe(url: String): Probe? = withTimeoutOrNull(20_000) {
+    suspend fun probe(url: String, timeoutMs: Long = 20_000): Probe? = withTimeoutOrNull(timeoutMs) {
         try {
             val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-65535").build()
             Http.fileClient.newCall(req).await().use { resp ->
@@ -598,8 +604,10 @@ object DeepSearch {
                 }
                 val type = FileSafety.sniff(buf, len) ?: return@use null
                 var pdfTitle = ""
+                var pages = -1
                 if (type == "pdf") {
                     val head = String(buf, 0, len, Charsets.ISO_8859_1)
+                    pages = Relevance.pdfPagesFromHead(head)
                     Regex("/Title\\s*\\(((?:[^()\\\\]|\\\\.){3,200})\\)").find(head)?.let { t ->
                         if (!t.groupValues[1].startsWith("þÿ")) pdfTitle = Regex("\\\\(.)").replace(t.groupValues[1], "$1")
                     }
@@ -607,15 +615,21 @@ object DeepSearch {
                         pdfTitle = (pdfTitle + " " + Html.text(x.groupValues[1])).trim()
                     }
                 }
-                Probe(type, size, pdfTitle, resp.request.url.toString())
+                Probe(type, size, pdfTitle, resp.request.url.toString(), pages)
             }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
 
     /** Linkurile directe de pe Google Books se verifică: cele care nu dau un fișier de carte devin „liber online”. */
     suspend fun verifyDirect(b: Book) {
-        val p = probe(b.directUrls.firstOrNull() ?: return)
-        if (p != null && p.type in FileSafety.BOOK_TYPES) {
+        val url = b.directUrls.firstOrNull() ?: return
+        val p = probe(url)
+        if (p != null && p.type in FileSafety.BOOK_TYPES && Relevance.looksLikePreview(p.type, p.size, p.pages, url)) {
+            // Google Books dă uneori doar câteva pagini: previzualizare, nu carte
+            b.access = BookAccess.PREVIEW
+            b.pages = p.pages
+            b.note = "previzualizare: " + (if (p.pages > 0) "${p.pages} pagini" else "fragment") + ", nu cartea întreagă"
+        } else if (p != null && p.type in FileSafety.BOOK_TYPES) {
             b.note = "verificat: " + p.type.uppercase() + (if (p.size > 0) ", " + Fmt.size(p.size) else "")
             if (p.size > 0) b.fileSize = Fmt.size(p.size)
         } else {

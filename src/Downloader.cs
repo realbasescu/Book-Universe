@@ -37,6 +37,7 @@ namespace BookDownloader
         public string FilePath;           // completat când s-a terminat
         public bool ExpectPdf;
         public bool StrictBook;           // fișier găsit pe un site necunoscut: doar formate de carte, scanare antivirus
+        public bool IsBook;               // o carte (nu un articol): un PDF de câteva pagini e doar o previzualizare
         public string LastUrl;            // linkul de pe care s-a descărcat ultimul transfer
         public string ExpectedMd5;
         public string BrowserFallback;    // pagina de deschis manual dacă totul eșuează
@@ -494,6 +495,16 @@ namespace BookDownloader
             item.FilePath = target;
             item.Name = name;
             if (src.IsAlternative) item.Note = "alt fișier al aceleiași cărți";
+            if (item.IsBook && string.Equals(Path.GetExtension(target), ".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                // o „carte” de câteva pagini e de obicei previzualizarea editurii sau a magazinului, nu cartea întreagă
+                int pages = await Task.Run(() => Relevance.PdfPagesInFile(target), ct).ConfigureAwait(false);
+                if (pages > 0 && pages <= Relevance.PreviewMaxPages)
+                {
+                    item.Note = "PREVIZUALIZARE: doar " + pages + (pages == 1 ? " pagină" : " pagini") + ", nu cartea întreagă";
+                    item.Log("Fișierul are doar " + pages + " pagini: pare o previzualizare (fragment), nu cartea întreagă. Încearcă altă sursă.");
+                }
+            }
             ProviderStats.RecordSuccess(host);
             return true;
         }
