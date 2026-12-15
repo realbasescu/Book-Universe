@@ -59,6 +59,8 @@ namespace BookDownloader
         public readonly CancellationTokenSource Cts = new CancellationTokenSource();
         public readonly string Key = Guid.NewGuid().ToString("N").Substring(0, 8);
         public readonly HashSet<string> BadFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // „md5|server” care au dat un fișier greșit
+        // serverele lăsate în pauză în timpul descărcării (au răspuns 429/503): server → (până când, ce au răspuns)
+        public readonly Dictionary<string, KeyValuePair<DateTime, string>> Cooled = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
         public object Tag;
         readonly List<string> log = new List<string>();
 
@@ -252,6 +254,7 @@ namespace BookDownloader
         {
             var ct = item.Cts.Token;
             var errors = new List<string>();
+            item.Cooled.Clear();
             if (item.Sources.Count == 0 && item.GetCandidates != null)
                 // fără FileName: numele se ia din item.Name după căutarea linkurilor (după DOI, numele vine de la Crossref)
                 item.Sources.Add(new DownloadSource { Label = item.Source, Md5 = item.ExpectedMd5, Resolve = item.GetCandidates });
@@ -264,9 +267,13 @@ namespace BookDownloader
                 var rounds = new List<List<DownloadSource>> { new List<DownloadSource> { primary }, new List<DownloadSource> { primary } };
                 if (alts.Count > 0) rounds.Add(alts);
                 rounds.Add(new[] { primary }.Concat(alts).ToList());
+                // sursele ale căror servere sunt toate în pauză: nu se mai reiau în rundele următoare
+                var cooling = new HashSet<DownloadSource>();
 
                 for (int r = 0; r < rounds.Count; r++)
                 {
+                    var round = rounds[r].Where(x => !cooling.Contains(x)).ToList();
+                    if (round.Count == 0) continue;
                     int delay = RoundDelays[Math.Min(r, RoundDelays.Length - 1)];
                     for (int s = delay; s > 0; s--)
                     {
@@ -274,19 +281,21 @@ namespace BookDownloader
                         await Task.Delay(1000, ct).ConfigureAwait(false);
                     }
                     if (r > 0) item.Log("— runda " + (r + 1) + " —");
-                    foreach (var src in rounds[r])
+                    foreach (var src in round)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (await TrySource(item, src, errors, ct).ConfigureAwait(false))
+                        var outcome = await TrySource(item, src, errors, ct).ConfigureAwait(false);
+                        if (outcome == SourceOutcome.Done)
                         {
                             item.State = DownloadState.Done;
                             item.Speed = 0;
                             item.Notify();
                             return;
                         }
+                        if (outcome == SourceOutcome.Cooling) cooling.Add(src);
                     }
                 }
-                throw new Exception(Summarize(errors));
+                throw new Exception(FailureText(item, errors));
             }
             catch (OperationCanceledException)
             {
@@ -315,6 +324,26 @@ namespace BookDownloader
             return string.Join("; ", distinct);
         }
 
+        /// <summary>
+        /// Motivul eșecului. Dacă un server a fost lăsat în pauză (a răspuns „ocupat” sau „prea multe cereri”),
+        /// mesajul spune asta clar, cu ora până la care nu-l mai întrebăm, și apoi ce au răspuns celelalte surse.
+        /// </summary>
+        static string FailureText(DownloadItem item, List<string> errors)
+        {
+            if (item.Cooled.Count == 0) return Summarize(errors);
+            var worst = item.Cooled.OrderByDescending(x => x.Value.Key).First();
+            string host = worst.Key, status = worst.Value.Value;
+            bool libgen = host.IndexOf("booksdl", StringComparison.OrdinalIgnoreCase) >= 0 || host.IndexOf("libgen", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool refused = status.Contains("429") || status.Contains("503");
+            string text = (libgen ? "Serverul de fișiere LibGen (" + host + ")" : "Serverul " + host)
+                          + (refused ? " e ocupat sau refuză acum cererile de la tine" : " nu răspunde")
+                          + (status.Length > 0 ? " (" + status + ")" : "")
+                          + (refused ? ". Ca să nu-ți fie blocată adresa, nu-l mai încerc" : ". Nu-l mai încerc") + " până la " + worst.Value.Key.ToString("HH:mm") + ".";
+            var others = errors.Where(e => !item.Cooled.Keys.Any(h => e.StartsWith(h + ":", StringComparison.OrdinalIgnoreCase))).ToList();
+            text += others.Count > 0 ? " Celelalte surse n-au mers: " + Summarize(others) + "." : " Nicio altă sursă nu a avut fișierul.";
+            return text + " Reîncearcă după ora aceea.";
+        }
+
         static string PartPath(DownloadItem item, DownloadSource src)
         {
             string stem = FileNames.Sanitize(Path.GetFileNameWithoutExtension(src.FileName ?? item.Name));
@@ -328,18 +357,24 @@ namespace BookDownloader
         }
 
         enum AttemptKind { Ok, Slow, Busy, Fail, Page }
+        enum SourceOutcome { Done, Failed, Cooling }
 
         class AttemptResult
         {
             public AttemptKind Kind;
             public string Error;
             public string Host;
+            public int Status;                 // codul HTTP când serverul a răspuns cu o eroare
+            public TimeSpan? RetryAfter;       // cât cere serverul să așteptăm (antetul Retry-After)
             public List<string> Next = new List<string>();   // linkuri găsite într-o pagină intermediară
             public static AttemptResult Of(AttemptKind k, string host, string err) { return new AttemptResult { Kind = k, Host = host, Error = err }; }
         }
 
-        /// <summary>Încearcă toate linkurile unei surse. true = fișierul e descărcat și verificat.</summary>
-        static async Task<bool> TrySource(DownloadItem item, DownloadSource src, List<string> errors, CancellationToken ct)
+        /// <summary>
+        /// Încearcă toate linkurile unei surse. Done = fișierul e descărcat și verificat; Cooling = toate linkurile duc la
+        /// servere aflate în pauză (n-are rost să reluăm sursa în rundele următoare).
+        /// </summary>
+        static async Task<SourceOutcome> TrySource(DownloadItem item, DownloadSource src, List<string> errors, CancellationToken ct)
         {
             item.SizeHint = src.SizeHint;
             SetStatus(item, src.IsAlternative ? "Caut linkuri pentru alt fișier al cărții…" : "Caut linkurile de descărcare…");
@@ -350,7 +385,7 @@ namespace BookDownloader
             if (urls == null || urls.Count == 0)
             {
                 if (urls != null) errors.Add("niciun link găsit");
-                return false;
+                return SourceOutcome.Failed;
             }
 
             var ordered = ProviderStats.Order(urls.Where(u => !string.IsNullOrEmpty(u)).Distinct());
@@ -376,6 +411,16 @@ namespace BookDownloader
                     item.Log(Http.HostOf(url) + ": sar peste (duce tot la " + via + ", care tocmai a căzut)");
                     continue;
                 }
+                string coolHost, coolWhy;
+                DateTime coolUntil;
+                if (ProviderStats.IsCooling(Http.HostOf(url), out coolHost, out coolUntil, out coolWhy))
+                {
+                    // serverul a refuzat de curând („ocupat”, „prea multe cereri”): nu-l mai întrebăm până expiră pauza
+                    item.Log(Http.HostOf(url) + ": sar peste (" + (coolHost != Http.HostOf(url) ? "duce la " + coolHost + ", " : "")
+                             + "în pauză până la " + coolUntil.ToString("HH:mm") + (coolWhy.Length > 0 ? " după " + coolWhy : "") + ")");
+                    if (!item.Cooled.ContainsKey(coolHost)) item.Cooled[coolHost] = new KeyValuePair<DateTime, string>(coolUntil, coolWhy);
+                    continue;
+                }
                 if (src.Md5 != null && item.BadFiles.Contains(src.Md5 + "|" + via))
                 {
                     item.Log(Http.HostOf(url) + ": sar peste (" + via + " a trimis deja un fișier greșit)");
@@ -389,7 +434,7 @@ namespace BookDownloader
                 var res = await AttemptWithRetry(item, src, url, part, canResume, SwitchSlow && remaining.Count > 0 ? bestOther : null, ct).ConfigureAwait(false);
                 if (res.Kind == AttemptKind.Ok)
                 {
-                    if (await Finish(item, src, part, res.Host, errors, ct).ConfigureAwait(false)) return true;
+                    if (await Finish(item, src, part, res.Host, errors, ct).ConfigureAwait(false)) return SourceOutcome.Done;
                     continue;
                 }
                 if (res.Kind == AttemptKind.Slow) { slow.Add(url); continue; }
@@ -415,35 +460,50 @@ namespace BookDownloader
             {
                 item.Log("Revin la " + Http.HostOf(url) + " (lent, dar funcțional).");
                 var res = await AttemptWithRetry(item, src, url, part, canResume, null, ct).ConfigureAwait(false);
-                if (res.Kind == AttemptKind.Ok && await Finish(item, src, part, res.Host, errors, ct).ConfigureAwait(false)) return true;
+                if (res.Kind == AttemptKind.Ok && await Finish(item, src, part, res.Host, errors, ct).ConfigureAwait(false)) return SourceOutcome.Done;
                 if (res.Kind != AttemptKind.Ok) errors.Add(res.Host + ": " + res.Error);
             }
-            return false;
+            string h1, w1;
+            DateTime u1;
+            return ordered.All(u => ProviderStats.IsCooling(Http.HostOf(u), out h1, out u1, out w1)) ? SourceOutcome.Cooling : SourceOutcome.Failed;
         }
 
         static async Task<AttemptResult> AttemptWithRetry(DownloadItem item, DownloadSource src, string url, string part, bool canResume,
             Func<string, double> bestOther, CancellationToken ct)
         {
-            AttemptResult res = null;
-            // Serverele LibGen sunt des suprasolicitate: o reîncercare scurtă la 502/503/429.
-            foreach (int delay in new[] { 0, 5 })
+            var res = await Attempt(item, url, part, canResume, bestOther, item.ExpectPdf, ct).ConfigureAwait(false);
+            LogAttempt(item, url, res);
+            // 416: fișierul parțial nu se potrivea și s-a șters, deci o luăm imediat de la capăt.
+            // 502/504: legătura dintre Cloudflare și server a picat; o singură reîncercare după 5 s.
+            // 429/503 („prea multe cereri”, „ocupat”) nu se reîncearcă: insistența e exact ce duce la blocarea adresei.
+            if (res.Kind == AttemptKind.Busy && (res.Status == 416 || res.Status == 502 || res.Status == 504))
             {
-                if (delay > 0)
+                if (res.Status != 416)
                 {
-                    SetStatus(item, Http.HostOf(url) + " e ocupat (" + res.Error + "), reîncerc în " + delay + " s…");
-                    await Task.Delay(TimeSpan.FromSeconds(delay), ct).ConfigureAwait(false);
+                    SetStatus(item, Http.HostOf(url) + " nu răspunde (" + res.Error + "), reîncerc o dată în 5 s…");
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
                 }
                 res = await Attempt(item, url, part, canResume, bestOther, item.ExpectPdf, ct).ConfigureAwait(false);
-                item.Log(Http.HostOf(url) + (res.Host != Http.HostOf(url) ? " → " + res.Host : "") + ": " +
-                         (res.Kind == AttemptKind.Ok ? "transfer complet" : res.Error));
-                if (res.Kind != AttemptKind.Busy) break;
+                LogAttempt(item, url, res);
             }
             if (res.Kind == AttemptKind.Busy)
             {
                 res.Kind = AttemptKind.Fail;
-                ProviderStats.RecordFailure(res.Host, res.Error + " (suprasolicitat)");
+                if (res.Status == 416) { ProviderStats.RecordFailure(res.Host, res.Error); return res; }
+                bool shortPause = res.Status == 502 || res.Status == 504;
+                string status = "HTTP " + res.Status;
+                DateTime until = ProviderStats.StartCooldown(res.Host, res.RetryAfter, status, shortPause);
+                item.Cooled[res.Host] = new KeyValuePair<DateTime, string>(until, status);
+                res.Error = status + (shortPause ? ", serverul nu răspunde" : ", ocupat sau refuză cererile") + "; nu-l mai încerc până la " + until.ToString("HH:mm");
+                item.Log(res.Host + ": pauză până la " + until.ToString("HH:mm") + " (" + status + (res.RetryAfter.HasValue ? ", Retry-After " + (int)res.RetryAfter.Value.TotalSeconds + " s" : "") + ")");
             }
             return res;
+        }
+
+        static void LogAttempt(DownloadItem item, string url, AttemptResult res)
+        {
+            item.Log(Http.HostOf(url) + (res.Host != Http.HostOf(url) ? " → " + res.Host : "") + ": " +
+                     (res.Kind == AttemptKind.Ok ? "transfer complet" : res.Error));
         }
 
         /// <summary>Verifică MD5-ul și mută fișierul la locul lui.</summary>
@@ -521,6 +581,16 @@ namespace BookDownloader
             }
         }
 
+        /// <summary>Antetul Retry-After (secunde sau dată); null dacă lipsește.</summary>
+        static TimeSpan? RetryAfterOf(HttpResponseMessage resp)
+        {
+            var ra = resp.Headers.RetryAfter;
+            if (ra == null) return null;
+            if (ra.Delta.HasValue) return ra.Delta.Value;
+            if (ra.Date.HasValue) { var d = ra.Date.Value - DateTimeOffset.Now; return d > TimeSpan.Zero ? d : (TimeSpan?)null; }
+            return null;
+        }
+
         static AttemptKind KindForStatus(int status)
         {
             return status == 502 || status == 503 || status == 429 || status == 504 ? AttemptKind.Busy : AttemptKind.Fail;
@@ -562,13 +632,18 @@ namespace BookDownloader
                         if (status == 416 && existing > 0)
                         {
                             TryDelete(part);   // fișierul parțial nu se potrivește cu serverul
-                            return AttemptResult.Of(AttemptKind.Busy, finalHost, "reluare refuzată (416), o iau de la capăt");
+                            var r416 = AttemptResult.Of(AttemptKind.Busy, finalHost, "reluare refuzată (416), o iau de la capăt");
+                            r416.Status = 416;
+                            return r416;
                         }
                         if (!resp.IsSuccessStatusCode)
                         {
                             var kind = KindForStatus(status);
                             if (kind == AttemptKind.Fail) ProviderStats.RecordFailure(finalHost, "HTTP " + status);
-                            return AttemptResult.Of(kind, finalHost, "HTTP " + status);
+                            var rf = AttemptResult.Of(kind, finalHost, "HTTP " + status);
+                            rf.Status = status;
+                            rf.RetryAfter = RetryAfterOf(resp);
+                            return rf;
                         }
 
                         bool append = existing > 0 && resp.StatusCode == HttpStatusCode.PartialContent;

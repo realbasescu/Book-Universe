@@ -69,6 +69,8 @@ class DownloadItem(
     @Volatile var finishedAt = 0L
     @Volatile var lastUrl: String? = null
     internal val badFiles = HashSet<String>()
+    /** Serverele lăsate în pauză în timpul descărcării (au răspuns 429/503): server → (până când, ce au răspuns). */
+    internal val cooled = HashMap<String, Pair<Long, String>>()
     internal var job: Job? = null
     @Volatile internal var call: Call? = null
     private val log = mutableListOf<String>()
@@ -288,6 +290,7 @@ object DownloadManager {
 
     private suspend fun run(item: DownloadItem) {
         val errors = mutableListOf<String>()
+        item.cooled.clear()
         try {
             val primary = item.sources[0]
             val alts = item.sources.drop(1)
@@ -295,7 +298,11 @@ object DownloadManager {
             val rounds = mutableListOf(listOf(primary), listOf(primary))
             if (alts.isNotEmpty()) rounds.add(alts)
             rounds.add(listOf(primary) + alts)
-            for ((r, round) in rounds.withIndex()) {
+            // sursele ale căror servere sunt toate în pauză: nu se mai reiau în rundele următoare
+            val cooling = HashSet<DownloadSource>()
+            for ((r, all) in rounds.withIndex()) {
+                val round = all.filter { it !in cooling }
+                if (round.isEmpty()) continue
                 val wait = roundDelays[minOf(r, roundDelays.size - 1)]
                 for (s in wait downTo 1) {
                     setStatus(item, "Niciun link n-a mers; reîncerc în $s s (runda ${r + 1}/${rounds.size})")
@@ -305,14 +312,18 @@ object DownloadManager {
                 for (src in round) {
                     coroutineContext.ensureActive()
                     waitForNetwork(item)
-                    if (trySource(item, src, errors)) {
-                        item.state = DState.DONE; item.speed = 0.0
-                        item.log("Salvat: ${item.name}")
-                        return
+                    when (trySource(item, src, errors)) {
+                        Outcome.DONE -> {
+                            item.state = DState.DONE; item.speed = 0.0
+                            item.log("Salvat: ${item.name}")
+                            return
+                        }
+                        Outcome.COOLING -> cooling.add(src)
+                        Outcome.FAILED -> {}
                     }
                 }
             }
-            throw Exception(summarize(errors))
+            throw Exception(failureText(item, errors))
         } catch (e: kotlinx.coroutines.CancellationException) {
             item.state = DState.CANCELED
             item.log("Anulat.")
@@ -344,6 +355,25 @@ object DownloadManager {
         }
     }
 
+    /**
+     * Motivul eșecului. Dacă un server a fost lăsat în pauză (a răspuns „ocupat” sau „prea multe cereri”), mesajul spune
+     * asta clar, cu ora până la care nu-l mai întrebăm, și apoi ce au răspuns celelalte surse.
+     */
+    private fun failureText(item: DownloadItem, errors: List<String>): String {
+        val worst = item.cooled.maxByOrNull { it.value.first } ?: return summarize(errors)
+        val host = worst.key
+        val (until, status) = worst.value
+        val libgen = host.contains("booksdl", true) || host.contains("libgen", true)
+        val refused = status.contains("429") || status.contains("503")
+        var text = (if (libgen) "Serverul de fișiere LibGen ($host)" else "Serverul $host") +
+            (if (refused) " e ocupat sau refuză acum cererile de la tine" else " nu răspunde") +
+            (if (status.isNotEmpty()) " ($status)" else "") +
+            (if (refused) ". Ca să nu-ți fie blocată adresa, nu-l mai încerc" else ". Nu-l mai încerc") + " până la ${Fmt.clock(until)}."
+        val others = errors.filter { e -> item.cooled.keys.none { e.startsWith("$it:", true) } }
+        text += if (others.isNotEmpty()) " Celelalte surse n-au mers: ${summarize(others)}." else " Nicio altă sursă nu a avut fișierul."
+        return "$text Reîncearcă după ora aceea."
+    }
+
     private fun partFile(item: DownloadItem, src: DownloadSource): File {
         var stem = FileNames.sanitize(FileNames.stem(src.fileName ?: item.name))
         if (stem.length > 60) stem = stem.substring(0, 60).trim()
@@ -351,15 +381,21 @@ object DownloadManager {
     }
 
     private enum class Kind { OK, SLOW, BUSY, FAIL, PAGE }
-    private class Res(var kind: Kind, val host: String, val error: String?) { var next: List<String> = emptyList() }
+    /** DONE = fișierul e descărcat și verificat; COOLING = toate linkurile duc la servere aflate în pauză. */
+    private enum class Outcome { DONE, FAILED, COOLING }
+    private class Res(var kind: Kind, val host: String, var error: String?) {
+        var next: List<String> = emptyList()
+        var status = 0                  // codul HTTP când serverul a răspuns cu o eroare
+        var retryAfterMs: Long? = null  // cât cere serverul să așteptăm (antetul Retry-After)
+    }
 
-    private suspend fun trySource(item: DownloadItem, src: DownloadSource, errors: MutableList<String>): Boolean {
+    private suspend fun trySource(item: DownloadItem, src: DownloadSource, errors: MutableList<String>): Outcome {
         item.sizeHint = src.sizeHint
         setStatus(item, if (src.isAlternative) "Caut linkuri pentru alt fișier al cărții…" else "Caut linkurile de descărcare…")
         val urls: List<String> = try { src.resolve(item) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            errors.add(e.message ?: "eroare la linkuri"); item.log("Linkuri: ${e.message}"); return false
+            errors.add(e.message ?: "eroare la linkuri"); item.log("Linkuri: ${e.message}"); return Outcome.FAILED
         }
-        if (urls.isEmpty()) { errors.add("niciun link găsit"); return false }
+        if (urls.isEmpty()) { errors.add("niciun link găsit"); return Outcome.FAILED }
         val ordered = ProviderStats.order(urls.filter { it.isNotEmpty() }.distinct()).toMutableList()
         item.log((if (src.isAlternative) "Alt fișier (${src.label}): " else "") + "${ordered.size} linkuri: " +
             ordered.joinToString(", ") { Http.hostOf(it) + " ~" + Fmt.speed(ProviderStats.expectedSpeed(Http.hostOf(it))) })
@@ -379,6 +415,14 @@ object DownloadManager {
             item.attemptCount = ordered.size
             val via = ProviderStats.resolveHost(Http.hostOf(url))
             if (via in deadHosts) { item.log("${Http.hostOf(url)}: sar peste (duce la $via, care tocmai a căzut)"); i++; continue }
+            val cool = ProviderStats.cooling(Http.hostOf(url))
+            if (cool != null) {
+                // serverul a refuzat de curând („ocupat”, „prea multe cereri”): nu-l mai întrebăm până expiră pauza
+                item.log("${Http.hostOf(url)}: sar peste (" + (if (cool.server != Http.hostOf(url).lowercase()) "duce la ${cool.server}, " else "") +
+                    "în pauză până la ${Fmt.clock(cool.until)}" + (if (cool.reason.isNotEmpty()) " după ${cool.reason}" else "") + ")")
+                item.cooled.getOrPut(cool.server) { cool.until to cool.reason }
+                i++; continue
+            }
             if (src.md5 != null && "${src.md5}|$via" in item.badFiles) { item.log("${Http.hostOf(url)}: sar peste ($via a trimis deja un fișier greșit)"); i++; continue }
             val remaining = ordered.drop(i + 1)
             val bestOther: ((String) -> Double)? = if (Settings.switchSlow && remaining.isNotEmpty()) { current ->
@@ -387,7 +431,7 @@ object DownloadManager {
             } else null
             val res = attemptWithRetry(item, url, part, canResume, bestOther)
             when {
-                res.kind == Kind.OK -> { if (finish(item, src, part, res.host, errors)) return true }
+                res.kind == Kind.OK -> { if (finish(item, src, part, res.host, errors)) return Outcome.DONE }
                 res.kind == Kind.SLOW -> slow.add(url)
                 res.kind == Kind.PAGE && pageHops < 12 && res.next.any { it !in tried && it !in ordered } -> {
                     val next = res.next.filter { it !in tried && it !in ordered }.take(4)
@@ -406,22 +450,43 @@ object DownloadManager {
         for (url in slow) {
             item.log("Revin la ${Http.hostOf(url)} (lent, dar funcțional).")
             val res = attemptWithRetry(item, url, part, canResume, null)
-            if (res.kind == Kind.OK && finish(item, src, part, res.host, errors)) return true
+            if (res.kind == Kind.OK && finish(item, src, part, res.host, errors)) return Outcome.DONE
             if (res.kind != Kind.OK) errors.add("${res.host}: ${res.error}")
         }
-        return false
+        return if (ordered.all { ProviderStats.cooling(Http.hostOf(it)) != null }) Outcome.COOLING else Outcome.FAILED
     }
 
     private suspend fun attemptWithRetry(item: DownloadItem, url: String, part: File, canResume: Boolean, bestOther: ((String) -> Double)?): Res {
-        var res: Res? = null
-        for (wait in intArrayOf(0, 5)) {
-            if (wait > 0) { setStatus(item, "${Http.hostOf(url)} e ocupat (${res?.error}), reîncerc în $wait s…"); delay(wait * 1000L) }
+        fun logIt(r: Res) = item.log(Http.hostOf(url) + (if (r.host != Http.hostOf(url)) " → " + r.host else "") + ": " + (if (r.kind == Kind.OK) "transfer complet" else r.error))
+        var res = attempt(item, url, part, canResume, bestOther)
+        logIt(res)
+        // 416: fișierul parțial nu se potrivea și s-a șters, deci o luăm imediat de la capăt.
+        // 502/504: legătura dintre Cloudflare și server a picat; o singură reîncercare după 5 s.
+        // 429/503 („prea multe cereri”, „ocupat”) nu se reîncearcă: insistența e exact ce duce la blocarea adresei.
+        if (res.kind == Kind.BUSY && res.status in setOf(416, 502, 504)) {
+            if (res.status != 416) { setStatus(item, "${Http.hostOf(url)} nu răspunde (${res.error}), reîncerc o dată în 5 s…"); delay(5000) }
             res = attempt(item, url, part, canResume, bestOther)
-            item.log(Http.hostOf(url) + (if (res.host != Http.hostOf(url)) " → " + res.host else "") + ": " + (if (res.kind == Kind.OK) "transfer complet" else res.error))
-            if (res.kind != Kind.BUSY) break
+            logIt(res)
         }
-        if (res!!.kind == Kind.BUSY) { res.kind = Kind.FAIL; ProviderStats.recordFailure(res.host, res.error + " (suprasolicitat)") }
+        if (res.kind == Kind.BUSY) {
+            res.kind = Kind.FAIL
+            if (res.status == 416) { ProviderStats.recordFailure(res.host, res.error); return res }
+            val shortPause = res.status == 502 || res.status == 504
+            val status = "HTTP ${res.status}"
+            val until = ProviderStats.startCooldown(res.host, res.retryAfterMs, status, shortPause)
+            item.cooled[res.host.lowercase()] = until to status
+            res.error = status + (if (shortPause) ", serverul nu răspunde" else ", ocupat sau refuză cererile") + "; nu-l mai încerc până la ${Fmt.clock(until)}"
+            item.log("${res.host}: pauză până la ${Fmt.clock(until)} ($status" + (res.retryAfterMs?.let { ", Retry-After ${it / 1000} s" } ?: "") + ")")
+        }
         return res
+    }
+
+    /** Antetul Retry-After (secunde sau dată HTTP), în ms; null dacă lipsește. */
+    private fun retryAfterOf(resp: okhttp3.Response): Long? {
+        val v = resp.header("Retry-After")?.trim() ?: return null
+        v.toLongOrNull()?.let { return it * 1000 }
+        val date = runCatching { java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(v) }.getOrNull() ?: return null
+        return (date.time - System.currentTimeMillis()).takeIf { it > 0 }
     }
 
     private const val HTML_REASON = "serverul a trimis o pagină web în loc de fișier"
@@ -454,11 +519,11 @@ object DownloadManager {
                 ProviderStats.recordAlias(host, finalHost)
                 item.currentHost = finalHost
                 val status = resp.code
-                if (status == 416 && existing > 0) { part.delete(); return@withContext Res(Kind.BUSY, finalHost, "reluare refuzată (416), o iau de la capăt") }
+                if (status == 416 && existing > 0) { part.delete(); return@withContext Res(Kind.BUSY, finalHost, "reluare refuzată (416), o iau de la capăt").also { it.status = 416 } }
                 if (!resp.isSuccessful) {
                     val busy = status == 502 || status == 503 || status == 429 || status == 504
                     if (!busy) ProviderStats.recordFailure(finalHost, "HTTP $status")
-                    return@withContext Res(if (busy) Kind.BUSY else Kind.FAIL, finalHost, "HTTP $status")
+                    return@withContext Res(if (busy) Kind.BUSY else Kind.FAIL, finalHost, "HTTP $status").also { it.status = status; it.retryAfterMs = retryAfterOf(resp) }
                 }
                 val append = existing > 0 && status == 206
                 if (existing > 0 && !append) { existing = 0; item.received = 0 } else if (append) item.note = "reluat de la " + Fmt.size(existing)

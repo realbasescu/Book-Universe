@@ -35,7 +35,18 @@ namespace BookDownloader
         static readonly Dictionary<string, ProviderStat> map = new Dictionary<string, ProviderStat>(StringComparer.OrdinalIgnoreCase);
         // linkul de pe oglindă (ex. libgen.la) → serverul care livrează de fapt (ex. cdn2.booksdl.lc)
         static readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // serverele care au spus „ocupat / prea multe cereri” (429, 503): nu le mai întrebăm până la ora din Until
+        static readonly Dictionary<string, Cooldown> cooldowns = new Dictionary<string, Cooldown>(StringComparer.OrdinalIgnoreCase);
         static DateTime lastSave = DateTime.MinValue;
+
+        class Cooldown
+        {
+            public DateTime Until;
+            public int Strikes;       // de câte ori la rând a refuzat; pauza se dublează la fiecare refuz
+            public string Reason;
+        }
+
+        const double CooldownMinutes = 20, CooldownMaxMinutes = 240, ShortCooldownMinutes = 5;
         static bool loaded, dirty;
 
         static string FilePath { get { return Path.Combine(AppSettings.Dir, "providers.tsv"); } }
@@ -63,6 +74,13 @@ namespace BookDownloader
                         if (line.StartsWith("#")) continue;
                         var p = line.Split('\t');
                         if (p.Length >= 2 && p[0] == "alias") { aliases[p[1]] = p.Length > 2 ? p[2] : ""; continue; }
+                        if (p.Length >= 4 && p[0] == "cooldown")
+                        {
+                            var c = new Cooldown { Until = T(p[2]), Reason = p.Length > 4 ? p[4] : "" };
+                            int.TryParse(p[3], out c.Strikes);
+                            if (c.Until > DateTime.Now.AddHours(-6)) cooldowns[p[1]] = c;
+                            continue;
+                        }
                         if (p.Length < 9) continue;
                         var s = Get(p[0]);
                         s.Speed = D(p[1]); s.BestSpeed = D(p[2]);
@@ -94,6 +112,9 @@ namespace BookDownloader
                       .Append(s.Fail).Append('\t').Append(s.Bytes).Append('\t').Append(T(s.LastOk)).Append('\t')
                       .Append(T(s.LastFail)).Append('\t').Append((s.LastError ?? "").Replace('\t', ' ').Replace('\n', ' ')).AppendLine();
                 foreach (var a in aliases) sb.Append("alias\t").Append(a.Key).Append('\t').Append(a.Value).AppendLine();
+                foreach (var c in cooldowns)
+                    sb.Append("cooldown\t").Append(c.Key).Append('\t').Append(T(c.Value.Until)).Append('\t').Append(c.Value.Strikes).Append('\t')
+                      .Append((c.Value.Reason ?? "").Replace('\t', ' ').Replace('\n', ' ')).AppendLine();
                 text = sb.ToString();
                 dirty = false;
                 lastSave = DateTime.Now;
@@ -146,7 +167,7 @@ namespace BookDownloader
         public static void RecordSuccess(string host)
         {
             if (string.IsNullOrEmpty(host)) return;
-            lock (sync) { var s = Get(host); s.Ok++; s.LastOk = DateTime.Now; }
+            lock (sync) { var s = Get(host); s.Ok++; s.LastOk = DateTime.Now; ClearCooldown(host); }
             Changed();
         }
 
@@ -155,6 +176,59 @@ namespace BookDownloader
             if (string.IsNullOrEmpty(host)) return;
             lock (sync) { var s = Get(host); s.Fail++; s.LastFail = DateTime.Now; s.LastError = reason ?? ""; }
             Changed();
+        }
+
+        /// <summary>
+        /// Serverul a răspuns 429 sau 503 („ocupat”, „prea multe cereri”): nu-l mai întrebăm o vreme, ca să nu arătăm
+        /// ca un robot care bate la ușă (asta duce la blocarea adresei). Pauza e de 20 de minute și se dublează (până la
+        /// 4 ore) dacă refuză din nou imediat după ce expiră; un Retry-After mai lung trimis de server are prioritate.
+        /// shortPause: erorile de legătură (502, 504) primesc doar 5 minute, fără să crească pauza.
+        /// </summary>
+        public static DateTime StartCooldown(string host, TimeSpan? retryAfter, string reason, bool shortPause)
+        {
+            DateTime until;
+            lock (sync)
+            {
+                Cooldown old;
+                cooldowns.TryGetValue(host, out old);
+                bool recent = old != null && (DateTime.Now - old.Until).TotalHours < 6;
+                int strikes = shortPause ? (recent ? old.Strikes : 0) : (recent ? old.Strikes + 1 : 1);
+                double minutes = shortPause ? ShortCooldownMinutes : Math.Min(CooldownMaxMinutes, CooldownMinutes * Math.Pow(2, Math.Max(0, strikes - 1)));
+                if (retryAfter.HasValue) minutes = Math.Max(minutes, Math.Min(CooldownMaxMinutes, retryAfter.Value.TotalMinutes));
+                until = DateTime.Now.AddMinutes(minutes);
+                cooldowns[host] = new Cooldown { Until = until, Strikes = strikes, Reason = reason ?? "" };
+                var s = Get(host); s.Fail++; s.LastFail = DateTime.Now; s.LastError = (reason ?? "") + " (pauză până la " + until.ToString("HH:mm") + ")";
+            }
+            Changed();
+            return until;
+        }
+
+        /// <summary>
+        /// E în pauză hostul unui link sau serverul la care duce linkul (ex. libgen.li → cdn2.booksdl.lc)?
+        /// server = cel aflat în pauză, until = până când, reason = ce a răspuns (ex. „HTTP 503”).
+        /// </summary>
+        public static bool IsCooling(string host, out string server, out DateTime until, out string reason)
+        {
+            server = host; until = DateTime.MinValue; reason = "";
+            if (string.IsNullOrEmpty(host)) return false;
+            lock (sync)
+            {
+                foreach (var h in new[] { host, Resolve(host) })
+                {
+                    Cooldown c;
+                    if (cooldowns.TryGetValue(h, out c) && c.Until > DateTime.Now && c.Until > until)
+                    {
+                        server = h; until = c.Until; reason = c.Reason ?? "";
+                    }
+                }
+                return until > DateTime.MinValue;
+            }
+        }
+
+        /// <summary>Serverul a trimis fișierul: pauzele lui de până acum nu mai contează.</summary>
+        static void ClearCooldown(string host)
+        {
+            cooldowns.Remove(host);
         }
 
         static string Resolve(string host)
@@ -186,6 +260,8 @@ namespace BookDownloader
             lock (sync)
             {
                 ProviderStat s;
+                Cooldown c;
+                if (cooldowns.TryGetValue(Resolve(host), out c) && c.Until > DateTime.Now) return 0;   // în pauză: ultimul
                 if (!map.TryGetValue(Resolve(host), out s)) return speed * 0.5;   // necunoscut: rată de reușită 50%
                 double score = speed * s.SuccessRate;
                 double minutes = (DateTime.Now - s.LastFail).TotalMinutes;
@@ -220,7 +296,7 @@ namespace BookDownloader
 
         public static void Reset()
         {
-            lock (sync) { map.Clear(); aliases.Clear(); dirty = true; }
+            lock (sync) { map.Clear(); aliases.Clear(); cooldowns.Clear(); dirty = true; }
             Save(true);
             var h = Updated;
             if (h != null) try { h(); } catch { }

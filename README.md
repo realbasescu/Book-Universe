@@ -41,6 +41,7 @@ Descarcă installerul (`BookDownloader-Setup-<versiune>.exe`) de pe pagina [Rele
 3. Dacă un transfer se întrerupe, se blochează (30 s fără date) sau serverul e mult mai lent decât altele cunoscute, aplicația trece pe următorul link și **continuă de unde a rămas** (HTTP Range), când fișierul e identificat prin MD5.
 4. Fișierul terminat e verificat prin MD5. Un fișier greșit e respins, iar serverul care l-a trimis nu mai e încercat.
 5. Dacă niciun link nu merge, aplicația reîncearcă în mai multe runde și, la nevoie, descarcă alt fișier al aceleiași cărți (alt format sau altă ediție din rezultate).
+6. **Fără insistență**: un server care răspunde „ocupat” sau „prea multe cereri” (HTTP 503, 429) nu mai e întrebat 20 de minute (sau cât cere el prin Retry-After); dacă refuză din nou imediat după pauză, pauza se dublează, până la 4 ore. Între timp descărcarea trece pe celelalte surse ale aceluiași MD5, iar dacă niciuna nu are fișierul, mesajul spune ce server a refuzat și ora până la care nu mai e întrebat. Pentru 502 și 504 (server căzut) e o singură reîncercare după 5 secunde, apoi 5 minute de pauză. Așa aplicația nu mai arată ca un robot care bate la ușă, lucru care poate duce la blocarea adresei tale de către server. Pauzele se păstrează în `providers.tsv`, deci și după repornire.
 
 ### Lista de magazine
 

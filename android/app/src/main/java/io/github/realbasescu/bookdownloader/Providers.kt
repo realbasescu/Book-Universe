@@ -24,6 +24,14 @@ object ProviderStats {
     private const val UNKNOWN_PRIOR = 400.0 * 1024
     private val map = HashMap<String, ProviderStat>()
     private val aliases = HashMap<String, String>()
+    /** Serverele care au spus „ocupat / prea multe cereri” (429, 503): nu le mai întrebăm până la [Cooldown.until]. */
+    private val cooldowns = HashMap<String, Cooldown>()
+    private class Cooldown(val until: Long, val strikes: Int, val reason: String)
+    /** Un server aflat în pauză: până când (ms) și ce a răspuns (ex. „HTTP 503”). */
+    class Cooling(val server: String, val until: Long, val reason: String)
+    private const val COOLDOWN_MIN = 20.0
+    private const val COOLDOWN_MAX_MIN = 240.0
+    private const val SHORT_COOLDOWN_MIN = 5.0
     private lateinit var file: File
     @Volatile private var dirty = false
     private var lastSave = 0L
@@ -37,6 +45,11 @@ object ProviderStats {
                     if (line.startsWith("#")) continue
                     val p = line.split('\t')
                     if (p.size >= 2 && p[0] == "alias") { aliases[p[1]] = p.getOrElse(2) { "" }; continue }
+                    if (p.size >= 4 && p[0] == "cooldown") {
+                        val until = p[2].toLongOrNull() ?: 0
+                        if (until > System.currentTimeMillis() - 6 * 3600_000L) cooldowns[p[1]] = Cooldown(until, p[3].toIntOrNull() ?: 0, p.getOrElse(4) { "" })
+                        continue
+                    }
                     if (p.size < 9) continue
                     val s = get(p[0])
                     s.speed = p[1].toDoubleOrNull() ?: 0.0; s.bestSpeed = p[2].toDoubleOrNull() ?: 0.0
@@ -59,6 +72,8 @@ object ProviderStats {
                 .append(s.bytes).append('\t').append(s.lastOk).append('\t').append(s.lastFail).append('\t')
                 .append(s.lastError.replace('\t', ' ').replace('\n', ' ')).append('\n')
             for ((k, v) in aliases) sb.append("alias\t").append(k).append('\t').append(v).append('\n')
+            for ((k, c) in cooldowns) sb.append("cooldown\t").append(k).append('\t').append(c.until).append('\t').append(c.strikes).append('\t')
+                .append(c.reason.replace('\t', ' ').replace('\n', ' ')).append('\n')
             text = sb.toString(); dirty = false; lastSave = System.currentTimeMillis()
         }
         runCatching { file.writeText(text) }
@@ -83,7 +98,43 @@ object ProviderStats {
         changed()
     }
 
-    fun recordSuccess(host: String) { if (host.isEmpty()) return; synchronized(map) { val s = get(host); s.ok++; s.lastOk = System.currentTimeMillis() }; changed() }
+    fun recordSuccess(host: String) {
+        if (host.isEmpty()) return
+        synchronized(map) { val s = get(host); s.ok++; s.lastOk = System.currentTimeMillis(); cooldowns.remove(host.lowercase()) }
+        changed()
+    }
+
+    /**
+     * Serverul a răspuns 429 sau 503 („prea multe cereri”, „ocupat”): nu-l mai întrebăm o vreme, ca să nu arătăm ca un
+     * robot care bate la ușă (asta duce la blocarea adresei). Pauza e de 20 de minute și se dublează (până la 4 ore) dacă
+     * refuză din nou imediat după ce expiră; un Retry-After mai lung trimis de server are prioritate.
+     * shortPause: erorile de legătură (502, 504) primesc doar 5 minute, fără să crească pauza. Întoarce ora de sfârșit (ms).
+     */
+    fun startCooldown(host: String, retryAfterMs: Long?, reason: String, shortPause: Boolean): Long {
+        val until: Long
+        synchronized(map) {
+            val key = host.lowercase()
+            val now = System.currentTimeMillis()
+            val old = cooldowns[key]
+            val recent = old != null && now - old.until < 6 * 3600_000L
+            val strikes = if (shortPause) (if (recent) old!!.strikes else 0) else (if (recent) old!!.strikes + 1 else 1)
+            var minutes = if (shortPause) SHORT_COOLDOWN_MIN else minOf(COOLDOWN_MAX_MIN, COOLDOWN_MIN * Math.pow(2.0, maxOf(0, strikes - 1).toDouble()))
+            if (retryAfterMs != null) minutes = maxOf(minutes, minOf(COOLDOWN_MAX_MIN, retryAfterMs / 60000.0))
+            until = now + (minutes * 60000).toLong()
+            cooldowns[key] = Cooldown(until, strikes, reason)
+            val s = get(host); s.fail++; s.lastFail = now; s.lastError = "$reason (pauză până la ${Fmt.clock(until)})"
+        }
+        changed()
+        return until
+    }
+
+    /** E în pauză hostul unui link sau serverul la care duce linkul (ex. libgen.li → cdn2.booksdl.lc)? null = se poate încerca. */
+    fun cooling(host: String): Cooling? = synchronized(map) {
+        if (host.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        listOf(host.lowercase(), resolve(host)).mapNotNull { h -> cooldowns[h]?.takeIf { it.until > now }?.let { Cooling(h, it.until, it.reason) } }
+            .maxByOrNull { it.until }
+    }
 
     fun recordFailure(host: String, reason: String?) {
         if (host.isEmpty()) return
@@ -103,6 +154,7 @@ object ProviderStats {
     fun score(host: String): Double {
         val speed = expectedSpeed(host)
         synchronized(map) {
+            if ((cooldowns[resolve(host)]?.until ?: 0) > System.currentTimeMillis()) return 0.0   // în pauză: ultimul
             val s = map[resolve(host)] ?: return speed * 0.5
             var score = speed * s.successRate
             val minutes = (System.currentTimeMillis() - s.lastFail) / 60000.0
@@ -117,5 +169,5 @@ object ProviderStats {
 
     fun snapshot(): List<ProviderStat> = synchronized(map) { map.values.toList() }.sortedByDescending { score(it.host) }
 
-    fun reset() { synchronized(map) { map.clear(); aliases.clear(); dirty = true }; save(true) }
+    fun reset() { synchronized(map) { map.clear(); aliases.clear(); cooldowns.clear(); dirty = true }; save(true) }
 }

@@ -108,6 +108,9 @@ object Fmt {
         else -> String.format(Locale.US, "%.1f MB/s", bps / 1048576)
     }
 
+    /** Ora unui moment (ms), ex. „21:40”. */
+    fun clock(ms: Long): String = java.text.SimpleDateFormat("HH:mm", Locale.US).format(java.util.Date(ms))
+
     /** „10 MB”, „785 kB”, „1,2 GB” → octeți; -1 dacă nu se înțelege. */
     fun parseSize(text: String?): Long {
         if (text.isNullOrEmpty()) return -1
