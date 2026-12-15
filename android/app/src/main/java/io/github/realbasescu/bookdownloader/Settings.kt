@@ -54,6 +54,11 @@ object Settings {
         get() = p.getStringSet("articleSources", null) ?: ArticleSearch.DEFAULT_SOURCES
         set(v) { p.edit().putStringSet("articleSources", v).apply(); changed() }
 
+    /** Limbile articolelor (gol = orice limbă, fără traducere). */
+    var articleLangs: Set<String>
+        get() = p.getStringSet("articleLangs", null) ?: emptySet()
+        set(v) { p.edit().putStringSet("articleLangs", v).apply(); changed() }
+
     var openAlexKey: String
         get() = p.getString("openAlexKey", "") ?: ""
         set(v) { p.edit().putString("openAlexKey", v.trim()).apply(); changed() }
@@ -74,6 +79,64 @@ object Settings {
     var lastUpdateCheck: Long
         get() = p.getLong("lastUpdateCheck", 0)
         set(v) { p.edit().putLong("lastUpdateCheck", v).apply() }
+
+    // ------------------------------------------------------------------ pagina Cărți: filtrele și modurile (ca în versiunea Windows)
+    private fun strSet(key: String, def: Set<String>) = p.getStringSet(key, null) ?: def
+    private fun putSet(key: String, v: Set<String>) { p.edit().putStringSet(key, v).apply(); changed() }
+
+    /** Câte rezultate cere de la fiecare sursă (25, 50, 100). */
+    var bookCount: Int
+        get() = p.getInt("bookCount", 50)
+        set(v) { p.edit().putInt("bookCount", v).apply(); changed() }
+
+    /** Filtrul de limbă al rezultatelor (cod ISO 639-1; gol = orice limbă). */
+    var bookLang: String
+        get() = p.getString("bookLang", "") ?: ""
+        set(v) { p.edit().putString("bookLang", v).apply(); changed() }
+
+    /** Filtrul de format (pdf, epub…; gol = orice format). */
+    var bookFormat: String
+        get() = p.getString("bookFormat", "") ?: ""
+        set(v) { p.edit().putString("bookFormat", v).apply(); changed() }
+
+    var topicLangs: Set<String>
+        get() = strSet("topicLangs", setOf("ro", "en"))
+        set(v) = putSet("topicLangs", v)
+
+    var topicSources: Set<String>
+        get() = strSet("topicSources", Discovery.DEFAULT_TOPIC_SOURCES)
+        set(v) = putSet("topicSources", v)
+
+    var deepLangs: Set<String>
+        get() = strSet("deepLangs", setOf("ro", "en"))
+        set(v) = putSet("deepLangs", v)
+
+    var deepThorough: Boolean
+        get() = p.getBoolean("deepThorough", false)
+        set(v) { p.edit().putBoolean("deepThorough", v).apply(); changed() }
+
+    // ------------------------------------------------------------------ Disponibilitate (magazinele)
+    var storeCategories: Set<String>
+        get() = strSet("storeCategories", StoreCatalog.LOCAL)
+        set(v) = putSet("storeCategories", v)
+
+    /** Orașele alese (gol = toată țara). */
+    var storeCities: Set<String>
+        get() = strSet("storeCities", emptySet())
+        set(v) = putSet("storeCities", v)
+
+    var storeOnline: Boolean
+        get() = p.getBoolean("storeOnline", true)
+        set(v) { p.edit().putBoolean("storeOnline", v).apply(); changed() }
+
+    var storeMode: Int
+        get() = p.getInt("storeMode", StoreQuery.TITLE_AND_AUTHOR)
+        set(v) { p.edit().putInt("storeMode", v).apply(); changed() }
+
+    /** Ediția: 0 tipărită și electronică, 1 doar tipărită, 2 doar electronică. */
+    var storeKind: Int
+        get() = p.getInt("storeKind", 0)
+        set(v) { p.edit().putInt("storeKind", v).apply(); changed() }
 
     var askedBattery: Boolean
         get() = p.getBoolean("askedBattery", false)

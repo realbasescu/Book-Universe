@@ -8,6 +8,7 @@ object BookAccess {
     const val FREE = "liber online"      // bibliotecă digitală, domeniu public
     const val BORROW = "împrumut online" // Open Library / archive.org, cere cont
     const val CATALOG = "doar fișă"      // există cartea, fișierul trebuie căutat
+    const val PAGE = "pagină web"        // textul cărții se citește pe o pagină (fără fișier)
 }
 
 class Book(
@@ -28,6 +29,13 @@ class Book(
     var note: String = "",
     var rank: Int = 0,
 ) {
+    /** Fișier de pe un site necunoscut (căutarea avansată): se acceptă doar dacă e chiar o carte. */
+    var strictWeb = false
+    /** Fișierele găsite pentru o fișă de catalog (verificarea din fundal a căutării tematice). */
+    var files: List<Book>? = null
+    /** Starea verificării din fundal („caut fișiere…”, „2 fișiere (pdf, epub)”, „fără fișier”). */
+    var fileCheck: String? = null
+
     val authorsText get() = authors.joinToString(", ")
     val hasMd5 get() = Regex("^[a-f0-9]{32}$").matches(id)
     /** Cheie stabilă pentru listele din interfață. */

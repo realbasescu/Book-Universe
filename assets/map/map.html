@@ -22,6 +22,7 @@ button { font: inherit; color: inherit; }
 body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8) brightness(.78) contrast(.92); }
 .leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 80%, transparent) !important; color: var(--muted); font-size: 11px; border-radius: 6px 0 0 0; }
 .leaflet-control-attribution a { color: var(--soft); }
+.st-lbl span { position: absolute; white-space: nowrap; font-size: 11px; color: var(--soft); pointer-events: none; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 2px var(--bg); }
 
 /* panoul de căutare și filtre */
 .glass { background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
@@ -177,6 +178,7 @@ body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8
 <div id="busy" class="glass"><span class="spin"></span><span id="busyText"></span><button class="btn" id="busyStop">Oprește</button></div>
 
 <script src="leaflet.js"></script>
+<script src="streets.js"></script>
 <script>
 "use strict";
 var RO = [[43.62, 20.26], [48.27, 29.72]];
@@ -464,6 +466,7 @@ function applyTheme(m) {
   var was = dark; dark = !!m.dark;
   document.body.classList.toggle("dark", dark);
   if (was !== dark || !tiles) setTiles();
+  setTimeout(Streets.restyle, 0);
 }
 function onMessage(m) {
   if (!m || !m.type) return;
@@ -484,6 +487,7 @@ function onMessage(m) {
   else if (m.type === "focus") { if (byId[m.id]) select(m.id, true); }
   else if (m.type === "busy") { $("busyText").textContent = m.text || ""; $("busy").classList.toggle("show", !!m.text); }
   else if (m.type === "toast") toast(m.text || "", m.ms || 6000);
+  else if (m.type === "offline") Streets.enable();
   else if (m.type === "search") { $("q").value = m.text || ""; $("q").focus(); search(); }
 }
 if (host) host.addEventListener("message", function (e) { onMessage(e.data); });

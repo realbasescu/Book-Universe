@@ -5,6 +5,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.compose.runtime.mutableStateListOf
+import io.github.realbasescu.bookdownloader.DeepSearch
+import io.github.realbasescu.bookdownloader.Discovery
+import io.github.realbasescu.bookdownloader.Languages
+import io.github.realbasescu.bookdownloader.Spelling
+import io.github.realbasescu.bookdownloader.StoreCatalog
+import io.github.realbasescu.bookdownloader.StoreQuery
+import io.github.realbasescu.bookdownloader.StoreResult
+import io.github.realbasescu.bookdownloader.StoreSearch
+import io.github.realbasescu.bookdownloader.StoreStatus
+import io.github.realbasescu.bookdownloader.TextMatch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.lifecycle.viewModelScope
 import io.github.realbasescu.bookdownloader.Article
 import io.github.realbasescu.bookdownloader.ArticleSearch
@@ -30,49 +46,407 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+const val BACK_TEXT = "← Înapoi la rezultatele anterioare"
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
 
-    // ------------------------------------------------------------------ Cărți
+    // ------------------------------------------------------------------ Cărți: trei moduri, fiecare cu rezultatele lui
+    /** Starea unui mod al paginii Cărți (precisă, tematică, avansată). */
+    class BookTab {
+        var results by mutableStateOf<List<Book>>(emptyList())
+        var status by mutableStateOf("")
+        var errors by mutableStateOf<List<String>>(emptyList())
+        var searched by mutableStateOf(false)
+        var busy by mutableStateOf(false)
+        /** Legătura de sub stare: „Ai vrut să scrii…”, „caută exact așa”, „← Înapoi”. linkQuery null = înapoi. */
+        var linkText by mutableStateOf<String?>(null)
+        var linkQuery: String? = null
+        var empty by mutableStateOf<String?>(null)
+        var back: List<Book>? = null
+        var backStatus = ""
+        var backLinkText: String? = null
+        var backLinkQuery: String? = null
+        var job: Job? = null
+    }
+
+    val bookTabs = listOf(BookTab(), BookTab(), BookTab())
+    var bookMode by mutableStateOf(0)
+    val tab get() = bookTabs[bookMode]
+    /** Crește când cărțile afișate se schimbă pe loc (verificarea fișierelor, a linkurilor Google Books). */
+    var bookRev by mutableStateOf(0); private set
+    var bookSort by mutableStateOf(0)
+
     var bookQuery by mutableStateOf("")
     var bookColumn by mutableStateOf("t")
     var bookTopics by mutableStateOf("l")
-    var books by mutableStateOf<List<Book>>(emptyList()); private set
-    var bookBusy by mutableStateOf(false); private set
-    var bookStatus by mutableStateOf(""); private set
-    var bookErrors by mutableStateOf<List<String>>(emptyList()); private set
-    var bookSearched by mutableStateOf(false); private set
-    private var bookJob: Job? = null
+    var topicQuery by mutableStateOf("")
+    var deepTitle by mutableStateOf("")
+    var deepAuthor by mutableStateOf("")
+    val deepLog = mutableStateListOf<String>()
+    private var fileJob: Job? = null
 
-    fun searchBooks() {
-        val q = bookQuery.trim()
+    private fun bump() { bookRev++ }
+
+    private fun begin(t: BookTab) {
+        t.job?.cancel()
+        t.back = null; t.linkText = null; t.linkQuery = null; t.empty = null
+        t.busy = true; t.searched = true; t.results = emptyList(); t.errors = emptyList()
+    }
+
+    /** Căutarea precisă în sursele bifate; fără niciun rezultat se încearcă o variantă corectată („Liebniz” → „Leibniz”). */
+    fun searchBooks(query: String? = null, allowCorrection: Boolean = true) {
+        val q = (query ?: bookQuery).trim()
         if (q.isEmpty()) return
-        bookJob?.cancel()
-        bookBusy = true; bookSearched = true; books = emptyList(); bookErrors = emptyList(); bookStatus = "Caut în ${Settings.bookSources.size} surse…"
-        bookJob = viewModelScope.launch {
+        if (query != null) bookQuery = q
+        val t = bookTabs[0]
+        begin(t)
+        val count = if (Settings.bookLang.isNotEmpty()) 100 else Settings.bookCount
+        val sources = Settings.bookSources
+        t.status = "Caut în ${sources.size} surse…"
+        t.job = viewModelScope.launch {
             try {
-                val out = withContext(Dispatchers.IO) {
-                    BookSearch.search(q, bookColumn, bookTopics, Settings.bookSources) { partial -> viewModelScope.launch { if (bookBusy) books = partial } }
+                val run: suspend (String) -> BookSearch.Outcome = { text ->
+                    withContext(Dispatchers.IO) {
+                        BookSearch.search(text, bookColumn, bookTopics, sources, count, Settings.topicLangs.toList()) { partial -> viewModelScope.launch { if (t.busy) t.results = partial } }
+                    }
                 }
-                books = out.books
-                bookErrors = out.errors
-                bookStatus = if (out.books.isEmpty()) "Nimic găsit" + (if (out.errors.isNotEmpty()) " (unele surse nu au răspuns)" else "")
+                var out = run(q)
+                var shown = q
+                if (out.books.isEmpty() && allowCorrection) {
+                    t.status = "Niciun rezultat pentru „$q”; caut o variantă corectată…"
+                    val sugg = withContext(Dispatchers.IO) { Spelling.suggest(q) }
+                    if (sugg != null) {
+                        t.status = "Caut „$sugg”…"
+                        val second = run(sugg)
+                        if (second.books.isNotEmpty()) { out = second; shown = sugg }
+                    }
+                }
+                t.results = out.books
+                t.errors = out.errors
+                if (shown != q) { t.linkText = "Am căutat „$shown”. Caută exact „$q”"; t.linkQuery = "=$q" }
+                t.status = if (out.books.isEmpty()) "Nimic găsit" + (if (out.errors.isNotEmpty()) " (unele surse nu au răspuns)" else "")
                 else "${out.books.size} rezultate · " + out.counts.filter { it.value > 0 }.entries.joinToString(", ") { "${it.key} ${it.value}" }
+                if (out.books.isEmpty()) t.empty = "Încearcă alt câmp (Oriunde), mai puține cuvinte sau alte surse."
+                verifyGoogleLinks(out.books)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                bookStatus = "Căutarea a eșuat: ${e.message}"
-            } finally { bookBusy = false }
+                t.status = "Căutarea a eșuat: ${e.message}"
+            } finally { t.busy = false }
         }
     }
 
-    fun stopBooks() { bookJob?.cancel(); bookBusy = false; bookStatus = "Căutare oprită · ${books.size} rezultate" }
+    /** Legătura de sub stare: corectura sau „Înapoi”. */
+    fun followLink() {
+        val t = tab
+        val q = t.linkQuery
+        when {
+            q == null -> goBack(t)
+            q.startsWith("=") -> searchBooks(q.substring(1), allowCorrection = false)
+            else -> searchBooks(q)
+        }
+    }
+
+    /** Căutarea tematică: tema tradusă în limbile alese, în cataloagele bifate; apoi verific în fundal care fișe au fișiere. */
+    fun searchTopic() {
+        val q = topicQuery.trim()
+        if (q.isEmpty()) return
+        val langs = Settings.topicLangs.toList().ifEmpty { listOf("ro", "en") }
+        val sources = Settings.topicSources.ifEmpty { Discovery.DEFAULT_TOPIC_SOURCES }
+        val t = bookTabs[1]
+        begin(t)
+        fileJob?.cancel()
+        t.status = "Traduc tema în limbile alese…"
+        t.empty = "Se traduce tema și se caută în cataloage…"
+        val started = System.currentTimeMillis()
+        t.job = viewModelScope.launch {
+            var forms = ""
+            try {
+                val out = withContext(Dispatchers.IO) {
+                    Discovery.topicSearch(q, langs, sources, { v ->
+                        forms = v.joinToString(" · ") { it.text }
+                        viewModelScope.launch { t.status = "Caut: $forms" }
+                    }) { now -> viewModelScope.launch { if (t.busy) { t.results = now; t.status = "${now.size} cărți până acum · $forms" } } }
+                }
+                t.results = out.books
+                t.errors = out.errors
+                val secs = String.format(java.util.Locale.US, "%.1f", (System.currentTimeMillis() - started) / 1000.0)
+                t.status = if (out.books.isEmpty()) "Nicio carte găsită pentru „$q”" else
+                    out.books.size.toString() + (if (out.partial) " cărți cu o parte din cuvintele temei" else " cărți despre „$q”") + " · " +
+                        out.books.groupBy { it.source }.entries.sortedBy { it.key }.joinToString(", ") { "${it.key} ${it.value.size}" } +
+                        " · ${out.variants.size} " + (if (out.variants.size == 1) "limbă" else "limbi") +
+                        (if (out.dropped > 0) " · ${out.dropped} ascunse (altă temă sau altă limbă)" else "") + " · $secs s" +
+                        (if (Discovery.crossrefFellBack) " · Crossref ocupat: rezerva OpenAlex" else "")
+                t.empty = if (out.books.isNotEmpty()) null else if (out.dropped > 0)
+                    "Niciun rezultat pe temă în limbile alese (${out.dropped} cărți ascunse: altă temă sau altă limbă). Încearcă o formulare mai generală sau mai multe limbi."
+                else "Niciun rezultat. Încearcă o formulare mai generală sau mai multe limbi și cataloage."
+                startFileChecks(out.books.filter { it.access != BookAccess.FILE && it.access != BookAccess.PAGE }.take(15))
+                verifyGoogleLinks(out.books)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                t.status = "Căutarea tematică a eșuat: ${e.message}"; t.empty = null
+            } finally { t.busy = false }
+        }
+    }
+
+    /** Pentru fișele din catalog (fără fișier) verific, în fundal, dacă LibGen are cartea. */
+    private fun startFileChecks(list: List<Book>) {
+        fileJob?.cancel()
+        if (list.isEmpty()) return
+        list.forEach { it.fileCheck = "caut fișiere…" }
+        bump()
+        fileJob = viewModelScope.launch {
+            val gate = Semaphore(3)
+            try {
+                list.map { b ->
+                    launch {
+                        gate.withPermit {
+                            val files = withContext(Dispatchers.IO) { safe { Discovery.findFiles(b) } }
+                            if (files == null) b.fileCheck = null else {
+                                b.files = files
+                                b.fileCheck = if (files.isNotEmpty())
+                                    files.size.toString() + (if (files.size == 1) " fișier" else " fișiere") + " (" + files.map { it.fileType }.filter { it.isNotEmpty() }.distinct().take(3).joinToString(", ") + ")"
+                                else if (b.access == BookAccess.CATALOG) "fără fișier" else null
+                            }
+                            bump()
+                        }
+                    }
+                }.joinAll()
+            } finally {
+                list.forEach { if (it.fileCheck == "caut fișiere…") it.fileCheck = null }
+                bump()
+            }
+        }
+    }
+
+    /** Linkurile directe Google Books se verifică: dacă nu dau o carte, devin „liber online”. */
+    private fun verifyGoogleLinks(list: List<Book>) {
+        val gb = list.filter { it.source == "Google Books" && it.access == BookAccess.FILE && it.directUrls.isNotEmpty() }.take(15)
+        if (gb.isEmpty()) return
+        viewModelScope.launch {
+            gb.map { b -> launch(Dispatchers.IO) { DeepSearch.verifyDirect(b); withContext(Dispatchers.Main) { bump() } } }.joinAll()
+        }
+    }
+
+    private fun rememberBack(t: BookTab) {
+        if (t.back != null) return
+        t.back = t.results; t.backStatus = t.status; t.backLinkText = t.linkText; t.backLinkQuery = t.linkQuery
+    }
+
+    fun goBack(t: BookTab = tab) {
+        val back = t.back ?: return
+        t.job?.cancel(); t.busy = false
+        t.back = null
+        t.results = back; t.status = t.backStatus; t.linkText = t.backLinkText; t.linkQuery = t.backLinkQuery
+    }
+
+    /** O fișă din catalog: fișierele găsite deja sau o căutare a fișierelor în toate bibliotecile. */
+    fun actOnCatalogBook(b: Book) {
+        val files = b.files
+        val t = tab
+        if (!files.isNullOrEmpty()) {
+            rememberBack(t)
+            t.results = files.toList()
+            t.status = files.size.toString() + (if (files.size == 1) " fișier" else " fișiere") + " pentru „" + Discovery.shortTitle(b.title) + "”"
+            t.linkText = BACK_TEXT; t.linkQuery = null
+            return
+        }
+        if (b.access == BookAccess.PAGE) { Files.openUrl(ctx, b.infoUrl); return }
+        findFilesFor(b)
+    }
+
+    private fun findFilesFor(b: Book) {
+        val t = tab
+        t.job?.cancel()
+        rememberBack(t)
+        val title = Discovery.shortTitle(b.title)
+        val q = (title + " " + DeepSearch.surname(b.authors.firstOrNull())).trim()
+        t.linkText = BACK_TEXT; t.linkQuery = null
+        t.status = "Caut fișierele pentru „$title”…"
+        t.busy = true
+        val tok = TextMatch.tokens(title)
+        val relevant: (List<Book>) -> List<Book> = { list ->
+            list.filter { x ->
+                if (x.access != BookAccess.FILE) false else {
+                    val f = TextMatch.fold(x.title)
+                    tok.count { TextMatch.hasTerm(f, it) } >= maxOf(1, Math.ceil(tok.size * 0.7).toInt())
+                }
+            }
+        }
+        val sources = (Settings.bookSources - "Google Books").ifEmpty { BookSearch.DEFAULT_SOURCES }
+        t.job = viewModelScope.launch {
+            try {
+                val out = withContext(Dispatchers.IO) {
+                    BookSearch.search(q, "t,a,s,y,p,i", "l,f", sources, 50) { part -> viewModelScope.launch { if (t.busy) t.results = relevant(part) } }
+                }
+                val files = relevant(out.books)
+                if (files.isEmpty()) {
+                    goBack(t)
+                    Files.toast(ctx, "Niciun fișier pentru „$title” în bibliotecile online. Încearcă „Caută pe tot internetul”.")
+                    return@launch
+                }
+                t.results = files
+                t.status = files.size.toString() + (if (files.size == 1) " fișier" else " fișiere") + " pentru „$title”"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                t.status = "Căutarea fișierelor a eșuat: ${e.message}"
+            } finally { t.busy = false }
+        }
+    }
+
+    /** Căutarea avansată pe internet (biblioteci + archive.org text integral + Europeana + web), cu fișierele verificate. */
+    fun searchDeep() {
+        val title = deepTitle.trim()
+        if (title.isEmpty()) return
+        val t = bookTabs[2]
+        begin(t)
+        fileJob?.cancel()
+        deepLog.clear()
+        val req = DeepSearch.Request(title, deepAuthor.trim(), Settings.deepLangs.toList(), Settings.deepThorough)
+        val stamp = { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) }
+        val log: (String) -> Unit = { line -> viewModelScope.launch { deepLog.add(stamp() + "  " + line) } }
+        log("Căutare avansată: „$title”" + (if (req.author.isNotEmpty()) " de ${req.author}" else "") + " · limbi: " +
+            (if (req.langs.isEmpty()) "doar originalul" else req.langs.joinToString(", ")) + " · " + (if (req.thorough) "completă" else "rapidă"))
+        t.empty = "Caut în toate bibliotecile, apoi pe internet… Rezultatele verificate apar aici pe măsură ce sunt găsite."
+        val started = System.currentTimeMillis()
+        var precise = listOf<Book>()
+        val web = mutableListOf<Book>()
+        var prog = DeepSearch.Progress()
+        fun elapsed(): String { val s = (System.currentTimeMillis() - started) / 1000; return "${s / 60}:" + String.format(java.util.Locale.US, "%02d", s % 60) }
+        fun refresh() {
+            t.results = precise + web
+            t.status = "Căutare avansată · ${precise.size} în biblioteci, ${web.size} de pe internet · ${prog.queries} interogări, ${prog.pages} pagini și ${prog.files} fișiere verificate · ${elapsed()}"
+        }
+        val tok = TextMatch.tokens(title)
+        val relevant: (List<Book>) -> List<Book> = { list ->
+            list.filter { x -> val f = TextMatch.fold(x.title); tok.count { TextMatch.hasTerm(f, it) } >= maxOf(1, Math.ceil(tok.size * 0.7).toInt()) }
+        }
+        t.job = viewModelScope.launch {
+            val clock = launch { while (true) { delay(1000); refresh() } }
+            try {
+                val q = (title + " " + DeepSearch.surname(req.author)).trim()
+                val lib = async(Dispatchers.IO) {
+                    try {
+                        val out = BookSearch.search(q, "t,a,s,y,p,i", "l,f,r,c,m", BookSearch.ALL_SOURCES.toSet() - "Google Books", 50, req.langs) { part ->
+                            viewModelScope.launch { precise = relevant(part); refresh() }
+                        }
+                        withContext(Dispatchers.Main) {
+                            precise = relevant(out.books)
+                            log("Biblioteci online: " + out.counts.entries.joinToString(", ") { "${it.key} ${it.value}" } + (if (out.errors.isNotEmpty()) " (" + out.errors.joinToString("; ") + ")" else ""))
+                            refresh()
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { log("Biblioteci online: ${e.message}") }
+                }
+                withContext(Dispatchers.IO) {
+                    DeepSearch.run(req, { b -> viewModelScope.launch { if (web.none { it.id == b.id }) { web.add(b); refresh() } } }, log) { p -> prog = p }
+                }
+                lib.await()
+                delay(50)
+                refresh()
+                val verified = web.count { it.note.startsWith("verificat") }
+                t.status = "${precise.size + web.size} rezultate pentru „$title” · ${precise.size} în biblioteci, ${web.size} de pe internet ($verified verificate) · ${elapsed()}"
+                log("Gata: ${precise.size} în biblioteci, ${web.size} de pe internet.")
+                t.empty = if (precise.size + web.size == 0) "Nu am găsit nicio copie verificată. Poți deschide aceleași căutări în browser (Google, Yandex, Bing) cu „Caută și în browser”." else null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                log("Oprită de utilizator."); throw e
+            } catch (e: Exception) {
+                log("Eroare: ${e.message}"); t.status = "Căutarea avansată a eșuat: ${e.message}"
+            } finally { clock.cancel(); t.busy = false; if (t.empty?.startsWith("Caut în toate") == true) t.empty = null }
+        }
+    }
+
+    fun deepBrowserQueries(): List<String> = DeepSearch.browserQueries(deepTitle, deepAuthor)
+
+    /** „Caută pe tot internetul” din fișa unei cărți. */
+    fun deepFrom(b: Book) {
+        deepTitle = Discovery.shortTitle(b.title)
+        deepAuthor = b.authors.firstOrNull() ?: ""
+        bookMode = 2
+        searchDeep()
+    }
+
+    fun search() = when (bookMode) { 1 -> searchTopic(); 2 -> searchDeep(); else -> searchBooks() }
+
+    fun stopBooks() {
+        val t = tab
+        t.job?.cancel(); t.busy = false
+        if (bookMode == 1) fileJob?.cancel()
+        t.status = "Căutare oprită · ${t.results.size} rezultate (rămân în listă)"
+    }
+
+    /** Ce se vede: filtrul de limbă și de format, apoi ordinea aleasă. */
+    fun visibleBooks(list: List<Book>): List<Book> {
+        val lang = Settings.bookLang.ifEmpty { null }
+        val fmt = Settings.bookFormat
+        val f = list.filter { (fmt.isEmpty() || it.fileType.equals(fmt, true)) && Languages.matches(it.language, it.title, lang) }
+        return when (bookSort) {
+            1 -> f.sortedByDescending { it.year ?: 0 }
+            2 -> f.sortedBy { it.year ?: 9999 }
+            3 -> f.sortedBy { TextMatch.fold(it.title) }
+            4 -> f.sortedBy { TextMatch.fold(it.authorsText) }
+            5 -> f.sortedByDescending { Fmt.parseSize(it.fileSize) }
+            6 -> f.sortedBy { Languages.displayFor(it.language, it.title) }
+            else -> f
+        }
+    }
+
+    // ------------------------------------------------------------------ Disponibilitate (magazinele)
+    var storeTitle by mutableStateOf("")
+    var storeAuthor by mutableStateOf("")
+    var storeResults by mutableStateOf<List<StoreResult>>(emptyList()); private set
+    var storeBusy by mutableStateOf(false); private set
+    var storeStatus by mutableStateOf(""); private set
+    var storeSearched by mutableStateOf(false); private set
+    var storeDone by mutableStateOf(0); private set
+    var storeTotal by mutableStateOf(0); private set
+    var lastStoreQuery: StoreQuery? = null; private set
+    private var storeJob: Job? = null
+    /** Fila cerută din altă pagină („Verifică în librării”). */
+    var navRequest by mutableStateOf<String?>(null)
+
+    fun searchStores() {
+        val sq = StoreQuery.from(Settings.storeMode, storeTitle, storeAuthor)
+        if (sq.text.isEmpty()) return
+        val stores = StoreCatalog.active(Settings.storeCategories, Settings.storeCities, Settings.storeOnline)
+        if (stores.isEmpty()) { storeStatus = "Niciun magazin pentru filtrele alese: bifează o categorie sau alt oraș."; return }
+        storeJob?.cancel()
+        lastStoreQuery = sq
+        storeBusy = true; storeSearched = true; storeDone = 0; storeTotal = stores.size
+        storeResults = stores.map { StoreResult(it) }
+        storeStatus = "Caut " + sq.describe() + " în ${stores.size} magazine…"
+        val started = System.currentTimeMillis()
+        storeJob = viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    StoreSearch.searchAll(sq, stores) { r ->
+                        storeResults = storeResults.map { if (it.store === r.store) r else it }
+                        storeDone++
+                    }
+                }
+                val found = storeResults.count { it.status == StoreStatus.FOUND }
+                storeStatus = "Gata în ${(System.currentTimeMillis() - started) / 1000} s · $found din ${stores.size} magazine au " + sq.describe()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                storeStatus = "Căutarea a eșuat: ${e.message}"
+            } finally { storeBusy = false }
+        }
+    }
+
+    fun stopStores() { storeJob?.cancel(); storeBusy = false; storeStatus = "Oprită · $storeDone din $storeTotal magazine verificate" }
+
+    /** „Verifică în librării” din fișa unei cărți: titlul fără subtitlu și numele autorului. */
+    fun checkInStores(b: Book) {
+        storeTitle = Discovery.shortTitle(b.title)
+        storeAuthor = DeepSearch.surname(b.authors.firstOrNull())
+        Settings.storeMode = StoreQuery.TITLE_AND_AUTHOR
+        navRequest = "shops"
+        searchStores()
+    }
 
     fun downloadBook(b: Book) {
+        if (b.access != BookAccess.FILE && (b.access == BookAccess.CATALOG || !b.files.isNullOrEmpty())) { actOnCatalogBook(b); return }
         if (b.access != BookAccess.FILE) { Files.openUrl(ctx, b.infoUrl ?: Sources.browserPagesFor(b).firstOrNull()); return }
         val name = b.suggestedFileName()
-        val item = DownloadItem(name, b.source, browserFallback = Sources.browserPagesFor(b).firstOrNull())
+        val item = DownloadItem(name, b.source, strictBook = b.strictWeb, browserFallback = Sources.browserPagesFor(b).firstOrNull())
         item.sizeHint = Fmt.parseSize(b.fileSize)
         item.sources.add(sourceFor(b, false))
-        for (alt in Sources.equivalents(b, books)) item.sources.add(sourceFor(alt, true))
+        for (alt in Sources.equivalents(b, tab.results)) item.sources.add(sourceFor(alt, true))
         DownloadManager.enqueue(item)
         Files.toast(ctx, "Adăugat în Descărcări: ${b.title}")
     }
@@ -111,12 +485,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         articleJob = viewModelScope.launch {
             try {
                 val out = withContext(Dispatchers.IO) {
-                    ArticleSearch.search(q, articleSearchMode, Settings.articleSources, onlyPdf) { partial -> viewModelScope.launch { if (articleBusy) articles = partial } }
+                    ArticleSearch.search(q, articleSearchMode, Settings.articleSources, onlyPdf, Settings.articleLangs.toList()) { partial -> viewModelScope.launch { if (articleBusy) articles = partial } }
                 }
                 articles = out.articles
                 articleErrors = out.errors
                 val free = out.articles.count { it.oaUrl != null }
-                articleStatus = if (out.articles.isEmpty()) "Nimic găsit" else "${out.articles.size} articole · $free cu PDF liber"
+                articleStatus = (if (out.articles.isEmpty()) "Nimic găsit" else "${out.articles.size} articole · $free cu PDF liber") +
+                    (if (out.variants.size > 1) " · " + out.variants.joinToString(" · ") { it.text } else "") +
+                    (if (out.hidden > 0) " · ${out.hidden} ascunse (" + (if (articleSearchMode == 0) "altă temă sau altă limbă" else "altă limbă") + (if (onlyPdf) " sau fără PDF" else "") + ")" else "")
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 articleStatus = "Căutarea a eșuat: ${e.message}"
             } finally { articleBusy = false }

@@ -407,31 +407,37 @@ object Sources {
 
 /** Căutarea de cărți în sursele alese, în paralel; rezultatele se amestecă (cele mai relevante din fiecare sursă sus). */
 object BookSearch {
-    val ALL_SOURCES = listOf("LibGen", "Memory of the World", "Randombook", "Anna's Archive", "Internet Archive", "Gutenberg", "Open Library", "Wikisource")
+    val ALL_SOURCES = listOf("LibGen", "Memory of the World", "Randombook", "Anna's Archive", "Internet Archive", "Gutenberg", "Open Library", "Wikisource", "Google Books")
     val DEFAULT_SOURCES = setOf("LibGen", "Memory of the World", "Randombook", "Internet Archive", "Gutenberg", "Open Library")
 
     class Outcome(val books: List<Book>, val errors: List<String>, val counts: Map<String, Int>)
 
-    suspend fun search(query: String, column: String, topics: String, sources: Set<String>, onPartial: (List<Book>) -> Unit): Outcome = coroutineScope {
+    /** count = câte rezultate cer de la fiecare sursă (25, 50, 100); wsLangs = limbile Wikisource (cele alese la căutarea tematică). */
+    suspend fun search(query: String, column: String, topics: String, sources: Set<String>, count: Int = 50, wsLangs: List<String> = listOf("ro", "en"),
+                       onPartial: (List<Book>) -> Unit): Outcome = coroutineScope {
         val q = query.trim()
         val lists = java.util.concurrent.ConcurrentHashMap<String, List<Book>>()
         val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val wsLang = if (Regex("[ăâîșşțţ]", RegexOption.IGNORE_CASE).containsMatchIn(q)) "ro" else "en"
+        val field = if (column.contains(',')) "q" else column
         val jobs = buildList<Pair<String, suspend () -> List<Book>>> {
-            if ("LibGen" in sources) add("LibGen" to { LibGen.search(q, column, topics, 100) })
+            if ("LibGen" in sources) add("LibGen" to { LibGen.search(q, column, topics, if (count <= 25) 25 else if (count <= 50) 50 else 100) })
             if ("Memory of the World" in sources) add("Memory of the World" to { Sources.searchMotw(q, column) })
             if ("Randombook" in sources) add("Randombook" to { Sources.searchRandombook(q, topics) })
             if ("Anna's Archive" in sources) add("Anna's Archive" to { Sources.searchAnna(q) })
             if ("Internet Archive" in sources) add("Internet Archive" to { Sources.searchArchive(q, column) })
             if ("Gutenberg" in sources) add("Gutenberg" to { Sources.gutenberg(q, column) })
-            if ("Open Library" in sources) add("Open Library" to { Sources.openLibrary(q, column) })
-            if ("Wikisource" in sources && column != "i") add("Wikisource" to { Sources.wikisource(q, wsLang, column == "t") })
+            if ("Open Library" in sources) add("Open Library" to { Sources.openLibrary(q, column, minOf(count, 40)) })
+            if ("Wikisource" in sources && (field == "t" || field == "q")) add("Wikisource" to { wikisourceAll(q, field == "t", wsLangs) })
+            if ("Google Books" in sources) {
+                val gq = when (field) { "t" -> "intitle:$q"; "a" -> "inauthor:$q"; "i" -> "isbn:$q"; "p" -> "inpublisher:$q"; else -> q }
+                add("Google Books" to { Discovery.googleBooks(gq, null, minOf(count, 40)) })
+            }
         }
         val order = jobs.map { it.first }
         jobs.map { (name, f) ->
             async {
                 try {
-                    lists[name] = f()
+                    lists[name] = f().take(if (name == "Gutenberg") count * 2 else count)
                     onPartial(merge(order.mapNotNull { lists[it] }))
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                     errors.add(name + ": " + (e.message ?: "eroare"))
@@ -439,6 +445,16 @@ object BookSearch {
             }
         }.awaitAll()
         Outcome(merge(order.mapNotNull { lists[it] }), errors.toList(), lists.mapValues { it.value.size })
+    }
+
+    /** Wikisource în limbile alese (cel mult trei), plus engleza; doar operele care au toate cuvintele căutate în titlu. */
+    private suspend fun wikisourceAll(q: String, titleOnly: Boolean, langs: List<String>): List<Book> = coroutineScope {
+        val ls = langs.filter { it.length == 2 && it != "la" }.take(3).toMutableList()
+        if ("en" !in ls) ls.add("en")
+        val res = ls.map { l -> async { safe { Sources.wikisource(q, l, titleOnly, 6) } } }.awaitAll().filterNotNull()
+        if (res.isEmpty()) throw Exception("Wikisource nu răspunde")
+        val tok = TextMatch.tokens(q)
+        res.flatten().filter { b -> tok.isEmpty() || tok.all { TextMatch.fold(b.title).contains(it) } }
     }
 
     /** Alternare între surse: primele rezultate ale fiecăreia apar sus; aceeași carte (MD5) o singură dată. */

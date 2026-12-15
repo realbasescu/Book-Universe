@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
@@ -73,13 +74,14 @@ import io.github.realbasescu.bookdownloader.Settings
 fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
     var detail by remember { mutableStateOf<Article?>(null) }
     var showSources by remember { mutableStateOf(false) }
+    var showLangs by remember { mutableStateOf(false) }
     Settings.version.collectAsState().value
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxSize()) {
             Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Articole", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (vm.articleMode == 1) AssistChip(onClick = { showSources = true }, label = { Text("Surse: ${Settings.articleSources.size}") }, leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)) })
+                if (vm.articleMode == 1) AssistChip(onClick = { showSources = true }, label = run { val t = "Surse: ${Settings.articleSources.size}"; { Text(t) } }, leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)) })
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 listOf("După DOI", "Căutare").forEachIndexed { i, label ->
@@ -90,6 +92,10 @@ fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
                 SearchField(vm.articleQuery, { vm.articleQuery = it }, "Temă, titlu sau autor", { vm.searchArticles() }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 Spacer(Modifier.height(6.dp))
                 ChipRow(ArticleSearch.MODES, vm.articleSearchMode, { vm.articleSearchMode = it })
+                Row(Modifier.padding(horizontal = 16.dp)) {
+                    AssistChip(onClick = { showLangs = true }, label = run { val t = "Limbi: " + langsText(Settings.articleLangs, "orice limbă"); { Text(t) } },
+                        leadingIcon = { Icon(Icons.Outlined.Translate, null, Modifier.size(18.dp)) })
+                }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = vm.onlyPdf, onCheckedChange = { vm.onlyPdf = it })
                     Text("Doar cu PDF liber", Modifier.padding(start = 10.dp).weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -112,7 +118,11 @@ fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
         }
     }
     detail?.let { a -> ArticleSheet(a, { detail = null }) { perms.request(); vm.downloadArticle(a); detail = null } }
+    if (showLangs) LangSheet("Limbile articolelor",
+        "La „Temă”, căutarea se traduce în limbile bifate și rămân doar articolele pe temă, în aceste limbi. La titlu și autor rămâne doar filtrul de limbă. Nimic bifat = orice limbă, fără traducere.",
+        Settings.articleLangs, { Settings.articleLangs = it }) { showLangs = false }
     if (showSources) ModalBottomSheet(onDismissRequest = { showSources = false }) {
+        Settings.version.collectAsState().value
         Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
             Text("Unde caut articole", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
             ArticleSearch.ALL_SOURCES.forEach { s ->
@@ -188,6 +198,7 @@ private fun ArticleSheet(a: Article, onDismiss: () -> Unit, onDownload: () -> Un
     val ctx = LocalContext.current
     val x = LocalExtra.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Settings.version.collectAsState().value
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
             Text(a.title, style = MaterialTheme.typography.titleLarge)
             if (a.authors.isNotEmpty()) Text(a.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = x.soft, modifier = Modifier.padding(top = 4.dp))

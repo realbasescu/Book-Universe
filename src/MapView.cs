@@ -85,7 +85,7 @@ namespace BookDownloader
         {
             string dir = Path.Combine(LocalDir, "map");
             Directory.CreateDirectory(dir);
-            foreach (var name in new[] { "map.html", "leaflet.js", "leaflet.css" })
+            foreach (var name in new[] { "map.html", "leaflet.js", "leaflet.css", "streets.js", "streets.json" })
             {
                 var bytes = Bookshops.Resource(name);
                 if (bytes == null) throw new Exception("lipsește resursa " + name);
@@ -139,7 +139,10 @@ namespace BookDownloader
                             ? env.CreateWebResourceResponse(new MemoryStream(png), 200, "OK", "Content-Type: image/png\r\nAccess-Control-Allow-Origin: *")
                             : env.CreateWebResourceResponse(null, 404, "Not Found", "");
                         if (TileStore.TakeOfflineNotice())
-                            Post(new Dictionary<string, object> { { "type", "toast" }, { "ms", 9000 }, { "text", "Serverele OpenStreetMap nu trimit acum harta: folosesc hărțile salvate (offline)." } });
+                        {
+                            Post(new Dictionary<string, object> { { "type", "toast" }, { "ms", 9000 }, { "text", "Serverele OpenStreetMap nu trimit acum harta: folosesc hărțile și străzile salvate (offline)." } });
+                            Post(new Dictionary<string, object> { { "type", "offline" } });
+                        }
                     }
                     catch { }
                     finally { deferral.Complete(); }
@@ -162,6 +165,7 @@ namespace BookDownloader
                         Ready = true;
                         foreach (var q in queue) c.PostWebMessageAsJson(q);
                         queue.Clear();
+                        if (TileStore.WentOffline) c.PostWebMessageAsJson("{\"type\":\"offline\"}");
                     }
                     if (Message != null) Message(m);
                 };

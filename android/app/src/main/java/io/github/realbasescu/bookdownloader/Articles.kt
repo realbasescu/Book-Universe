@@ -265,26 +265,23 @@ object ArticleSearch {
 
     class Outcome(val articles: List<Article>, val errors: List<String>)
 
-    suspend fun search(q: String, mode: Int, sources: Set<String>, onlyPdf: Boolean, onPartial: (List<Article>) -> Unit): Outcome = coroutineScope {
-        val lists = java.util.concurrent.ConcurrentHashMap<String, List<Article>>()
+    class Outcome2(val articles: List<Article>, val errors: List<String>, val hidden: Int, val variants: List<TopicQuery>)
+
+    /**
+     * langs = limbile alese (ca în versiunea Windows): la temă (mode 0) căutarea se traduce în fiecare limbă și rămân doar
+     * articolele pe temă; la titlu și autor rămâne doar filtrul de limbă. Fără limbi alese: fără traducere și fără filtru.
+     */
+    suspend fun search(q: String, mode: Int, sources: Set<String>, onlyPdf: Boolean, langs: List<String> = emptyList(),
+                       onPartial: (List<Article>) -> Unit): Outcome2 = coroutineScope {
+        val variants = if (mode == 0 && langs.isNotEmpty()) safe { Translator.expand(q, langs) } ?: listOf(TopicQuery("", q, true))
+        else listOf(TopicQuery("", q, true))
+        val slots = arrayOfNulls<List<Article>>(variants.size * 4)
         val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val jobs = buildList<Pair<String, suspend () -> List<Article>>> {
-            if ("Crossref" in sources) add("Crossref" to {
-                try { crossref(q, mode, 40) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                    // Crossref nu răspunde: aceleași DOI-uri din OpenAlex
-                    if ("OpenAlex" in sources) throw e
-                    openAlex(q, mode, 40).onEach { a -> a.note = "prin OpenAlex (rezerva pentru Crossref)" }
-                }
-            })
-            if ("OpenAlex" in sources) add("OpenAlex" to { openAlex(q, mode, 40) })
-            if ("CORE" in sources) add("CORE" to { core(q, mode, 30) })
-            if ("DOAJ" in sources) add("DOAJ" to { doaj(q, mode, 30) })
-        }
-        val order = jobs.map { it.first }
+        val names = listOf("Crossref", "OpenAlex", "CORE", "DOAJ")
         fun merged(): List<Article> {
             val seen = HashMap<String, Article>()
             val res = mutableListOf<Article>()
-            val ls = order.mapNotNull { lists[it] }
+            val ls = slots.filterNotNull()
             val longest = ls.maxOfOrNull { it.size } ?: 0
             for (i in 0 until longest) for (l in ls) {
                 if (i >= l.size) continue
@@ -299,16 +296,38 @@ object ArticleSearch {
                 seen[a.key] = a
                 res.add(a)
             }
-            return if (onlyPdf) res.filter { it.oaUrl != null } else res
+            val pdf = if (onlyPdf) res.filter { it.oaUrl != null } else res
+            return if (langs.isEmpty()) pdf else TopicFilter.applyArticles(pdf, variants, langs, mode == 0)
         }
-        jobs.map { (name, f) ->
-            async {
-                try { lists[name] = f(); onPartial(merged()) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { errors.add(e.message ?: name) }
+        val lock = Any()
+        val rows = if (variants.size > 1) 25 else 40
+        variants.flatMapIndexed { vi, v ->
+            names.mapIndexedNotNull { si, name ->
+                if (name !in sources) return@mapIndexedNotNull null
+                async {
+                    try {
+                        val list = when (name) {
+                            "Crossref" -> try { crossref(v.text, mode, rows) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                                // Crossref nu răspunde: aceleași DOI-uri din OpenAlex
+                                if ("OpenAlex" in sources) throw e
+                                openAlex(v.text, mode, rows).onEach { a -> a.note = "prin OpenAlex (rezerva pentru Crossref)" }
+                            }
+                            "OpenAlex" -> openAlex(v.text, mode, rows)
+                            "CORE" -> core(v.text, mode, rows - 10)
+                            else -> doaj(v.text, mode, rows - 10)
+                        }
+                        val now = synchronized(lock) { slots[vi * 4 + si] = list; merged() }
+                        onPartial(now)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                        val m = e.message ?: name
+                        if (errors.none { it.startsWith(name) }) errors.add(m)
+                    }
+                }
             }
         }.awaitAll()
-        Outcome(merged(), errors.toList())
+        val all = synchronized(lock) { merged() }
+        val total = slots.filterNotNull().flatten().map { it.key }.distinct().size
+        Outcome2(all, errors.toList(), if (langs.isEmpty() && !onlyPdf) 0 else maxOf(0, total - all.size), variants)
     }
 }
 

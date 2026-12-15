@@ -77,8 +77,14 @@ namespace BookDownloader
             var asm = Assembly.GetExecutingAssembly();
             using (var s = asm.GetManifestResourceStream(name))
             {
-                if (s == null) return null;
-                using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+                if (s != null) using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+            }
+            // resursele mari stau comprimate în exe (ex. streets.json.gz)
+            using (var gz = asm.GetManifestResourceStream(name + ".gz"))
+            {
+                if (gz == null) return null;
+                using (var z = new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionMode.Decompress))
+                using (var ms = new MemoryStream()) { z.CopyTo(ms); return ms.ToArray(); }
             }
         }
 

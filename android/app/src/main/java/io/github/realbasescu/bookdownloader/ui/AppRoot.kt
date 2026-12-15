@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -69,7 +69,7 @@ import io.github.realbasescu.bookdownloader.Updater
 enum class Tab(val key: String, val label: String, val icon: ImageVector) {
     BOOKS("books", "Cărți", Icons.AutoMirrored.Outlined.MenuBook),
     ARTICLES("articles", "Articole", Icons.AutoMirrored.Outlined.Article),
-    MAP("map", "Hartă", Icons.Outlined.Map),
+    SHOPS("shops", "Librării", Icons.Outlined.Storefront),
     DOWNLOADS("downloads", "Descărcări", Icons.Outlined.Download),
     SETTINGS("settings", "Setări", Icons.Outlined.Settings),
 }
@@ -83,6 +83,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
     LaunchedEffect(requestedTab) {
         if (requestedTab != null) { Tab.entries.firstOrNull { it.key == requestedTab }?.let { tab = it }; onTabConsumed() }
     }
+    LaunchedEffect(vm.navRequest) { if (vm.navRequest == "shops") tab = Tab.SHOPS }
     val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     val perms = remember {
@@ -106,7 +107,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
                 when (tab) {
                     Tab.BOOKS -> BooksScreen(vm, perms)
                     Tab.ARTICLES -> ArticlesScreen(vm, perms)
-                    Tab.MAP -> MapScreen()
+                    Tab.SHOPS -> ShopsScreen(vm)
                     Tab.DOWNLOADS -> DownloadsScreen()
                     Tab.SETTINGS -> SettingsScreen(vm)
                 }
