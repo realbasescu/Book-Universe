@@ -1158,10 +1158,11 @@ namespace BookDownloader
 
         protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
         {
+            if (e.Header == null) return;
             using (var b = new SolidBrush(Theme.Sidebar)) e.Graphics.FillRectangle(b, e.Bounds);
             using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
             var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Theme.S(14)), e.Bounds.Height);
-            TextRenderer.DrawText(e.Graphics, e.Header.Text.ToUpperInvariant(), Theme.SmallBold, r, Theme.Muted,
+            TextRenderer.DrawText(e.Graphics, (e.Header.Text ?? "").ToUpperInvariant(), Theme.SmallBold, r, Theme.Muted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
@@ -1169,6 +1170,7 @@ namespace BookDownloader
 
         protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
         {
+            if (e.Item == null) return;
             bool sel = e.Item.Selected;
             Color? groupBg = (!sel && e.Item != hot && CustomRowBack != null) ? CustomRowBack(e) : null;
             Color bg = sel ? Theme.Selection : e.Item == hot ? Theme.Mix(Theme.Surface, Theme.Hover, 0.55f)
@@ -1186,7 +1188,8 @@ namespace BookDownloader
             Color fg = e.Item.ForeColor;
             if (fg == ForeColor || fg.IsEmpty || fg == SystemColors.WindowText) fg = e.ColumnIndex == 0 ? Theme.Text : Theme.TextSoft;
             var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Theme.S(14)), e.Bounds.Height);
-            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, e.ColumnIndex == 0 ? Theme.UIBold : Font, r, fg,
+            string text = e.SubItem != null ? e.SubItem.Text : "";
+            TextRenderer.DrawText(e.Graphics, text, e.ColumnIndex == 0 ? Theme.UIBold : Font, r, fg,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             if (PostDrawSubItem != null) PostDrawSubItem(e);
         }

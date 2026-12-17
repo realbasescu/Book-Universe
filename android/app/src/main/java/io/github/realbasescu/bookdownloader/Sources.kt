@@ -430,6 +430,7 @@ object Sources {
         }
         val q = Http.enc((book.title + " " + (book.authors.firstOrNull() ?: "")).trim())
         pages.add("https://" + Mirrors.orderedZLib().first() + "/s/" + q)
+        Mirrors.orderedLiber3().firstOrNull { Mirrors.statusOf(it) != "DOWN" }?.let { pages.add("https://$it/#/search?q=$q") }
         return pages
     }
 

@@ -128,12 +128,11 @@ namespace BookDownloader
             };
             btnLibExportXlsx.Click += (s, e) => ExportLibraryToXlsx();
 
-            var tips = new ToolTip();
-            tips.SetToolTip(cmbLibDateFilter, "Filtrează lucrările după data adăugării în bibliotecă.");
-            tips.SetToolTip(cmbLibSort, "Alege ordinea rândurilor (implicit: cele mai noi adăugate apar primele sus).");
-            tips.SetToolTip(btnScanPc, "Scanează Desktop, Documente, Downloads sau discurile alese pentru a importa cărți și articole în bibliotecă.");
-            tips.SetToolTip(btnLibDetect, "Citește primele pagini (inclusiv OCR la scanări), verifică online și propune/aplică titlul, autorul, anul și numărul de pagini.");
-            tips.SetToolTip(btnLibExportXlsx, "Exportă catalogul bibliotecii într-un fișier Excel (.xlsx) cu toate câmpurile bibliografice detectate.");
+            closeTips.SetToolTip(cmbLibDateFilter, "Filtrează lucrările după data adăugării în bibliotecă.");
+            closeTips.SetToolTip(cmbLibSort, "Alege ordinea rândurilor (implicit: cele mai noi adăugate apar primele sus).");
+            closeTips.SetToolTip(btnScanPc, "Scanează Desktop, Documente, Downloads sau discurile alese pentru a importa cărți și articole în bibliotecă.");
+            closeTips.SetToolTip(btnLibDetect, "Citește primele pagini (inclusiv OCR la scanări), verifică online și propune/aplică titlul, autorul, anul și numărul de pagini.");
+            closeTips.SetToolTip(btnLibExportXlsx, "Exportă catalogul bibliotecii într-un fișier Excel (.xlsx) cu toate câmpurile bibliografice detectate.");
 
             lblLibSummary = new Label
             {
@@ -775,6 +774,23 @@ namespace BookDownloader
 
         // ================================================================ editare metadate și ștergere din bibliotecă
 
+        static Label FieldCaption(string text)
+        {
+            return new Label
+            {
+                Text = text.ToUpperInvariant(),
+                Font = Theme.SmallBold,
+                ForeColor = Theme.Muted,
+                BackColor = Color.Transparent,
+                AutoSize = false,
+                Dock = DockStyle.Top,
+                Height = S(20),
+                TextAlign = ContentAlignment.BottomLeft,
+                Padding = new Padding(0, 0, 0, S(3)),
+                UseMnemonic = false
+            };
+        }
+
         void EditSelectedLibraryEntry()
         {
             var d = SelectedDownloads().FirstOrDefault(x => x.Meta != null);
@@ -782,7 +798,7 @@ namespace BookDownloader
             var e = d.Meta;
             using (var f = new Form
             {
-                Text = "Detalii lucrare", ClientSize = new Size(S(520), S(580)), StartPosition = FormStartPosition.CenterParent,
+                Text = "Detalii lucrare", ClientSize = new Size(S(520), S(620)), StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false,
                 BackColor = Theme.Bg, ForeColor = Theme.Text, Font = Theme.UI, Padding = new Padding(S(20))
             })
@@ -809,16 +825,18 @@ namespace BookDownloader
                 ok.Click += (s, ev) => { f.DialogResult = DialogResult.OK; f.Close(); };
                 cancel.Click += (s, ev) => f.Close();
 
-                Stack(f,
-                    Caption("Titlu"), tTitle, Gap(DockStyle.Top, 6),
-                    Caption("Autor(i), despărțiți prin virgulă"), tAuthors, Gap(DockStyle.Top, 6),
-                    Caption("Tip"), cmbKind, Gap(DockStyle.Top, 6),
-                    Caption("An"), tYear, Gap(DockStyle.Top, 6),
-                    Caption("Număr pagini"), tPages, Gap(DockStyle.Top, 6),
-                    Caption("Editură / Revistă"), tVenue, Gap(DockStyle.Top, 6),
-                    Caption("Oraș"), tCity, Gap(DockStyle.Top, 6),
-                    Caption("ISBN"), tIsbn,
-                    btns);
+                var fields = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg };
+                Theme.DarkScrollbars(fields);
+                Stack(fields,
+                    FieldCaption("Titlu"), tTitle, Gap(DockStyle.Top, 6),
+                    FieldCaption("Autor(i), despărțiți prin virgulă"), tAuthors, Gap(DockStyle.Top, 6),
+                    FieldCaption("Tip"), cmbKind, Gap(DockStyle.Top, 6),
+                    FieldCaption("An"), tYear, Gap(DockStyle.Top, 6),
+                    FieldCaption("Număr pagini"), tPages, Gap(DockStyle.Top, 6),
+                    FieldCaption("Editură / Revistă"), tVenue, Gap(DockStyle.Top, 6),
+                    FieldCaption("Oraș"), tCity, Gap(DockStyle.Top, 6),
+                    FieldCaption("ISBN"), tIsbn, Gap(DockStyle.Top, 6));
+                Stack(f, btns, fields);
 
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 e.Title = tTitle.Text.Trim();
@@ -869,7 +887,7 @@ namespace BookDownloader
             using (var f = new Form
             {
                 Text = "Detectare metadate (primele pagini + OCR + online)",
-                ClientSize = new Size(S(570), S(430)),
+                ClientSize = new Size(S(570), S(445)),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MinimizeBox = false,
@@ -1125,7 +1143,7 @@ namespace BookDownloader
                 };
 
                 Stack(f,
-                    Caption("Lucrări de analizat"), cmbScope, Gap(DockStyle.Top, 10),
+                    FieldCaption("Lucrări de analizat"), cmbScope, Gap(DockStyle.Top, 10),
                     chkOcr, chkOnline, chkRename, Gap(DockStyle.Top, 12),
                     progPanel, Gap(DockStyle.Top, 8),
                     lblProg, lblStats,

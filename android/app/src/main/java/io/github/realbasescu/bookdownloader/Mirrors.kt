@@ -13,6 +13,7 @@ class MirrorInfo(var service: String, val domain: String, val status: String, va
  */
 object Mirrors {
     const val OPEN_SLUM = "https://open-slum.org/"
+    const val OPEN_SLUM_FALLBACK = "https://open-slum.pages.dev/"
 
     private val lock = Any()
     val libGen = mutableListOf("libgen.li", "libgen.gl", "libgen.la", "libgen.vg", "libgen.bz")
@@ -20,9 +21,10 @@ object Mirrors {
     val anna = mutableListOf("annas-archive.gl", "annas-archive.pk", "annas-archive.gd")
     val annaFiles = mutableListOf("yqrii5.org", "wbsg8v.xyz")
     val randombook = mutableListOf("randombook.org", "libgen.pw", "libgen.me", "libgen.xyz")
-    val zlib = mutableListOf("z-library.sk", "z-lib.sk", "1lib.sk", "z-lib.gl", "z-lib.gd")
+    val zlib = mutableListOf("z-library.sk", "z-lib.sk", "1lib.sk", "z-lib.gl", "z-lib.gd", "go-to-library.sk", "library-access.sk")
     val welib = mutableListOf("welib.org")
     val motw = mutableListOf("library.memoryoftheworld.org")
+    val liber3 = mutableListOf("liber3.eth.limo")
     val dynamicMirrors = mutableListOf<String>()
 
     @Volatile var workingLibGen: String? = null
@@ -58,6 +60,7 @@ object Mirrors {
     fun orderedRandombook() = ordered(randombook, workingRandombook)
     fun orderedZLib() = ordered(zlib, null)
     fun orderedMotw() = ordered(motw, workingMotw)
+    fun orderedLiber3() = ordered(liber3, null)
     fun orderedDynamic() = ordered(dynamicMirrors, workingDynamic)
 
     fun statusOf(domain: String): String = synchronized(lock) { status[domain] ?: "—" }
@@ -70,6 +73,7 @@ object Mirrors {
         domain in annaFiles -> "cărți: serverele de fișiere Anna's Archive"
         domain in anna || domain in welib -> "cărți: căutare + linkuri, dacă nu cere verificare"
         domain in zlib -> "cărți: doar în browser (cere cont)"
+        domain in liber3 -> "cărți: doar în browser (căutare Liber3 / IPFS)"
         domain in dynamicMirrors -> "cărți: oglindă detectată automat (open-slum)"
         else -> "doar link (browser)"
     }
@@ -77,20 +81,30 @@ object Mirrors {
     private fun isNonBookMetaHost(domain: String): Boolean {
         val d = domain.lowercase()
         if (d.startsWith("software.") || d.startsWith("blog.") || d.startsWith("forum.") || d.startsWith("status.") || d.startsWith("docs.") || d.startsWith("wiki.")) return true
-        return "github.com" in d || "fmhy.net" in d || "open-slum.org" in d || "reddit.com" in d || d == "t.me" || "telegram." in d || "wikipedia.org" in d
+        return "github.com" in d || "fmhy.net" in d || "open-slum." in d || "reddit.com" in d || d == "t.me" || "telegram." in d || "wikipedia.org" in d
     }
 
     private fun addTo(list: MutableList<String>, d: String) { if (list.none { it.equals(d, true) }) list.add(d.lowercase()) }
 
-    /** Citește open-slum.org: serviciile, domeniile și stările lor. */
+    /** Citește open-slum.org (cu fallback pe open-slum.pages.dev): serviciile, domeniile și stările lor. */
     suspend fun refresh(): List<MirrorInfo> {
-        val r = Http.getText(OPEN_SLUM)
-        if (!r.ok) throw Exception(r.error ?: "HTTP ${r.status}")
-        val found = parse(r.body)
-        if (found.isEmpty()) throw Exception("Pagina open-slum.org nu a putut fi citită (structura s-a schimbat?).")
+        var found: List<MirrorInfo>? = null
+        var lastErr: Exception? = null
+        for (slumUrl in listOf(OPEN_SLUM, OPEN_SLUM_FALLBACK)) {
+            try {
+                val r = Http.getText(slumUrl)
+                if (!r.ok) throw Exception(r.error ?: "HTTP ${r.status}")
+                val parsed = parse(r.body)
+                if (parsed.isEmpty()) throw Exception("Pagina open-slum nu a putut fi citită (structura s-a schimbat?).")
+                found = parsed
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { lastErr = e }
+        }
+        val list = found ?: throw (lastErr ?: Exception("open-slum indisponibil"))
         synchronized(lock) {
-            for (m in found) status[m.domain] = m.status
-            for (m in found) {
+            for (m in list) status[m.domain] = m.status
+            for (m in list) {
                 val svc = m.service.lowercase()
                 val d = m.domain
                 if (svc.contains("library genesis") || svc.contains("libgen")) addTo(libGen, d)
@@ -107,13 +121,14 @@ object Mirrors {
                     svc.contains("z-library") || svc.contains("zlibrary") || svc.contains("z-lib") -> addTo(zlib, d)
                     d.contains("welib") -> addTo(welib, d)
                     d.contains("memoryoftheworld") -> addTo(motw, d)
+                    d.contains("liber3") -> addTo(liber3, d)
                     d !in libGen && d !in sciHub && d !in annaFiles && !isNonBookMetaHost(d) -> addTo(dynamicMirrors, d)
                 }
             }
         }
-        _all.value = found
+        _all.value = list
         _lastUpdate.value = System.currentTimeMillis()
-        return found
+        return list
     }
 
     fun parse(html: String): List<MirrorInfo> {

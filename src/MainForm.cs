@@ -424,12 +424,19 @@ namespace BookDownloader
 
         void ShowPage(Panel page, NavButton nav)
         {
+            if (page == null) return;
+            HideDownloadCellTip();
             foreach (Control c in content.Controls) c.Visible = c == page;
-            foreach (var n in new[] { navBooks, navStores, navArticles, navBiblio, navMap, navDownloads, navMirrors, navSettings }) n.Active = n == nav;
-            if (page == pageBooks) txtQuery.Box.Focus();
-            else if (page == pageStores) txtStoreQuery.Box.Focus();
-            else if (page == pageArticles) { if (artMode == 0) txtDois.Box.Focus(); else txtArtQuery.Box.Focus(); }
-            else if (page == pageBiblio) txtBiblio.Box.Focus();
+            foreach (var n in new[] { navBooks, navStores, navArticles, navBiblio, navMap, navDownloads, navMirrors, navSettings })
+                if (n != null) n.Active = n == nav;
+            if (page == pageBooks && txtQuery != null && txtQuery.Box != null && txtQuery.Box.CanFocus) txtQuery.Box.Focus();
+            else if (page == pageStores && txtStoreQuery != null && txtStoreQuery.Box != null && txtStoreQuery.Box.CanFocus) txtStoreQuery.Box.Focus();
+            else if (page == pageArticles)
+            {
+                var box = artMode == 0 ? (txtDois != null ? txtDois.Box : null) : (txtArtQuery != null ? txtArtQuery.Box : null);
+                if (box != null && box.CanFocus) box.Focus();
+            }
+            else if (page == pageBiblio && txtBiblio != null && txtBiblio.Box != null && txtBiblio.Box.CanFocus) txtBiblio.Box.Focus();
             else if (page == pageMirrors) FillProviderList();
             else if (page == pageMap) EnsureMap();
         }
@@ -1634,7 +1641,7 @@ namespace BookDownloader
                     leftPad = S(13);
                 }
                 var tr = new Rectangle(leftPad, S(6), Math.Max(1, e.Bounds.Width - leftPad - S(9)), Math.Max(1, e.Bounds.Height - S(12)));
-                TextRenderer.DrawText(g, e.ToolTipText, Theme.Small, tr, Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, e.ToolTipText ?? "", Theme.Small, tr, Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             };
             lvDownloads.MouseMove += (s, e) =>
             {
@@ -1757,7 +1764,10 @@ namespace BookDownloader
             dlTipCol = -1;
             dlTipText = null;
             dlTipIsError = false;
-            if (dlCellTip != null && lvDownloads != null) dlCellTip.Hide(lvDownloads);
+            if (dlCellTip != null && lvDownloads != null && lvDownloads.IsHandleCreated)
+            {
+                try { dlCellTip.Hide(lvDownloads); } catch { }
+            }
         }
 
         string GetDownloadCellToolTip(ListViewItem item, int col, out bool isError)
@@ -2285,6 +2295,7 @@ namespace BookDownloader
                 new KeyValuePair<string, List<string>>("Anna's Archive", Mirrors.Anna), new KeyValuePair<string, List<string>>("Randombook", Mirrors.Randombook),
                 new KeyValuePair<string, List<string>>("Memory of the World", Mirrors.Motw), new KeyValuePair<string, List<string>>("Welib", Mirrors.Welib),
                 new KeyValuePair<string, List<string>>("Z-Library", Mirrors.ZLib),
+                new KeyValuePair<string, List<string>>("Liber3", Mirrors.Liber3),
                 new KeyValuePair<string, List<string>>("Anna's Archive (fișiere)", Mirrors.AnnaFiles),
             };
             foreach (var kv in known)

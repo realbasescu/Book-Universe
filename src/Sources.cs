@@ -554,6 +554,8 @@ namespace BookDownloader
             }
             string q = Uri.EscapeDataString((book.Title + " " + (book.Authors.Count > 0 ? book.Authors[0] : "")).Trim());
             pages.Add("https://" + Mirrors.OrderedZLib().First() + "/s/" + q);
+            string liber = Mirrors.OrderedLiber3().FirstOrDefault(x => Mirrors.StatusOf(x) != "DOWN");
+            if (liber != null) pages.Add("https://" + liber + "/#/search?q=" + q);
             return pages;
         }
 

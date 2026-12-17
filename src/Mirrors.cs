@@ -40,6 +40,7 @@ namespace BookDownloader
     public static class Mirrors
     {
         public const string OpenSlumUrl = "https://open-slum.org/";
+        public const string OpenSlumFallbackUrl = "https://open-slum.pages.dev/";
 
         public static readonly List<string> LibGen = new List<string>
         {
@@ -60,6 +61,7 @@ namespace BookDownloader
         public static readonly List<string> ZLib = new List<string> { "z-library.sk", "z-lib.sk", "1lib.sk", "z-lib.gl", "z-lib.gd", "go-to-library.sk", "library-access.sk" };
         public static readonly List<string> Welib = new List<string> { "welib.org" };
         public static readonly List<string> Motw = new List<string> { "library.memoryoftheworld.org" };
+        public static readonly List<string> Liber3 = new List<string> { "liber3.eth.limo" };
         // Oglinzi noi descoperite automat de pe open-slum.org la actualizare
         public static readonly List<string> DynamicMirrors = new List<string>();
         public static string WorkingAnna, WorkingRandombook, WorkingMotw, WorkingDynamic;
@@ -112,6 +114,7 @@ namespace BookDownloader
             if (AnnaFiles.Contains(domain)) return "cărți: serverele de fișiere ale Anna's Archive (403 „Link expired” e normal)";
             if (Anna.Contains(domain) || Welib.Contains(domain)) return "cărți: căutare + linkuri după MD5, dacă nu cere verificare; altfel browser";
             if (ZLib.Contains(domain)) return "cărți: doar în browser (cere cont)";
+            if (Liber3.Contains(domain)) return "cărți: doar în browser (căutare Liber3 / IPFS)";
             if (DynamicMirrors.Contains(domain)) return "cărți: oglindă detectată automat (open-slum)";
             var o = Other(domain);
             if (o != null) return o.UsedFor;
@@ -181,6 +184,7 @@ namespace BookDownloader
         public static List<string> OrderedRandombook() { return Ordered(Randombook, WorkingRandombook); }
         public static List<string> OrderedZLib() { return Ordered(ZLib, null); }
         public static List<string> OrderedMotw() { return Ordered(Motw, WorkingMotw); }
+        public static List<string> OrderedLiber3() { return Ordered(Liber3, null); }
         public static List<string> OrderedDynamic() { return Ordered(DynamicMirrors, WorkingDynamic); }
 
         static bool IsNonBookMetaHost(string domain)
@@ -189,7 +193,7 @@ namespace BookDownloader
             if (d.Length == 0) return true;
             if (d.StartsWith("software.") || d.StartsWith("blog.") || d.StartsWith("forum.") || d.StartsWith("status.") || d.StartsWith("docs.") || d.StartsWith("wiki."))
                 return true;
-            return d.Contains("github.com") || d.Contains("fmhy.net") || d.Contains("open-slum.org") || d.Contains("reddit.com") ||
+            return d.Contains("github.com") || d.Contains("fmhy.net") || d.Contains("open-slum.") || d.Contains("reddit.com") ||
                    d == "t.me" || d.Contains("telegram.") || d.Contains("wikipedia.org");
         }
 
@@ -212,13 +216,26 @@ namespace BookDownloader
             lock (sync) { return status.TryGetValue(domain, out s) ? s : "—"; }
         }
 
-        /// <summary>Descarcă pagina open-slum.org și citește grupurile, domeniile și stările lor.</summary>
+        /// <summary>Descarcă pagina open-slum.org (cu fallback pe open-slum.pages.dev) și citește grupurile, domeniile și stările lor.</summary>
         public static async Task<List<MirrorInfo>> RefreshFromOpenSlum(CancellationToken ct)
         {
-            var r = await Http.GetText(OpenSlumUrl, ct);
-            if (!r.Ok) throw new Exception(r.Error ?? ("HTTP " + r.Status));
-            var found = Parse(r.Body);
-            if (found.Count == 0) throw new Exception("Pagina open-slum.org nu a putut fi citită (structura s-a schimbat?).");
+            List<MirrorInfo> found = null;
+            Exception lastErr = null;
+            foreach (string slumUrl in new[] { OpenSlumUrl, OpenSlumFallbackUrl })
+            {
+                try
+                {
+                    var r = await Http.GetText(slumUrl, ct);
+                    if (!r.Ok) throw new Exception(r.Error ?? ("HTTP " + r.Status));
+                    var parsed = Parse(r.Body);
+                    if (parsed.Count == 0) throw new Exception("Pagina open-slum nu a putut fi citită (structura s-a schimbat?).");
+                    found = parsed;
+                    break;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { lastErr = ex; }
+            }
+            if (found == null) throw lastErr ?? new Exception("open-slum indisponibil");
 
             lock (sync)
             {
@@ -245,6 +262,7 @@ namespace BookDownloader
                     else if (svc.Contains("z-library") || svc.Contains("zlibrary") || svc.Contains("z-lib")) AddTo(ZLib, d);
                     else if (d.Contains("welib")) AddTo(Welib, d);
                     else if (d.Contains("memoryoftheworld")) AddTo(Motw, d);
+                    else if (d.Contains("liber3")) AddTo(Liber3, d);
                     else if (!LibGen.Contains(d, StringComparer.OrdinalIgnoreCase) &&
                              !SciHub.Contains(d, StringComparer.OrdinalIgnoreCase) &&
                              !AnnaFiles.Contains(d, StringComparer.OrdinalIgnoreCase) &&

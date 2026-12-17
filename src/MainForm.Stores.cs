@@ -65,6 +65,7 @@ namespace BookDownloader
         /// <summary>Rezultatul unui rând, văzut prin filtrul „Ediție” (tipărită / electronică).</summary>
         StoreResult RowResult(ListViewItem it)
         {
+            if (it == null) return null;
             var r = it.Tag as StoreResult;
             return r == null ? null : r.View(StoreKind);
         }
@@ -166,8 +167,7 @@ namespace BookDownloader
             btnClearStoreSel.Click += (s, e) => ClearCtrlSelectedStores();
             btnStoresOnMap = new NeonButton("Vezi pe hartă", GMap, ButtonKind.Ghost) { Dock = DockStyle.Right, Margin = new Padding(0) };
             btnStoresOnMap.Click += (s, e) => ShowStoresOnMap();
-            var mapTip = new ToolTip();
-            mapTip.SetToolTip(btnStoresOnMap, "Arată pe hartă magazinele cu cartea. Ține Ctrl + Click (și trage peste rânduri) pentru a selecta anumite magazine cu nume și preț pe hartă.");
+            closeTips.SetToolTip(btnStoresOnMap, "Arată pe hartă magazinele cu cartea. Ține Ctrl + Click (și trage peste rânduri) pentru a selecta anumite magazine cu nume și preț pe hartă.");
             resBar.Controls.Add(lblStoresSummary);
             resBar.Controls.Add(btnClearStoreSel);
             resBar.Controls.Add(btnStoresOnMap);
@@ -188,15 +188,17 @@ namespace BookDownloader
             };
             lvStores.CustomRowBack = e =>
             {
+                if (e.Item == null) return null;
                 var r = RowResult(e.Item);
-                if (r != null && ctrlSelectedStores.Contains(r.Store.Name))
+                if (r != null && r.Store != null && ctrlSelectedStores.Contains(r.Store.Name))
                     return Theme.Mix(Theme.Surface, Theme.Accent, 0.14f);
                 return null;
             };
             lvStores.CustomCell = e =>
             {
+                if (e.Item == null) return false;
                 var r = RowResult(e.Item);
-                if (r == null) return false;
+                if (r == null || r.Store == null) return false;
                 if (e.ColumnIndex == 0)
                 {
                     e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -223,7 +225,7 @@ namespace BookDownloader
                     Color fg = e.Item.ForeColor;
                     if (fg == lvStores.ForeColor || fg.IsEmpty || fg == SystemColors.WindowText) fg = Theme.Text;
                     var tr = new Rectangle(cb.Right + S(8), e.Bounds.Y, Math.Max(10, e.Bounds.Right - cb.Right - S(10)), e.Bounds.Height);
-                    TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Theme.UIBold, tr, fg,
+                    TextRenderer.DrawText(e.Graphics, e.SubItem != null ? e.SubItem.Text : "", Theme.UIBold, tr, fg,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                     return true;
                 }
@@ -279,6 +281,7 @@ namespace BookDownloader
 
         void UpdateStoreModeHint()
         {
+            if (cmbStoreMode == null || lblStoreModeHint == null || txtStoreQuery == null || txtStoreAuthor == null) return;
             int m = cmbStoreMode.SelectedIndex;
             lblStoreModeHint.Text = StoreModeHints[Math.Max(0, m)];
             Theme.Cue(txtStoreQuery.Box, m == StoreQuery.AuthorOnly ? "Titlul (nu se folosește la „Doar autor”)" : "Titlul cărții sau ISBN (ex.: Enigma Otiliei)");
@@ -670,14 +673,15 @@ namespace BookDownloader
 
         void RefreshStoreRows()
         {
-            if (lvStores.Items.Count == 0) return;
+            if (lvStores == null || lvStores.Items.Count == 0) return;
             var validChecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             lvStores.BeginUpdate();
             foreach (ListViewItem it in lvStores.Items)
             {
-                if (((StoreResult)it.Tag).Status != StoreStatus.Pending) FillStoreRow(it);
+                var raw = it.Tag as StoreResult;
+                if (raw != null && raw.Status != StoreStatus.Pending) FillStoreRow(it);
                 var rr = RowResult(it);
-                if (CanCheckStore(rr)) validChecked.Add(rr.Store.Name);
+                if (CanCheckStore(rr) && rr.Store != null) validChecked.Add(rr.Store.Name);
             }
             lvStores.EndUpdate();
             lvStores.FitColumn();
@@ -720,7 +724,7 @@ namespace BookDownloader
                 case 3: key = i => StatusRank(RowResult(i)); break;
                 case 6: key = i => PriceValue(i.SubItems[6].Text); break;
                 case 7: key = i => { var r = RowResult(i); return r == null ? 0 : r.Hits.Count; }; break;
-                case 2: key = i => Array.IndexOf(StoreCatalog.Categories, ((StoreResult)i.Tag).Store.Category); break;
+                case 2: key = i => { var r = i.Tag as StoreResult; return r == null || r.Store == null ? 99 : Array.IndexOf(StoreCatalog.Categories, r.Store.Category); }; break;
                 default: key = i => i.SubItems[col].Text; break;
             }
             items = (storeSortAsc ? items.OrderBy(key) : items.OrderByDescending(key))

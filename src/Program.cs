@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -9,8 +10,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("Book Downloader")]
 [assembly: AssemblyCopyright("MIT")]
 // Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
-[assembly: AssemblyVersion("1.6.1.0")]
-[assembly: AssemblyFileVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyFileVersion("1.6.2.0")]
 [assembly: ComVisible(false)]
 
 namespace BookDownloader
@@ -47,6 +48,13 @@ namespace BookDownloader
         static void ShowError(Exception ex)
         {
             if (ex == null) return;
+            try
+            {
+                Directory.CreateDirectory(AppSettings.Dir);
+                File.AppendAllText(Path.Combine(AppSettings.Dir, "crash.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + ex + Environment.NewLine + Environment.NewLine);
+            }
+            catch { }
             MessageBox.Show("A apărut o eroare neașteptată:\n\n" + ex.Message, "Book Downloader",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
