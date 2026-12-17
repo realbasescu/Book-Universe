@@ -35,6 +35,8 @@ import io.github.realbasescu.bookdownloader.Files
 import io.github.realbasescu.bookdownloader.Fmt
 import io.github.realbasescu.bookdownloader.Http
 import io.github.realbasescu.bookdownloader.LandingPdf
+import io.github.realbasescu.bookdownloader.BrowserTrack
+import io.github.realbasescu.bookdownloader.LibraryEntry
 import io.github.realbasescu.bookdownloader.Mirrors
 import io.github.realbasescu.bookdownloader.SciHub
 import io.github.realbasescu.bookdownloader.LibGen
@@ -55,6 +57,12 @@ const val BACK_TEXT = "← Înapoi la rezultatele anterioare"
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
+    val mapHost by lazy { MapWebHost(app) }
+
+    override fun onCleared() {
+        super.onCleared()
+        mapHost.destroy()
+    }
 
     // ------------------------------------------------------------------ Cărți: trei moduri, fiecare cu rezultatele lui
     /** Starea unui mod al paginii Cărți (precisă, tematică, avansată). */
@@ -413,9 +421,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var storeDone by mutableStateOf(0); private set
     var storeTotal by mutableStateOf(0); private set
     var lastStoreQuery: StoreQuery? = null; private set
+    var selectedMapStores by mutableStateOf<Set<String>>(emptySet()); private set
     private var storeJob: Job? = null
     /** Fila cerută din altă pagină („Verifică în librării”). */
     var navRequest by mutableStateOf<String?>(null)
+
+    fun toggleMapStore(name: String) {
+        selectedMapStores = if (name in selectedMapStores) selectedMapStores - name else selectedMapStores + name
+    }
+
+    fun clearMapStores() {
+        selectedMapStores = emptySet()
+    }
 
     fun searchStores() {
         val sq = StoreQuery.from(Settings.storeMode, storeTitle, storeAuthor)
@@ -424,6 +441,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (stores.isEmpty()) { storeStatus = "Niciun magazin pentru filtrele alese: bifează o categorie sau alt oraș."; return }
         storeJob?.cancel()
         lastStoreQuery = sq
+        selectedMapStores = emptySet()
         storeBusy = true; storeSearched = true; storeDone = 0; storeTotal = stores.size
         storeResults = stores.map { StoreResult(it) }
         storeStatus = "Caut " + sq.describe() + " în ${stores.size} magazine…"
@@ -459,9 +477,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadBook(b: Book) {
         // o previzualizare (fragment) nu e cartea: se caută fișierele cărții întregi, ca la o fișă de catalog
         if (b.access != BookAccess.FILE && (b.access == BookAccess.CATALOG || b.access == BookAccess.PREVIEW || !b.files.isNullOrEmpty())) { actOnCatalogBook(b); return }
-        if (b.access != BookAccess.FILE) { Files.openUrl(ctx, b.infoUrl ?: Sources.browserPagesFor(b).firstOrNull()); return }
+        if (b.access != BookAccess.FILE) {
+            val u = b.infoUrl ?: Sources.browserPagesFor(b).firstOrNull()
+            BrowserTrack.trackBook(b, u)
+            Files.openUrl(ctx, u)
+            return
+        }
         val name = b.suggestedFileName()
         val item = DownloadItem(name, b.source, strictBook = b.strictWeb, browserFallback = Sources.browserPagesFor(b).firstOrNull(), isBook = true)
+        item.meta = LibraryEntry(
+            isArticle = false,
+            title = b.title,
+            authors = b.authors.toMutableList(),
+            year = b.year ?: 0,
+            venue = b.publisher,
+            language = b.language,
+            format = b.fileType,
+            isbn = b.isbns.firstOrNull() ?: b.isbn,
+            md5 = if (b.hasMd5) b.id else "",
+            source = b.source,
+            browserUrl = item.browserFallback ?: "",
+        )
         item.sizeHint = Fmt.parseSize(b.fileSize)
         item.sources.add(sourceFor(b, false))
         // rezervele: aceeași carte din alte surse (variantele rândului și celelalte rezultate)
@@ -578,8 +614,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadArticle(a: Article) {
-        if (a.oaUrl == null && a.doi.isEmpty()) { Files.openUrl(ctx, a.pageUrl); return }
+        if (a.oaUrl == null && a.doi.isEmpty()) {
+            BrowserTrack.trackArticle(a, a.pageUrl)
+            Files.openUrl(ctx, a.pageUrl)
+            return
+        }
         val item = DownloadItem(a.fileName(), if (a.oaUrl != null) a.source else "Sci-Hub", expectPdf = true, strictBook = true, browserFallback = a.pageUrl ?: a.oaUrl)
+        item.meta = LibraryEntry(
+            isArticle = true,
+            title = a.title,
+            authors = a.authors.toMutableList(),
+            year = a.year ?: 0,
+            venue = a.venue,
+            language = a.language,
+            format = "pdf",
+            doi = a.doi,
+            source = if (a.oaUrl != null) a.source else "Sci-Hub",
+            browserUrl = item.browserFallback ?: "",
+        )
         item.sources.add(DownloadSource(a.source, null, null, false, -1) { it ->
             val urls = LandingPdf.articleCandidates(a, { l -> it.log(l) }, { s -> it.detail = s; it.notifyChanged() }) { f -> if (it.browserFallback == null) it.browserFallback = f }
             if (urls.isEmpty()) throw Exception("niciun PDF găsit (nici liber, nici pe pagina articolului, nici după DOI, nici în biblioteci)")
@@ -594,10 +646,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = doiText.lines().map { SciHub.normalizeId(it) }.filter { it.isNotBlank() }.distinct()
         for (id in ids) {
             val item = DownloadItem(FileNames.sanitize(id.replace('/', '_')) + ".pdf", "Sci-Hub", expectPdf = true, strictBook = true)
+            item.meta = LibraryEntry(
+                isArticle = true,
+                doi = if (SciHub.isDoi(id)) id else "",
+                source = "Sci-Hub",
+                format = "pdf",
+                browserUrl = if (id.startsWith("http")) id else "",
+            )
             item.sources.add(DownloadSource("DOI", null, null, false, -1) { it ->
                 it.detail = "Caut titlul articolului (Crossref)…"; it.notifyChanged()
                 val meta = if (SciHub.isDoi(id)) safe { SciHub.meta(id) } else null
-                if (meta != null) { it.name = SciHub.fileName(id, meta); it.notifyChanged() }
+                if (meta != null) {
+                    it.name = SciHub.fileName(id, meta)
+                    it.meta?.apply {
+                        if (meta.title.isNotBlank()) title = meta.title
+                        if (meta.authors.isNotEmpty()) authors = meta.authors.toMutableList()
+                        meta.year?.let { y -> year = y }
+                    }
+                    it.notifyChanged()
+                }
                 val urls = mutableListOf<String>()
                 if (SciHub.isDoi(id)) {
                     val a = Article(doi = id, title = meta?.title ?: "", year = meta?.year)
@@ -705,34 +772,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var biblioStatus by mutableStateOf(""); private set
     var biblioErrors by mutableStateOf<List<String>>(emptyList()); private set
     var biblioSearched by mutableStateOf(false); private set
+    var biblioLinkText by mutableStateOf<String?>(null); private set
+    private var biblioExactQuery: String? = null
     private var biblioJob: Job? = null
 
     /** Toată opera autorului: cărți și articole, câte un rând pe lucrare (Bibliography, ca pe Windows). */
-    fun searchBiblio() {
-        val q = biblioQuery.trim()
+    fun searchBiblio(queryOverride: String? = null, allowCorrection: Boolean = true) {
+        val q = (queryOverride ?: biblioQuery).trim()
         if (q.isEmpty()) return
+        if (queryOverride != null) biblioQuery = q
         biblioJob?.cancel()
         biblioBusy = true; biblioSearched = true; biblioWorks = emptyList(); biblioErrors = emptyList()
+        biblioLinkText = null; biblioExactQuery = null
         biblioStatus = "Caut cărțile și articolele lui „$q”…"
         val t0 = System.currentTimeMillis()
         biblioJob = viewModelScope.launch {
             try {
                 val run = withContext(Dispatchers.IO) {
-                    Bibliography.collect(q, biblioWhat != 2, biblioWhat != 1, Settings.topicLangs.toList()) { part ->
+                    Bibliography.collect(q, biblioWhat != 2, biblioWhat != 1, Settings.topicLangs.toList(), allowCorrection) { part ->
                         viewModelScope.launch {
                             if (!biblioBusy) return@launch
                             biblioWorks = part.works
+                            if (part.correctedAuthor.isNotEmpty()) {
+                                biblioLinkText = "Am căutat „${part.correctedAuthor}”. Caută exact „$q”"
+                                biblioExactQuery = q
+                            }
                             biblioStatus = summary(part) + " · caut în continuare" + (if (part.booksDone) " articolele" else if (part.articlesDone) " cărțile" else "") + "…"
                         }
                     }
                 }
                 biblioWorks = run.works
                 biblioErrors = run.errors
-                biblioStatus = if (run.works.isEmpty()) "Nicio lucrare a lui „$q”" else summary(run) + " · " + "%.1f s".format((System.currentTimeMillis() - t0) / 1000.0)
+                if (run.correctedAuthor.isNotEmpty()) {
+                    biblioLinkText = "Am căutat „${run.correctedAuthor}”. Caută exact „$q”"
+                    biblioExactQuery = q
+                }
+                biblioStatus = if (run.works.isEmpty()) "Nicio lucrare a lui „${run.correctedAuthor.ifEmpty { q }}”" else summary(run) + " · " + "%.1f s".format((System.currentTimeMillis() - t0) / 1000.0)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 biblioStatus = "Căutarea a eșuat: ${e.message}"
             } finally { biblioBusy = false }
         }
+    }
+
+    fun followBiblioLink() {
+        val q = biblioExactQuery ?: return
+        searchBiblio(q, allowCorrection = false)
     }
 
     private fun summary(r: Bibliography.Run): String {
@@ -744,21 +828,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Descarcă lucrarea: cartea din cea mai bună sursă (celelalte sunt rezerve), articolul ca PDF (liber, apoi după DOI). */
     fun downloadWork(w: Work) {
-        if (w.isArticle) {
-            val a = w.articles.sortedWith(compareBy<Article>({ if (it.oaUrl != null) 0 else 1 }, { if (it.doi.isNotEmpty()) 0 else 1 })).firstOrNull() ?: return
-            downloadArticle(a); return
+        val fileBook = w.books.firstOrNull { it.access == BookAccess.FILE }
+        if (fileBook != null) {
+            val pick = fileBook.copy().also { it.variants = w.books }
+            downloadBook(pick); return
         }
-        val b = w.book ?: return
-        val vs = b.variants ?: listOf(b)
-        val file = vs.firstOrNull { it.access == BookAccess.FILE }
-        if (file == null) { openWorkInBooks(w); return }
-        val pick = file.copy().also { it.variants = vs }
-        downloadBook(pick)
+        val art = w.articles.sortedWith(compareBy<Article>({ if (it.oaUrl != null) 0 else 1 }, { if (it.doi.isNotEmpty()) 0 else 1 })).firstOrNull()
+        if (art != null) { downloadArticle(art); return }
+        if (w.book != null) openWorkInBooks(w)
+    }
+
+    fun bookBrowserUrl(b: Book): String? =
+        b.infoUrl ?: b.directUrls.firstOrNull() ?: Sources.browserPagesFor(b).firstOrNull()
+
+    fun articleBrowserUrl(a: Article): String? =
+        a.pageUrl ?: a.oaUrl ?: (if (a.doi.isNotEmpty()) "https://doi.org/" + a.doi else null)
+
+    fun workBrowserUrl(w: Work): String? =
+        w.books.firstNotNullOfOrNull { bookBrowserUrl(it) } ?: w.articles.firstNotNullOfOrNull { articleBrowserUrl(it) }
+
+    fun openWorkInBrowser(w: Work, book: Book? = null, article: Article? = null) {
+        val url = when {
+            book != null -> bookBrowserUrl(book)
+            article != null -> articleBrowserUrl(article)
+            else -> workBrowserUrl(w)
+        } ?: return
+        when {
+            book != null -> BrowserTrack.trackBook(book, url)
+            article != null -> BrowserTrack.trackArticle(article, url)
+            else -> BrowserTrack.trackWork(w, url)
+        }
+        Files.openUrl(ctx, url)
     }
 
     /** Toate exemplarele lucrării în pagina Cărți (de unde se alege sursa) sau înregistrările ei în pagina Articole. */
     fun openWorkInBooks(w: Work) {
-        if (w.isArticle) {
+        if (w.books.isEmpty() && w.articles.isNotEmpty()) {
             articleMode = 1
             articles = w.articles.toList()
             articleErrors = emptyList()
@@ -768,8 +873,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             navRequest = "articles"
             return
         }
-        val b = w.book ?: return
-        val vs = (b.variants ?: listOf(b)).map { it.copy() }
+        val vs = w.books.map { it.copy() }
+        if (vs.isEmpty()) return
         bookMode = 0
         val t = tab
         t.job?.cancel(); t.busy = false

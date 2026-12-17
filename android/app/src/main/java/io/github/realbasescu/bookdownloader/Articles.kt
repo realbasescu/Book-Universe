@@ -183,7 +183,7 @@ object ArticleSearch {
         for (it in root.objs("results")) {
             val a = Article(
                 doi = it.str("doi").replace(Regex("^https?://doi\\.org/"), ""), title = clean(it.str("display_name")), source = "OpenAlex", rank = rank++,
-                language = it.str("language"), year = TextMatch.year(it.str("publication_year")),
+                language = it.str("language"), year = TextMatch.year(it.str("publication_year")), docType = it.str("type"),
             )
             it.str("cited_by_count").toIntOrNull()?.let { c -> a.citations = c }
             a.venue = it.obj("primary_location").obj("source").str("display_name")
@@ -205,6 +205,7 @@ object ArticleSearch {
             val a = Article(
                 doi = it.str("doi"), title = clean(it.str("title")), venue = it.str("publisher"), source = "CORE", rank = rank++,
                 language = it.obj("language").str("code"), year = TextMatch.year(it.str("yearPublished")), abstract = abstractText(it.str("abstract")),
+                docType = it.str("documentType"),
             )
             it.objs("authors").take(8).forEach { au -> a.authors.add(au.str("name")) }
             it.str("downloadUrl").takeIf { d -> d.isNotEmpty() }?.let { d -> a.oaUrl = d }

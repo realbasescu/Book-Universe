@@ -14,6 +14,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.ZipFile
 
 /**
@@ -39,6 +40,10 @@ object VectorMap {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var job: Job? = null
     @Volatile private var dir: File? = null
+    private val rwLock = ReentrantReadWriteLock()
+    private val memCache = object : android.util.LruCache<String, ByteArray>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
     private var zip: ZipFile? = null
 
     /** Ultima hartă publicată (aflată o dată pe sesiune) și dacă utilizatorul a ales „Mai târziu”. */
@@ -56,20 +61,51 @@ object VectorMap {
     fun updateAvailable(ctx: Context): Boolean = release?.let { installed(ctx) && it.tag > installedTag(ctx) } ?: false
 
     /** Un fișier din arhivă (style.json, tiles/z/x/y.pbf, fonts/…); null dacă lipsește. */
-    @Synchronized
     fun read(ctx: Context, path: String): ByteArray? {
         if (path.contains("..")) return null
-        val z = zip ?: run {
-            val f = zipFile(ctx)
-            if (!f.isFile) return null
-            runCatching { ZipFile(f) }.getOrNull()?.also { zip = it } ?: return null
+        memCache.get(path)?.let { return it }
+        var bytes: ByteArray? = null
+        rwLock.readLock().lock()
+        var z = zip
+        if (z == null) {
+            rwLock.readLock().unlock()
+            rwLock.writeLock().lock()
+            try {
+                z = zip ?: run {
+                    val f = zipFile(ctx)
+                    if (f.isFile) runCatching { ZipFile(f) }.getOrNull()?.also { zip = it } else null
+                }
+                if (z != null) {
+                    val e = z.getEntry(path)
+                    if (e != null) bytes = runCatching { z.getInputStream(e).use { it.readBytes() } }.getOrNull()
+                }
+            } finally {
+                rwLock.writeLock().unlock()
+            }
+        } else {
+            try {
+                val e = z.getEntry(path)
+                if (e != null) bytes = runCatching { z.getInputStream(e).use { it.readBytes() } }.getOrNull()
+            } finally {
+                rwLock.readLock().unlock()
+            }
         }
-        val e = z.getEntry(path) ?: return null
-        return runCatching { z.getInputStream(e).use { it.readBytes() } }.getOrNull()
+        if (bytes != null && bytes!!.size in 1..(512 * 1024)) {
+            memCache.put(path, bytes!!)
+        }
+        return bytes
     }
 
-    @Synchronized
-    private fun close() { runCatching { zip?.close() }; zip = null }
+    private fun close() {
+        rwLock.writeLock().lock()
+        try {
+            memCache.evictAll()
+            runCatching { zip?.close() }
+            zip = null
+        } finally {
+            rwLock.writeLock().unlock()
+        }
+    }
 
     fun delete(ctx: Context) {
         close()

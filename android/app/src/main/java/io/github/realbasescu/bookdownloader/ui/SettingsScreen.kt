@@ -2,6 +2,8 @@ package io.github.realbasescu.bookdownloader.ui
 
 import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,7 +49,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +63,10 @@ import androidx.compose.ui.unit.dp
 import io.github.realbasescu.bookdownloader.BuildConfig
 import io.github.realbasescu.bookdownloader.Files
 import io.github.realbasescu.bookdownloader.Fmt
+import io.github.realbasescu.bookdownloader.LibraryOrganizer
+import io.github.realbasescu.bookdownloader.LibraryStore
 import io.github.realbasescu.bookdownloader.Mirrors
+import io.github.realbasescu.bookdownloader.Permissions
 import io.github.realbasescu.bookdownloader.ProviderStats
 import io.github.realbasescu.bookdownloader.Settings
 import io.github.realbasescu.bookdownloader.Updater
@@ -69,6 +78,9 @@ fun SettingsScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
     val x = LocalExtra.current
     Settings.version.collectAsState().value
+    LibraryStore.version.collectAsState().value
+    val hasDirectAccess = rememberDirectStorageAccess()
+    val mapCheckScope = rememberCoroutineScope()
     val upd by Updater.status.collectAsState()
     val mirrors by Mirrors.all.collectAsState()
     val lastMirrors by Mirrors.lastUpdate.collectAsState()
@@ -109,24 +121,161 @@ fun SettingsScreen(vm: AppViewModel) {
                 style = MaterialTheme.typography.bodySmall, color = x.muted, modifier = Modifier.padding(top = 6.dp),
             )
 
-            // ---------------------------------------------------------- harta detaliată
-            SectionTitle("Harta detaliată")
+            // ---------------------------------------------------------- bibliotecă personală și browser
+            SectionTitle("Bibliotecă personală și browser")
+            val orgMode = Settings.libraryOrganization
+            val curPreset = LibraryOrganizer.presetFor(orgMode)
+            var showOrgPicker by remember { mutableStateOf(false) }
+            var showDeviceScan by remember { mutableStateOf(false) }
+            val treeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                if (uri != null) {
+                    persistBrowserTreeUri(ctx, uri)
+                    LibraryStore.scanAllFolders { rep ->
+                        val imported = rep.browserAdded + rep.manualAdded
+                        Files.toast(ctx, if (imported > 0) "$imported fișiere preluate în bibliotecă." else "Folderul Download a fost conectat.")
+                    }
+                }
+            }
+            Group {
+                SwitchRow(
+                    "Detectează descărcările din browser",
+                    "Monitorizează folderul Download și copiază în bibliotecă lucrările deschise din aplicație (inclusiv cu VPN în browser).",
+                    Settings.watchBrowserDownloads,
+                ) { Settings.watchBrowserDownloads = it }
+                SwitchRow(
+                    "Mută fișierul în locul copierii",
+                    "Șterge fișierul original din Download-ul browserului după mutare, pentru ordine în telefon.",
+                    Settings.moveBrowserDownloads,
+                ) { Settings.moveBrowserDownloads = it }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Acces direct la folderul Download al browserului", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                when {
+                                    hasDirectAccess -> "Activ — citește direct Download și subfolderele browserului, fără dosar separat."
+                                    Settings.browserTreeUri.isNotBlank() -> "Subdosar selectat manual. Poți activa «Acces la toate fișierele» pentru întregul folder Download."
+                                    else -> "Neactivat — activează «Acces la toate fișierele» ca să nu mai fie nevoie de un dosar separat."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasDirectAccess || Settings.browserTreeUri.isNotBlank()) x.success else x.muted,
+                            )
+                        }
+                        OutlinedButton(onClick = { Permissions.openAllFilesAccess(ctx) }) {
+                            Text(if (hasDirectAccess) "Setări" else "Activează")
+                        }
+                    }
+                    if (!hasDirectAccess) {
+                        TextButton(
+                            onClick = { treeLauncher.launch(null) },
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) { Text("Sau alege un subdosar…") }
+                    }
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && !hasDirectAccess) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Acces la folderul Download al browserului", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (Settings.browserTreeUri.isNotBlank()) "Folder configurat (acces persistent activ)."
+                                else "Neselectat — alege folderul Download pentru import automat din Chrome/browser.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (Settings.browserTreeUri.isNotBlank()) x.success else x.muted,
+                            )
+                        }
+                        OutlinedButton(onClick = { treeLauncher.launch(null) }) {
+                            Text(if (Settings.browserTreeUri.isNotBlank()) "Schimbă" else "Alege")
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Organizare automată: ${curPreset.name}", style = MaterialTheme.typography.bodyLarge)
+                Text(curPreset.description, style = MaterialTheme.typography.bodySmall, color = x.muted, modifier = Modifier.padding(top = 2.dp))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showOrgPicker = true }) { Text("Alege modul de organizare") }
+                    if (orgMode != "none") {
+                        TextButton(onClick = {
+                            LibraryStore.changeOrganization("none") { rep ->
+                                Files.toast(ctx, "Restabilit la starea inițială (${rep.moved} fișiere).")
+                            }
+                        }) { Text("Revino la inițial") }
+                    }
+                }
+                OutlinedButton(onClick = { showDeviceScan = true }, modifier = Modifier.padding(top = 6.dp)) {
+                    Text("Caută cărți și articole în telefon…")
+                }
+            }
+            if (showDeviceScan) {
+                DeviceScanDialog(onDismiss = { showDeviceScan = false })
+            }
+            if (showOrgPicker) {
+                OrganizationPickerDialog(
+                    currentMode = orgMode,
+                    onSelect = { mode ->
+                        showOrgPicker = false
+                        if (mode != orgMode || mode == "custom") {
+                            LibraryStore.changeOrganization(mode) { rep ->
+                                Files.toast(
+                                    ctx,
+                                    if (mode == "none") "Restabilit la starea inițială (${rep.moved} fișiere)."
+                                    else "Organizat: ${LibraryOrganizer.presetFor(mode).name} (${rep.moved} mutate).",
+                                )
+                            }
+                        }
+                    },
+                    onDismiss = { showOrgPicker = false },
+                )
+            }
+
+            // ---------------------------------------------------------- hartă offline
+            SectionTitle("Hartă offline")
             Group {
                 VectorMap.changed.collectAsState().value
                 val dl by VectorMap.download.collectAsState()
                 val has = VectorMap.installed(ctx)
                 val tag = VectorMap.installedTag(ctx).removePrefix(VectorMap.TAG_PREFIX)
+                var checkingMap by remember { mutableStateOf(false) }
                 Text(
                     when {
                         dl.active -> "Se descarcă" + if (dl.total > 0) " (${dl.done * 100 / dl.total}%)…" else "…"
-                        has -> "Descărcată" + (if (tag.isNotEmpty()) ", date din $tag" else "") + " · ocupă " + String.format(java.util.Locale.forLanguageTag("ro-RO"), "%.0f MB", VectorMap.installedSize(ctx) / 1048576.0)
-                        else -> "Nedescărcată. O poți descărca din Librării → Hartă (aproximativ 65 MB)."
+                        has -> "Instalată" + (if (tag.isNotEmpty()) ", date din $tag" else "") + " · ocupă " + String.format(java.util.Locale.forLanguageTag("ro-RO"), "%.0f MB", VectorMap.installedSize(ctx) / 1048576.0)
+                        else -> "Nedescărcată (nu vine inclusă în APK; aproximativ 65 MB)."
                     },
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                Text("Harta din fila Librării: străzile din localitățile cu librării și, în jurul fiecărei librării, clădirile și magazinele. " +
-                     "Generată din datele OpenStreetMap; merge fără internet.", style = MaterialTheme.typography.bodySmall, color = x.muted)
-                if (has && !dl.active) OutlinedButton(onClick = { VectorMap.delete(ctx) }, modifier = Modifier.padding(top = 8.dp)) { Text("Șterge harta") }
+                Text(
+                    "Străzile din localitățile cu librării și clădirile din jurul fiecărei librării (din OpenStreetMap; merge fără internet).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = x.muted,
+                )
+                if (!dl.active) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!has) {
+                            Button(onClick = { VectorMap.start(ctx) }) { Text("Descarcă hartă offline") }
+                        } else {
+                            Button(
+                                onClick = {
+                                    checkingMap = true
+                                    mapCheckScope.launch {
+                                        val res = runCatching { VectorMap.find(force = true) }
+                                        checkingMap = false
+                                        if (res.isFailure) {
+                                            Files.toast(ctx, "Nu am putut verifica pe GitHub: ${res.exceptionOrNull()?.message ?: "eroare"}")
+                                        } else if (VectorMap.updateAvailable(ctx)) {
+                                            Files.toast(ctx, "Descarc noua versiune a hărții offline…")
+                                            VectorMap.start(ctx)
+                                        } else {
+                                            Files.toast(ctx, "Ai deja ultima versiune a hărții offline${if (tag.isNotEmpty()) " ($tag)" else ""}.")
+                                        }
+                                    }
+                                },
+                                enabled = !checkingMap,
+                            ) { Text(if (checkingMap) "Verific…" else "Actualizează hartă") }
+                            OutlinedButton(onClick = { VectorMap.delete(ctx) }) { Text("Șterge harta") }
+                        }
+                    }
+                }
             }
 
             // ---------------------------------------------------------- actualizări
@@ -151,6 +300,17 @@ fun SettingsScreen(vm: AppViewModel) {
                     OutlinedButton(onClick = { vm.checkUpdates(manual = true) }, enabled = upd !is Updater.Status.Checking) { Text("Verifică") }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                if (upd is Updater.Status.Available) {
+                    val info = (upd as Updater.Status.Available).info
+                    Button(
+                        onClick = { Files.openUrl(ctx, info.pageUrl.ifBlank { Updater.RELEASES_PAGE }) },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    ) {
+                        Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Descarcă ${info.version} în browser")
+                    }
+                }
                 SwitchRow("Verifică automat", "La pornire, caută o versiune nouă pe GitHub.", Settings.autoCheckUpdates) { Settings.autoCheckUpdates = it }
                 TextButton(onClick = { Files.openUrl(ctx, Updater.RELEASES_PAGE) }, modifier = Modifier.padding(top = 2.dp)) { Text("Toate versiunile pe GitHub") }
             }

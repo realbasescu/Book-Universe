@@ -3,6 +3,7 @@ package io.github.realbasescu.bookdownloader.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,9 +64,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import io.github.realbasescu.bookdownloader.BrowserTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,6 +105,12 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
     val list = rememberLazyListState()
     val t = vm.tab
     val ctx = LocalContext.current
+    val modeHistory = remember { mutableStateListOf<Int>() }
+
+    BackHandler(enabled = t.back != null || modeHistory.isNotEmpty()) {
+        if (t.back != null) vm.followLink()
+        else if (modeHistory.isNotEmpty()) vm.bookMode = modeHistory.removeAt(modeHistory.lastIndex)
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxSize()) {
@@ -115,7 +124,17 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 MODES.forEachIndexed { i, m ->
-                    SegmentedButton(selected = vm.bookMode == i, onClick = { vm.bookMode = i }, shape = SegmentedButtonDefaults.itemShape(i, MODES.size)) { Text(m, maxLines = 1) }
+                    SegmentedButton(
+                        selected = vm.bookMode == i,
+                        onClick = {
+                            if (i != vm.bookMode) {
+                                if (modeHistory.lastOrNull() != vm.bookMode) modeHistory.add(vm.bookMode)
+                                if (modeHistory.size > 10) modeHistory.removeAt(0)
+                                vm.bookMode = i
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(i, MODES.size),
+                    ) { Text(m, maxLines = 1) }
                 }
             }
             when (vm.bookMode) {
@@ -155,7 +174,7 @@ fun BooksScreen(vm: AppViewModel, perms: DownloadPermissions) {
                             DropChip("Căutare", listOf("rapidă (~2 min)" to false, "completă (~6 min)" to true), Settings.deepThorough) { Settings.deepThorough = it }
                         }
                         item {
-                            AssistChip(onClick = { vm.deepBrowserQueries().forEach { Files.openUrl(ctx, it) } }, enabled = vm.deepTitle.isNotBlank(),
+                            AssistChip(onClick = { vm.deepBrowserQueries().forEach { BrowserTrack.trackSearch(vm.deepTitle, vm.deepAuthor, it); Files.openUrl(ctx, it) } }, enabled = vm.deepTitle.isNotBlank(),
                                 label = { Text("Caută și în browser") }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(18.dp)) })
                         }
                     }
@@ -373,7 +392,11 @@ private fun BookSheet(b: Book, rev: Int, onDismiss: () -> Unit, onDownload: () -
                 }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.LocalLibrary, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("WorldCat", maxLines = 1)
                 }
-                OutlinedButton(onClick = { Files.openUrl(ctx, Sources.browserPagesFor(b).firstOrNull()) }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = {
+                    val u = Sources.browserPagesFor(b).firstOrNull()
+                    BrowserTrack.trackBook(b, u)
+                    Files.openUrl(ctx, u)
+                }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("În browser", maxLines = 1)
                 }
             }
@@ -390,7 +413,7 @@ private fun BookSheet(b: Book, rev: Int, onDismiss: () -> Unit, onDownload: () -
                 Spacer(Modifier.height(12.dp))
                 Text("Pagina cărții pe alte site-uri (descărcare manuală)", style = MaterialTheme.typography.labelMedium, color = x.muted)
                 pages.forEach { p ->
-                    TextButton(onClick = { Files.openUrl(ctx, p) }) { Text(Http.hostOf(p), maxLines = 1) }
+                    TextButton(onClick = { BrowserTrack.trackBook(b, p); Files.openUrl(ctx, p) }) { Text(Http.hostOf(p), maxLines = 1) }
                 }
             }
         }

@@ -211,6 +211,26 @@ namespace BookDownloader
 
         void StartConversion(string path, ConvertOption opt)
         {
+            string relSrc = LibraryStore.RelPathOf(settings.DownloadFolder, path);
+            var srcEntry = LibraryStore.FindByRelPath(relSrc);
+            LibraryEntry convMeta = null;
+            if (srcEntry != null)
+            {
+                convMeta = new LibraryEntry
+                {
+                    IsArticle = srcEntry.IsArticle,
+                    Title = srcEntry.Title,
+                    Authors = srcEntry.Authors.ToList(),
+                    Year = srcEntry.Year,
+                    Venue = srcEntry.Venue,
+                    Language = srcEntry.Language,
+                    Doi = srcEntry.Doi,
+                    Isbn = srcEntry.Isbn,
+                    ConvertedFromId = srcEntry.Id,
+                    Origin = "converted",
+                    Source = "Convertor",
+                };
+            }
             var item = new DownloadItem
             {
                 IsConversion = true,
@@ -220,6 +240,8 @@ namespace BookDownloader
                 Target = opt.Ext.ToUpperInvariant(),
                 State = DownloadState.Resolving,
                 Detail = "Pregătesc conversia în " + opt.Ext.ToUpperInvariant() + "…",
+                Meta = convMeta,
+                IsBook = convMeta == null || !convMeta.IsArticle,
             };
             AddDownloadRow(item);
             if (!pageDownloads.Visible) ShowPage(pageDownloads, navDownloads);
@@ -233,18 +255,24 @@ namespace BookDownloader
 
         void OnConversionFinished(DownloadItem d)
         {
-            RefreshDownloadRow(d);
             if (d.State == DownloadState.Done)
             {
+                RegisterFinishedDownload(d, true);
+                RebuildLibraryList();
                 SetStatus("Convertit: " + Path.GetFileName(d.FilePath));
                 ShowToast(GCheck, Theme.Success, "Conversie terminată", Path.GetFileName(d.FilePath) + "  ·  clic pentru a deschide", d.FilePath);
             }
             else if (d.State == DownloadState.Failed)
             {
+                RefreshDownloadRow(d);
                 SetStatus("Conversia a eșuat: " + d.Detail);
                 ShowToast(GWarn, Theme.Danger, "Conversia a eșuat", d.Detail + "  ·  detalii în Jurnal", null);
             }
-            else SetStatus("Conversie anulată.");
+            else
+            {
+                RefreshDownloadRow(d);
+                SetStatus("Conversie anulată.");
+            }
         }
 
         /// <summary>Instalează Calibre cu winget, ca rând în Descărcări; apoi rulează „then” (conversia cerută).</summary>

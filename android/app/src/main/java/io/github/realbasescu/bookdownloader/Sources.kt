@@ -179,10 +179,75 @@ object Sources {
                 val abs = Html.resolve(page, href) ?: continue
                 if (abs.startsWith("http") && abs !in urls) urls.add(abs)
             }
+            if (urls.isEmpty()) urls.addAll(extractGenericDownloadLinks(r.body, page, md5))
             Mirrors.workingAnna = domain
             return urls
         }
         return emptyList()
+    }
+
+    private fun scoreGenericCandidate(abs: String, label: String, md5: String): Int {
+        if (!abs.startsWith("http", true)) return -1
+        val low = abs.lowercase()
+        if ("/slow_download/" in low || "/fast_download/" in low || "login" in low || "register" in low ||
+            "signup" in low || "donate" in low || "account" in low || ".torrent" in low || low.startsWith("magnet:")) return -1
+        if (Regex("\\.(css|js|png|jpe?g|gif|svg|ico|woff2?|webp)(\\?|$)").containsMatchIn(low)) return -1
+        var score = 0
+        if (Regex("\\.(pdf|epub|mobi|azw3?|djvu|fb2|cb[zr]|chm|lit)(\\?|$)").containsMatchIn(low)) score += 80
+        if ("/get.php" in low || "get.php?" in low) score += 75
+        if ("/ipfs/" in low || "cloudflare-ipfs" in low || "dweb.link" in low) score += 70
+        if ("/download" in low || "/dl/" in low || "/file/" in low) score += 55
+        if (md5.isNotEmpty() && "/main/${md5.lowercase()}" in low) score += 60
+        val txt = Html.text(label).lowercase()
+        if (Regex("\\b(get|download|descarc[aă]|cloudflare|ipfs|direct|mirror\\s*\\d*)\\b").containsMatchIn(txt)) score += 45
+        if (score > 0 && md5.isNotEmpty() && md5.lowercase() in low) score += 15
+        return score
+    }
+
+    fun extractGenericDownloadLinks(html: String, pageUrl: String, md5: String): List<String> {
+        if (html.isEmpty()) return emptyList()
+        val scored = HashMap<String, Int>()
+        fun consider(raw: String?, label: String, bonus: Int) {
+            if (raw.isNullOrBlank()) return
+            val decoded = Html.decode(raw).replace("\\/", "/")
+            val abs = Html.resolve(pageUrl, decoded) ?: return
+            val s = scoreGenericCandidate(abs, label, md5)
+            if (s <= 0) return
+            val total = s + bonus
+            if ((scored[abs] ?: -1) < total) scored[abs] = total
+        }
+        Regex("<a\\b[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider(it.groupValues[1], it.groupValues[2], 0) }
+        Regex("<form\\b[^>]*action\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider(it.groupValues[1], "download", 10) }
+        Regex("http-equiv\\s*=\\s*[\"']refresh[\"'][^>]*url\\s*=\\s*([^\"';\\s>]+)", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider(it.groupValues[1], "download", 20) }
+        Regex("data-(?:url|download|href)\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider(it.groupValues[1], "download", 10) }
+        Regex("\"(?:downloadLink|download_url|direct_url|file_url)\"\\s*:\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider(it.groupValues[1], "download", 25) }
+        Regex("\"ipfs_cid\"\\s*:\\s*\"([a-zA-Z0-9]{40,})\"", RegexOption.IGNORE_CASE).findAll(html)
+            .forEach { consider("https://ipfs.io/ipfs/${it.groupValues[1]}", "ipfs", 20) }
+        return scored.entries.sortedByDescending { it.value }.map { it.key }.take(12)
+    }
+
+    suspend fun dynamicMirrorLinks(md5: String): List<String> {
+        if (md5.isEmpty()) return emptyList()
+        val dyn = Mirrors.orderedDynamic()
+        if (dyn.isEmpty()) return emptyList()
+        val urls = mutableListOf<String>()
+        val templates = listOf("/md5/$md5", "/ads.php?md5=$md5", "/book/$md5")
+        for (domain in dyn.take(4)) {
+            if (Mirrors.statusOf(domain) == "DOWN") continue
+            for (path in templates) {
+                val page = "https://$domain$path"
+                val r = Http.getText(page, API_TIMEOUT)
+                if (!r.ok || Http.isChallenge(r)) continue
+                for (u in extractGenericDownloadLinks(r.body, page, md5)) if (u !in urls) urls.add(u)
+                if (urls.isNotEmpty()) { Mirrors.workingDynamic = domain; return urls }
+            }
+        }
+        return urls
     }
 
     // ------------------------------------------------------------------ Internet Archive
@@ -334,13 +399,18 @@ object Sources {
         val lg = async { safe { LibGen.allDownloadLinks(book) } }
         val rb = async { safe { randombookLinks(book.id) } }
         val aa = async { safe { annaLinks(book.id) } }
-        val lgr = lg.await(); val rbr = rb.await(); val aar = aa.await()
+        val dyn = async { safe { dynamicMirrorLinks(book.id) } }
+        val lgr = lg.await(); val rbr = rb.await(); val aar = aa.await(); val dynr = dyn.await()
         lgr?.forEach { l -> l.all().forEach { if (it !in res.urls) res.urls.add(it) } }
         res.notes.add("LibGen: " + (lgr?.let { "${it.size} oglinzi cu linkuri" } ?: "eroare"))
         rbr?.forEach { if (it !in res.urls) res.urls.add(it) }
         res.notes.add("Randombook: " + (rbr?.let { "${it.size} linkuri" } ?: "eroare"))
         aar?.forEach { if (it !in res.urls) res.urls.add(it) }
         res.notes.add("Anna's Archive: " + if (aar.isNullOrEmpty()) "indisponibil fără browser" else "${aar.size} linkuri")
+        if (!dynr.isNullOrEmpty()) {
+            dynr.forEach { if (it !in res.urls) res.urls.add(it) }
+            res.notes.add("Oglinzi noi (open-slum): ${dynr.size} linkuri")
+        }
         res.browserPages.addAll(browserPagesFor(book))
         res
     }
@@ -354,6 +424,9 @@ object Sources {
             pages.add("https://" + (if (book.source == "LibGen" && book.mirror != null) book.mirror else Mirrors.orderedLibGen().first()) + "/ads.php?md5=" + book.id)
             pages.add("https://" + Mirrors.orderedAnna().first() + "/md5/" + book.id)
             pages.add("https://" + Mirrors.orderedRandombook().first() + "/book/" + book.id)
+            Mirrors.orderedDynamic().filter { Mirrors.statusOf(it) != "DOWN" }.take(2).forEach {
+                pages.add("https://$it/md5/${book.id}")
+            }
         }
         val q = Http.enc((book.title + " " + (book.authors.firstOrNull() ?: "")).trim())
         pages.add("https://" + Mirrors.orderedZLib().first() + "/s/" + q)

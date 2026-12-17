@@ -243,7 +243,7 @@ object Relevance {
     }
 
     private val linearizedRx = Regex("/Linearized[^>]{0,200}?/N\\s+(\\d+)")
-    private val pagesRx = Regex("/Type\\s*/Pages\\b[^>]{0,300}?/Count\\s+(\\d+)|/Count\\s+(\\d+)[^>]{0,300}?/Type\\s*/Pages\\b")
+    private val pagesRx = Regex("/Type\\s*/Pages\\b[^<>]{0,300}?/Count\\s+(\\d+)|/Count\\s+(\\d+)[^<>]{0,300}?/Type\\s*/Pages\\b")
 
     /** Numărul de pagini al unui PDF din primii octeți (antetul /Linearized /N sau /Type /Pages /Count); -1 dacă nu se vede. */
     fun pdfPagesFromHead(latin1: String?): Int {
@@ -257,16 +257,106 @@ object Relevance {
         return best
     }
 
-    private val pageObjRx = Regex("/Type\\s*/Page(?![a-zA-Z])")
-
-    /** Numărul de pagini al unui PDF întreg (obiectele /Type /Page); -1 dacă nu se poate citi. */
+    /** Numărul de pagini al unui PDF fără a încărca fișierul în RAM (antet/coadă, apoi scanare în blocuri mici). */
     fun pdfPagesInFile(f: File): Int = runCatching {
-        if (!f.exists() || f.length() > 60L * 1024 * 1024) return -1
-        val s = String(f.readBytes(), Charsets.ISO_8859_1)
-        val head = pdfPagesFromHead(if (s.length > 4096) s.substring(0, 4096) else s)
-        val n = maxOf(pageObjRx.findAll(s).count(), maxOf(head, pdfPagesFromHead(s)))
-        if (n > 0) n else -1
+        if (!f.isFile || f.length() <= 0L) return -1
+        val len = f.length()
+        val window = 131_072
+        var headStr = ""
+        var tailStr = ""
+        java.io.RandomAccessFile(f, "r").use { raf ->
+            val hLen = minOf(window.toLong(), len).toInt()
+            val h = ByteArray(hLen)
+            raf.readFully(h)
+            headStr = String(h, Charsets.ISO_8859_1)
+            if (len > hLen.toLong()) {
+                val tLen = minOf(window.toLong(), len - hLen).toInt()
+                val t = ByteArray(tLen)
+                raf.seek(len - tLen)
+                raf.readFully(t)
+                tailStr = String(t, Charsets.ISO_8859_1)
+            }
+        }
+        val fromDict = maxOf(pdfPagesFromHead(headStr), pdfPagesFromHead(tailStr))
+        if (fromDict > 0) return fromDict
+        // Un PDF peste 25 MB fără /Count vizibil nu este o previzualizare de <= 30 pagini
+        if (len > 25L * 1024 * 1024) return -1
+        countPdfPageObjectsStreaming(f, PREVIEW_MAX_PAGES + 1)
     }.getOrDefault(-1)
+
+    private fun isPdfWs(b: Int): Boolean =
+        b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 || b == 0x0C || b == 0x00
+
+    private fun isAsciiLetter(b: Int): Boolean =
+        (b in 65..90) || (b in 97..122)
+
+    private fun countPdfPageObjectsStreaming(f: File, stopAfter: Int): Int {
+        val typeTag = byteArrayOf(47, 84, 121, 112, 101) // /Type
+        val pageTag = byteArrayOf(47, 80, 97, 103, 101) // /Page
+        val maxWs = 16
+        val carryGuard = 32
+        val buf = ByteArray(65536)
+        var carry = 0
+        var count = 0
+
+        fun scanRange(limitStart: Int, totalEnd: Int, atEof: Boolean): Boolean {
+            var i = 0
+            while (i < limitStart) {
+                if (buf[i] != typeTag[0]) { i++; continue }
+                if (i + typeTag.size + pageTag.size > totalEnd) break
+                var ok = true
+                for (k in 1 until typeTag.size) {
+                    if (buf[i + k] != typeTag[k]) { ok = false; break }
+                }
+                if (!ok) { i++; continue }
+                var p = i + typeTag.size
+                var ws = 0
+                while (p < totalEnd && ws < maxWs && isPdfWs(buf[p].toInt() and 0xFF)) {
+                    p++; ws++
+                }
+                if (p + pageTag.size > totalEnd) { i++; continue }
+                for (k in pageTag.indices) {
+                    if (buf[p + k] != pageTag[k]) { ok = false; break }
+                }
+                if (!ok) { i++; continue }
+                val afterIdx = p + pageTag.size
+                val isPageObj = if (afterIdx < totalEnd) {
+                    !isAsciiLetter(buf[afterIdx].toInt() and 0xFF)
+                } else {
+                    atEof
+                }
+                if (isPageObj) {
+                    count++
+                    if (count >= stopAfter) return true
+                    i = afterIdx
+                } else {
+                    i++
+                }
+            }
+            return false
+        }
+
+        f.inputStream().use { inp ->
+            while (true) {
+                val n = inp.read(buf, carry, buf.size - carry)
+                if (n <= 0) {
+                    if (carry > 0) scanRange(carry, carry, atEof = true)
+                    break
+                }
+                val total = carry + n
+                val scanLimit = if (total > carryGuard) total - carryGuard else 0
+                if (scanLimit > 0) {
+                    if (scanRange(scanLimit, total, atEof = false)) return count
+                    val rem = total - scanLimit
+                    System.arraycopy(buf, scanLimit, buf, 0, rem)
+                    carry = rem
+                } else {
+                    carry = total
+                }
+            }
+        }
+        return if (count > 0) count else -1
+    }
 
     /** Pragul sub care un PDF de carte e de fapt o previzualizare. */
     const val PREVIEW_MAX_PAGES = 30

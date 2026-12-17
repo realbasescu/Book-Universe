@@ -51,6 +51,8 @@ class DownloadItem(
     var browserFallback: String? = null,
     /** O carte (nu un articol): un PDF de câteva pagini e doar o previzualizare. */
     val isBook: Boolean = false,
+    var meta: LibraryEntry? = null,
+    var libraryEntryId: String = "",
 ) {
     val id: String = UUID.randomUUID().toString().substring(0, 8)
     val sources = mutableListOf<DownloadSource>()
@@ -203,16 +205,20 @@ object DownloadManager {
     val tick: StateFlow<Long> = _tick
     private var running = 0
     private val roundDelays = intArrayOf(0, 10, 30, 60)
-    private const val FOLDER = "Book Downloader"
+    const val FOLDER = "Book Downloader"
     private lateinit var historyFile: File
     var onFinished: ((DownloadItem) -> Unit)? = null
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
         historyFile = File(app.filesDir, "downloads.json")
+        LibraryStore.init(app)
         loadHistory()
-        // fișierele parțiale rămase după o închidere forțată
-        runCatching { partDir().listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3 * 86400_000L }?.forEach { it.delete() } }
+        scope.launch {
+            LibraryStore.reconcileDownloadHistory(_items.value)
+            // fișierele parțiale rămase după o închidere forțată
+            runCatching { partDir().listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3 * 86400_000L }?.forEach { it.delete() } }
+        }
     }
 
     fun partDir(): File = File(app.getExternalFilesDir(null) ?: app.filesDir, "partial").apply { mkdirs() }
@@ -225,6 +231,7 @@ object DownloadManager {
     private fun updateActive() { _activeCount.value = _items.value.count { it.active } }
 
     fun enqueue(item: DownloadItem) {
+        PageRenderer.releaseIdle()
         synchronized(lock) { _items.value = listOf(item) + _items.value }
         updateActive()
         DownloadService.ensureRunning(app)
@@ -256,6 +263,32 @@ object DownloadManager {
     fun clearFinished() {
         synchronized(lock) { _items.value = _items.value.filter { !it.finished } }
         saveHistory()
+    }
+
+    fun removeByEntryId(entryId: String, uri: String) {
+        synchronized(lock) {
+            _items.value = _items.value.filterNot {
+                it.finished && ((entryId.isNotBlank() && it.libraryEntryId == entryId) || (uri.isNotBlank() && it.resultUri == uri))
+            }
+        }
+        saveHistory()
+    }
+
+    fun syncFromLibraryEntry(e: LibraryEntry) {
+        var touched = false
+        synchronized(lock) {
+            for (it in _items.value) {
+                if (it.state == DState.DONE && ((e.id.isNotBlank() && it.libraryEntryId == e.id) || (e.uri.isNotBlank() && it.resultUri == e.uri))) {
+                    it.resultUri = e.uri
+                    it.name = e.fileName()
+                    it.meta = e
+                    it.libraryEntryId = e.id
+                    it.notifyChanged()
+                    touched = true
+                }
+            }
+        }
+        if (touched) saveHistory()
     }
 
     private fun pump() {
@@ -589,6 +622,12 @@ object DownloadManager {
                             }
                         }
                     }
+                    if (samples.size >= 2) {
+                        val first = samples.first()
+                        val span = now() - first.first
+                        if (span > 0.2) item.speed = (sessionBytes - first.second) / span
+                    }
+                    item.notifyChanged()
                 }
             }
             ProviderStats.recordSpeed(finalHost, sessionBytes, now() - maxOf(0.0, transferStart))
@@ -689,6 +728,7 @@ object DownloadManager {
         var previewPages = -1
         if (item.isBook && (real == "pdf" || FileNames.ext(name).equals("pdf", true))) {
             // o „carte” de câteva pagini e de obicei previzualizarea editurii sau a magazinului, nu cartea întreagă
+            setStatus(item, "Verific fișierul…")
             val pages = withContext(Dispatchers.IO) { Relevance.pdfPagesInFile(part) }
             if (pages in 1..Relevance.PREVIEW_MAX_PAGES) previewPages = pages
         }
@@ -698,6 +738,7 @@ object DownloadManager {
         item.name = savedName
         item.mime = FileSafety.mimeFor(FileNames.ext(savedName))
         if (item.total <= 0) item.total = item.received
+        withContext(Dispatchers.IO) { LibraryStore.registerFinishedDownload(item, uri, savedName) }
         if (src.isAlternative) item.note = "alt fișier al aceleiași cărți"
         if (previewPages > 0) {
             item.note = "PREVIZUALIZARE: doar $previewPages " + (if (previewPages == 1) "pagină" else "pagini") + ", nu cartea întreagă"
@@ -753,7 +794,7 @@ object DownloadManager {
         val arr = JSONArray()
         _items.value.filter { it.state == DState.DONE && it.resultUri != null }.take(300).forEach {
             arr.put(JSONObject().put("name", it.name).put("source", it.source).put("uri", it.resultUri).put("mime", it.mime)
-                .put("size", if (it.total > 0) it.total else it.received).put("at", it.finishedAt))
+                .put("size", if (it.total > 0) it.total else it.received).put("at", it.finishedAt).put("entryId", it.libraryEntryId))
         }
         runCatching { historyFile.writeText(arr.toString()) }
     }
@@ -770,6 +811,7 @@ object DownloadManager {
             it.total = o.optLong("size", -1)
             it.received = it.total
             it.finishedAt = o.optLong("at")
+            it.libraryEntryId = o.optString("entryId")
             list.add(it)
         }
         _items.value = list

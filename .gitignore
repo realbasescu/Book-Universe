@@ -5,3 +5,11 @@ dist/
 # hărțile vectoriale: datele descărcate și plăcile generate (se refac cu tools/map)
 tools/map/work/
 __pycache__/
+
+# artefacte locale ale modulului standalone de detecție metadate (liste/rezultate personale)
+tools/metadata-detector/.cache/
+tools/metadata-detector/*.exe
+tools/metadata-detector/*.json
+tools/metadata-detector/*.xlsx
+tools/metadata-detector/*.html
+tools/metadata-detector/*_list.txt

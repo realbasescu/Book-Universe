@@ -40,10 +40,12 @@ class Book(
     var variants: List<Book>? = null
     /** Numărul de pagini, când se știe (PDF verificat). */
     var pages: Int = -1
+    var workId: String = ""
+    var isbns: List<String> = emptyList()
 
     /** O copie a rezultatului, fără variante (pentru lista de variante a unui rând grupat). */
     fun copy(): Book = Book(id, title, authors.toMutableList(), publisher, year, language, fileSize, fileType, mirror, source,
-        directUrls.toMutableList(), isbn, access, infoUrl, note, rank).also { it.strictWeb = strictWeb; it.files = files; it.fileCheck = fileCheck; it.pages = pages }
+        directUrls.toMutableList(), isbn, access, infoUrl, note, rank).also { it.strictWeb = strictWeb; it.files = files; it.fileCheck = fileCheck; it.pages = pages; it.workId = workId; it.isbns = isbns }
 
     val authorsText get() = authors.joinToString(", ")
     val hasMd5 get() = Regex("^[a-f0-9]{32}$").matches(id)
@@ -76,6 +78,7 @@ class Article(
     var year: Int? = null,
     var citations: Int = -1,
     var rank: Int = 0,
+    var docType: String = "",
 ) {
     /** PDF verificat (verificarea din fundal, ca pe Windows). */
     var verified = false

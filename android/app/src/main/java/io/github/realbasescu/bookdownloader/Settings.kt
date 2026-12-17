@@ -141,4 +141,33 @@ object Settings {
     var askedBattery: Boolean
         get() = p.getBoolean("askedBattery", false)
         set(v) { p.edit().putBoolean("askedBattery", v).apply() }
+
+    /** Mod de organizare bibliotecă personală: "none" (implicit), presets, sau "custom". */
+    var libraryOrganization: String
+        get() = p.getString("libraryOrganization", "none") ?: "none"
+        set(v) { p.edit().putString("libraryOrganization", v.ifBlank { "none" }).apply(); changed() }
+
+    /** Configurație personalizată (JSON) pentru modul „custom”. */
+    var libraryCustomSpec: String
+        get() = p.getString("libraryCustomSpec", "") ?: ""
+        set(v) { p.edit().putString("libraryCustomSpec", v).apply(); changed() }
+
+    /** Detectează descărcările pornite din aplicație și salvate prin browser (folder Download). */
+    var watchBrowserDownloads: Boolean
+        get() = p.getBoolean("watchBrowserDownloads", true)
+        set(v) { p.edit().putBoolean("watchBrowserDownloads", v).apply(); changed() }
+
+    /** Mută fișierul din Download-ul browserului în biblioteca aplicației în loc să îl copieze. */
+    var moveBrowserDownloads: Boolean
+        get() = p.getBoolean("moveBrowserDownloads", false)
+        set(v) { p.edit().putBoolean("moveBrowserDownloads", v).apply(); changed() }
+
+    /** URI persistent SAF pentru folderul Download extern (pentru detecția descărcărilor din browser pe Android 10+). */
+    var browserTreeUri: String
+        get() = p.getString("browserTreeUri", "") ?: ""
+        set(v) { p.edit().putString("browserTreeUri", v).apply(); changed() }
+
+    var lastBrowserScanMs: Long
+        get() = p.getLong("lastBrowserScanMs", 0L)
+        set(v) { p.edit().putLong("lastBrowserScanMs", v).apply() }
 }

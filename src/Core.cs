@@ -37,6 +37,12 @@ namespace BookDownloader
         public string CalibrePath = "";       // opțional: ebook-convert.exe ales de mână (Calibre portabil)
         public string MapView = "";           // pagina Hartă: centrul și zoomul la ultima vizită (lat,lon,zoom)
         public string MapFilters = "a,l";     // pagina Hartă: a = anticariate, l = librării, site = doar cu site
+        public bool WatchBrowserDownloads = true;   // detectează în folderul browserului lucrările deschise din aplicație
+        public bool MoveBrowserDownloads = false;   // mută fișierul în locul copierii (pentru ordine suplimentară)
+        public string BrowserDownloadFolder = "";   // gol = folderul Downloads al Windows-ului
+        public string LibraryOrganization = "none"; // modul de organizare a bibliotecii personale („none” = fără organizare)
+        public string LibraryCustomSpec = "";     // JSON pe o linie pentru modul de organizare personalizat („custom”)
+        public string LibrarySort = "date_desc";  // ordonarea implicită în tab-ul Descărcări (date_desc, date_asc, org, title, author, size)
 
         public static string Dir
         {
@@ -93,6 +99,12 @@ namespace BookDownloader
                         else if (k == "CalibrePath") s.CalibrePath = v;
                         else if (k == "MapView") s.MapView = v;
                         else if (k == "MapFilters") s.MapFilters = v;
+                        else if (k == "WatchBrowserDownloads") s.WatchBrowserDownloads = v == "1";
+                        else if (k == "MoveBrowserDownloads") s.MoveBrowserDownloads = v == "1";
+                        else if (k == "BrowserDownloadFolder") s.BrowserDownloadFolder = v;
+                        else if (k == "LibraryOrganization" && v.Length > 0) s.LibraryOrganization = v;
+                        else if (k == "LibraryCustomSpec") s.LibraryCustomSpec = v;
+                        else if (k == "LibrarySort" && v.Length > 0) s.LibrarySort = v;
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -156,6 +168,12 @@ namespace BookDownloader
                 sb.AppendLine("CalibrePath=" + CalibrePath);
                 sb.AppendLine("MapView=" + MapView);
                 sb.AppendLine("MapFilters=" + MapFilters);
+                sb.AppendLine("WatchBrowserDownloads=" + (WatchBrowserDownloads ? "1" : "0"));
+                sb.AppendLine("MoveBrowserDownloads=" + (MoveBrowserDownloads ? "1" : "0"));
+                sb.AppendLine("BrowserDownloadFolder=" + BrowserDownloadFolder);
+                sb.AppendLine("LibraryOrganization=" + LibraryOrganization);
+                sb.AppendLine("LibraryCustomSpec=" + (LibraryCustomSpec ?? "").Replace("\r", "").Replace("\n", ""));
+                sb.AppendLine("LibrarySort=" + (LibrarySort ?? "date_desc"));
                 // scriere sigură: întâi într-un fișier temporar, apoi înlocuire (o întrerupere nu lasă setările pe jumătate)
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
@@ -372,10 +390,16 @@ namespace BookDownloader
 
         public static string Unique(string folder, string fileName)
         {
-            string path = Path.Combine(folder, fileName);
-            if (!File.Exists(path)) return path;
+            string ext = Path.GetExtension(fileName) ?? "";
             string stem = Path.GetFileNameWithoutExtension(fileName);
-            string ext = Path.GetExtension(fileName);
+            if (string.IsNullOrEmpty(stem)) stem = "fisier";
+            // trunchiem sigur numele înainte de Path.Combine ca nici destinația, nici .tmp să nu depășească MAX_PATH (260)
+            int maxStem = Math.Max(8, 240 - (folder != null ? folder.Length : 0) - 1 - ext.Length - 10);
+            if (stem.Length > maxStem) stem = stem.Substring(0, maxStem).Trim().TrimEnd('.');
+            if (stem.Length == 0) stem = "fisier";
+
+            string path = Path.Combine(folder, stem + ext);
+            if (!File.Exists(path)) return path;
             for (int i = 2; i < 1000; i++)
             {
                 string p = Path.Combine(folder, stem + " (" + i + ")" + ext);

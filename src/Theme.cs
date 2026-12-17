@@ -191,7 +191,7 @@ namespace BookDownloader
         public static int S(int v) { return (int)Math.Round(v * K); }
         public static float Sf(float v) { return v * K; }
 
-        public static Font UI, UIBold, Small, SmallBold, H1, H2, Title, Input, Mono, Icons, IconsLarge, IconsSmall, IconsHuge;
+        public static Font UI, UIBold, Small, SmallBold, TinyBold, H1, H2, Title, Input, Mono, Icons, IconsLarge, IconsSmall, IconsHuge;
 
         public static void Init()
         {
@@ -292,6 +292,7 @@ namespace BookDownloader
             UIBold = PickBold(u, p.UiBoldFonts);
             Small = Pick(u - 1.25f, FontStyle.Regular, p.UiFonts);
             SmallBold = PickBold(u - 1.75f, p.UiBoldFonts);
+            TinyBold = PickBold(Math.Max(6.5f, u - 2.75f), p.UiBoldFonts);
             float hs = p.HeadScale <= 0 ? 1f : p.HeadScale;
             H1 = p.SerifHeads ? Pick(20f * hs, p.HeadStyle, p.HeadFonts) : PickBold(18f * hs, p.HeadFonts);
             H2 = p.SerifHeads ? Pick(12.5f * hs, p.HeadStyle, p.HeadFonts) : PickBold(11.5f * hs, p.HeadFonts);
@@ -308,7 +309,7 @@ namespace BookDownloader
         /// <summary>Lista de fonturi ale temei curente, în aceeași ordine (pentru înlocuirea lor la schimbarea temei).</summary>
         public static Font[] FontSlots()
         {
-            return new[] { UI, UIBold, Small, SmallBold, H1, H2, Title, Input, Mono };
+            return new[] { UI, UIBold, Small, SmallBold, TinyBold, H1, H2, Title, Input, Mono };
         }
 
         public static Color[] ColorSlots()
@@ -501,14 +502,68 @@ namespace BookDownloader
             set { if (busy == value) return; busy = value; Spinner.Attach(this, value); Fit(); Invalidate(); }
         }
 
+        bool spotlight;
+        static Timer spotTimer;
+        static readonly List<NeonButton> spotButtons = new List<NeonButton>();
+        static float spotPhase;
+
+        /// <summary>Evidențiere vizuală animată (gradient luminos, contur pulsant și luciu fin) pentru acțiuni principale discrete.</summary>
+        public bool Spotlight
+        {
+            get { return spotlight; }
+            set
+            {
+                if (spotlight == value) return;
+                spotlight = value;
+                if (spotlight)
+                {
+                    if (!spotButtons.Contains(this)) spotButtons.Add(this);
+                    if (spotTimer == null)
+                    {
+                        spotTimer = new Timer { Interval = 45 };
+                        spotTimer.Tick += (s, e) =>
+                        {
+                            spotPhase = (spotPhase + 0.018f) % 1f;
+                            bool anyVisible = false;
+                            for (int i = spotButtons.Count - 1; i >= 0; i--)
+                            {
+                                var b = spotButtons[i];
+                                if (b == null || b.IsDisposed) { spotButtons.RemoveAt(i); continue; }
+                                if (!b.Visible || !b.IsHandleCreated) continue;
+                                var frm = b.FindForm();
+                                if (frm != null && frm.WindowState == FormWindowState.Minimized) continue;
+                                anyVisible = true;
+                                b.Invalidate();
+                            }
+                            if (!anyVisible && spotButtons.Count == 0) spotTimer.Stop();
+                        };
+                    }
+                    if (!spotTimer.Enabled) spotTimer.Start();
+                }
+                else
+                {
+                    spotButtons.Remove(this);
+                }
+                Fit();
+                Invalidate();
+            }
+        }
+
         public int ExtraWidth;
         public Color TextColor = Color.Empty;   // culoare proprie pentru textul butoanelor Ghost/Secondary (ex. „Salvată” în verde)
 
         public void Fit()
         {
-            int w = TextRenderer.MeasureText(Text ?? "", Font).Width + Theme.S(28) + ExtraWidth;
+            Font measureFont = spotlight ? Theme.UIBold : Font;
+            int w = TextRenderer.MeasureText(Text ?? "", measureFont).Width + Theme.S(28) + ExtraWidth;
             if (!string.IsNullOrEmpty(glyph) || busy) w += Theme.S(string.IsNullOrEmpty(Text) ? 6 : 24);
             Width = w;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) spotButtons.Remove(this);
+            base.Dispose(disposing);
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -529,29 +584,71 @@ namespace BookDownloader
             Color fg;
             using (var path = Theme.Round(r, Theme.Sf(8)))
             {
-                switch (Kind)
+                if (spotlight)
                 {
-                    case ButtonKind.Primary:
-                        using (var b = Theme.AccentBrush(r, alpha)) g.FillPath(b, path);
-                        if (hover && Enabled)
-                            using (var w = new SolidBrush(Color.FromArgb(down ? 50 : 30, Color.White))) g.FillPath(w, path);
-                        fg = Color.FromArgb((int)(255 * alpha), Theme.OnAccent);
-                        break;
-                    case ButtonKind.Ghost:
-                        if (hover && Enabled) using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
-                        fg = Color.FromArgb((int)(255 * alpha), !TextColor.IsEmpty ? TextColor : hover ? Theme.Accent : Theme.TextSoft);
-                        break;
-                    default:
-                        Color fill = down ? Theme.Hover : hover ? Theme.Mix(Theme.Surface2, Theme.Hover, 0.6f) : Theme.Surface2;
-                        Color edge = Kind == ButtonKind.Danger ? (hover ? Theme.Danger : Theme.Mix(Theme.Border, Theme.Danger, 0.35f))
-                                                              : (hover || Focused ? Theme.Accent : Theme.Border);
-                        using (var b = new SolidBrush(Color.FromArgb((int)(255 * alpha), fill))) g.FillPath(b, path);
-                        using (var p = new Pen(Color.FromArgb((int)(255 * alpha), edge))) g.DrawPath(p, path);
-                        fg = Color.FromArgb((int)(255 * alpha), Kind == ButtonKind.Danger && hover ? Theme.Danger : Theme.Text);
-                        break;
+                    Color c1 = Theme.Accent;
+                    Color c2 = Theme.Mix(Theme.Accent, Theme.IsDark ? Theme.Warning : Theme.GradEnd, 0.45f);
+                    float pulse = 0.5f + 0.5f * (float)Math.Sin(spotPhase * Math.PI * 2.0);
+                    using (var b = new LinearGradientBrush(new RectangleF(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2),
+                        Color.FromArgb((int)(255 * alpha), c1), Color.FromArgb((int)(255 * alpha), c2), LinearGradientMode.Horizontal))
+                        g.FillPath(b, path);
+                    if (Enabled)
+                    {
+                        // Luciu diagonal fin care traversează periodic butonul
+                        float sweep = (spotPhase * 1.8f) - 0.35f;
+                        if (sweep >= -0.35f && sweep <= 1.25f)
+                        {
+                            var oldClip = g.Clip;
+                            g.SetClip(path);
+                            float sx = r.X + sweep * r.Width;
+                            float sw = Math.Max(Theme.Sf(26), r.Width * 0.24f);
+                            var sRc = new RectangleF(sx, r.Y - 2, sw, r.Height + 4);
+                            using (var sb = new LinearGradientBrush(sRc, Color.FromArgb(0, Color.White), Color.FromArgb(85, Color.White), 25f))
+                            {
+                                var cb = new ColorBlend(3)
+                                {
+                                    Colors = new[] { Color.FromArgb(0, Color.White), Color.FromArgb(85, Color.White), Color.FromArgb(0, Color.White) },
+                                    Positions = new[] { 0f, 0.5f, 1f }
+                                };
+                                sb.InterpolationColors = cb;
+                                g.FillRectangle(sb, sRc);
+                            }
+                            g.Clip = oldClip;
+                        }
+                    }
+                    if (hover && Enabled)
+                        using (var w = new SolidBrush(Color.FromArgb(down ? 55 : 32, Color.White))) g.FillPath(w, path);
+                    Color edgeCol = Theme.Mix(Theme.Mix(Theme.Accent, Color.White, 0.25f), Theme.Warning, 0.25f + 0.5f * pulse);
+                    using (var p = new Pen(Color.FromArgb((int)((hover ? 240 : 195) * alpha), edgeCol), Theme.Sf(1.6f)))
+                        g.DrawPath(p, path);
+                    fg = Color.FromArgb((int)(255 * alpha), Theme.OnAccent);
                 }
-                if (Focused && ShowFocusCues && Kind == ButtonKind.Primary)
-                    using (var p = new Pen(Color.FromArgb(160, Color.White), 1.5f)) g.DrawPath(p, path);
+                else
+                {
+                    switch (Kind)
+                    {
+                        case ButtonKind.Primary:
+                            using (var b = Theme.AccentBrush(r, alpha)) g.FillPath(b, path);
+                            if (hover && Enabled)
+                                using (var w = new SolidBrush(Color.FromArgb(down ? 50 : 30, Color.White))) g.FillPath(w, path);
+                            fg = Color.FromArgb((int)(255 * alpha), Theme.OnAccent);
+                            break;
+                        case ButtonKind.Ghost:
+                            if (hover && Enabled) using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
+                            fg = Color.FromArgb((int)(255 * alpha), !TextColor.IsEmpty ? TextColor : hover ? Theme.Accent : Theme.TextSoft);
+                            break;
+                        default:
+                            Color fill = down ? Theme.Hover : hover ? Theme.Mix(Theme.Surface2, Theme.Hover, 0.6f) : Theme.Surface2;
+                            Color edge = Kind == ButtonKind.Danger ? (hover ? Theme.Danger : Theme.Mix(Theme.Border, Theme.Danger, 0.35f))
+                                                                  : (hover || Focused ? Theme.Accent : Theme.Border);
+                            using (var b = new SolidBrush(Color.FromArgb((int)(255 * alpha), fill))) g.FillPath(b, path);
+                            using (var p = new Pen(Color.FromArgb((int)(255 * alpha), edge))) g.DrawPath(p, path);
+                            fg = Color.FromArgb((int)(255 * alpha), Kind == ButtonKind.Danger && hover ? Theme.Danger : Theme.Text);
+                            break;
+                    }
+                    if (Focused && ShowFocusCues && Kind == ButtonKind.Primary)
+                        using (var p = new Pen(Color.FromArgb(160, Color.White), 1.5f)) g.DrawPath(p, path);
+                }
             }
 
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
@@ -572,7 +669,7 @@ namespace BookDownloader
                 x += Theme.S(24);
             }
             if (!string.IsNullOrEmpty(Text))
-                TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Width - x - Theme.S(8), Height), fg, flags);
+                TextRenderer.DrawText(g, Text, spotlight ? Theme.UIBold : Font, new Rectangle(x, 0, Width - x - Theme.S(8), Height), fg, flags);
         }
     }
 
@@ -834,10 +931,35 @@ namespace BookDownloader
     // ==================================================================== listă întunecată, desenată manual
     public class DarkListView : ListView
     {
+        public enum ColKind { Text, Pill, SmallPill, CheckboxText, FixedIcon, Progress }
+
+        public sealed class ColSpec
+        {
+            public ColKind Kind;
+            public int BaseWidth;
+            public int MinWidth;
+            public int MaxWidth;
+            public int CompactWidth;
+            public bool Uppercase;
+        }
+
         public Func<DrawListViewSubItemEventArgs, bool> CustomCell;
+        public Func<DrawListViewSubItemEventArgs, Color?> CustomRowBack;
+        public Action<DrawListViewSubItemEventArgs> PostDrawSubItem;
+        public Func<ListViewItem, int, string> MeasureCellText;
         public int FillColumn = -1;
+
+        readonly List<ColSpec> specs = new List<ColSpec>();
+        readonly List<int> measuredContent = new List<int>();
+        readonly List<int> measuredHeader = new List<int>();
+        readonly List<int?> userWidths = new List<int?>();
+
         ListViewItem hot;
         HeaderPainter header;
+        bool metricsDirty = true;
+        int measuredItemCount = -1;
+        int draggingCol = -1;
+        int dragStartWidth;
         bool fitting;
 
         public DarkListView()
@@ -858,25 +980,120 @@ namespace BookDownloader
             SmallImageList = new ImageList { ImageSize = new Size(1, Theme.S(30)) };
         }
 
+        public ColumnHeader AddColumn(string text, int baseWidth, int minWidth, int maxWidth,
+            ColKind kind = ColKind.Text, int compactWidth = 0, bool uppercase = false)
+        {
+            EnsureSpecCapacity();
+            var ch = Columns.Add(text, Theme.S(baseWidth));
+            specs.Add(new ColSpec
+            {
+                Kind = kind,
+                BaseWidth = baseWidth,
+                MinWidth = minWidth,
+                MaxWidth = maxWidth,
+                CompactWidth = compactWidth > 0 ? compactWidth : baseWidth,
+                Uppercase = uppercase
+            });
+            measuredContent.Add(0);
+            measuredHeader.Add(0);
+            userWidths.Add(null);
+            metricsDirty = true;
+            return ch;
+        }
+
+        public void ResetUserWidths()
+        {
+            for (int i = 0; i < userWidths.Count; i++) userWidths[i] = null;
+        }
+
+        void EnsureSpecCapacity()
+        {
+            int n = Columns.Count;
+            while (specs.Count < n)
+            {
+                int idx = specs.Count;
+                int bw = Math.Max(44, (int)Math.Round(Columns[idx].Width / Math.Max(0.5f, Theme.K)));
+                specs.Add(new ColSpec
+                {
+                    Kind = ColKind.Text,
+                    BaseWidth = bw,
+                    MinWidth = Math.Min(bw, 60),
+                    MaxWidth = Math.Max(bw, (int)(bw * 1.6)),
+                    CompactWidth = bw
+                });
+            }
+            while (measuredContent.Count < n) measuredContent.Add(0);
+            while (measuredHeader.Count < n) measuredHeader.Add(0);
+            while (userWidths.Count < n) userWidths.Add(null);
+        }
+
+        int EffectiveFillColumn()
+        {
+            int n = Columns.Count;
+            if (n == 0) return -1;
+            return (FillColumn >= 0 && FillColumn < n) ? FillColumn : (n - 1);
+        }
+
+        int GetUserMinWidth(int i)
+        {
+            EnsureSpecCapacity();
+            var sp = specs[i];
+            if (sp.Kind == ColKind.FixedIcon) return Theme.S(sp.BaseWidth);
+            return Math.Max(Theme.S(36), Math.Min(Theme.S(56), Theme.S(sp.MinWidth)));
+        }
+
+        static int ClampInt(int v, int lo, int hi)
+        {
+            if (hi < lo) return lo;
+            if (v < lo) return lo;
+            if (v > hi) return hi;
+            return v;
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             var h = SendMessage(Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);   // LVM_GETHEADER
             if (h != IntPtr.Zero) { header = new HeaderPainter(this); header.AssignHandle(h); }
+            if (Visible && ClientSize.Width > 0) FitColumns(false);
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            draggingCol = -1;
             if (header != null) { header.ReleaseHandle(); header = null; }
             base.OnHandleDestroyed(e);
         }
 
-        // o coloană îngustată de mână: coloana care umple (titlul) ia spațiul rămas, ca să nu rămână un gol la dreapta
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && IsHandleCreated && ClientSize.Width > 0 && draggingCol < 0) FitColumns(false);
+        }
+
+        protected override void OnColumnWidthChanging(ColumnWidthChangingEventArgs e)
+        {
+            base.OnColumnWidthChanging(e);
+            if (fitting || e.ColumnIndex < 0 || e.ColumnIndex >= Columns.Count) return;
+            int minW = GetUserMinWidth(e.ColumnIndex);
+            if (e.NewWidth < minW)
+            {
+                e.NewWidth = minW;
+                e.Cancel = true;
+            }
+        }
+
+        // în timpul tragerii nu recalibrăm alte coloane (evită bucle și glitch-uri); ajustăm o singură dată la final (HDN_ENDTRACK)
         protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e)
         {
             base.OnColumnWidthChanged(e);
-            int col = FillColumn >= 0 ? FillColumn : Columns.Count - 1;
-            if (!fitting && e.ColumnIndex != col && IsHandleCreated) FitColumn();
+            if (fitting) return;
+            if (draggingCol >= 0)
+            {
+                if (header != null) header.Repaint();
+                Invalidate();
+                return;
+            }
             if (header != null) header.Repaint();
         }
 
@@ -884,7 +1101,23 @@ namespace BookDownloader
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, ref RECT l);
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr h, IntPtr r, bool erase);
+        [DllImport("user32.dll")] static extern int GetScrollPos(IntPtr hWnd, int nBar);
         [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct NMHDR { public IntPtr hwndFrom; public IntPtr idFrom; public int code; }
+        [StructLayout(LayoutKind.Sequential)] struct NMHEADER { public NMHDR hdr; public int iItem; public int iButton; public IntPtr pitem; }
+
+        void OnHeaderCaptureLost()
+        {
+            if (draggingCol < 0 || !IsHandleCreated || IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (draggingCol >= 0) draggingCol = -1;
+                }));
+            }
+            catch { draggingCol = -1; }
+        }
 
         /// <summary>
         /// Antetul listei: coloanele se desenează în OnDrawColumnHeader, dar zona goală de după ultima coloană o desenează
@@ -900,6 +1133,7 @@ namespace BookDownloader
             protected override void WndProc(ref Message m)
             {
                 base.WndProc(ref m);
+                if (m.Msg == 0x0215) { owner.OnHeaderCaptureLost(); return; }   // WM_CAPTURECHANGED
                 if (m.Msg != 0x000F && m.Msg != 0x0014) return;   // WM_PAINT, WM_ERASEBKGND
                 try
                 {
@@ -926,7 +1160,7 @@ namespace BookDownloader
         {
             using (var b = new SolidBrush(Theme.Sidebar)) e.Graphics.FillRectangle(b, e.Bounds);
             using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-            var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, e.Bounds.Width - Theme.S(14), e.Bounds.Height);
+            var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Theme.S(14)), e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, e.Header.Text.ToUpperInvariant(), Theme.SmallBold, r, Theme.Muted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
@@ -936,19 +1170,25 @@ namespace BookDownloader
         protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
         {
             bool sel = e.Item.Selected;
+            Color? groupBg = (!sel && e.Item != hot && CustomRowBack != null) ? CustomRowBack(e) : null;
             Color bg = sel ? Theme.Selection : e.Item == hot ? Theme.Mix(Theme.Surface, Theme.Hover, 0.55f)
-                : (e.ItemIndex % 2 == 0 ? Theme.Surface : Theme.SurfaceAlt);
+                : (groupBg ?? (e.ItemIndex % 2 == 0 ? Theme.Surface : Theme.SurfaceAlt));
             using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
             if (sel && e.ColumnIndex == 0)
                 using (var a = new SolidBrush(Theme.Accent)) e.Graphics.FillRectangle(a, e.Bounds.X, e.Bounds.Y + Theme.S(4), Theme.S(3), e.Bounds.Height - Theme.S(8));
 
-            if (CustomCell != null && CustomCell(e)) return;
+            if (CustomCell != null && CustomCell(e))
+            {
+                if (PostDrawSubItem != null) PostDrawSubItem(e);
+                return;
+            }
 
             Color fg = e.Item.ForeColor;
             if (fg == ForeColor || fg.IsEmpty || fg == SystemColors.WindowText) fg = e.ColumnIndex == 0 ? Theme.Text : Theme.TextSoft;
-            var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, e.Bounds.Width - Theme.S(14), e.Bounds.Height);
+            var r = new Rectangle(e.Bounds.X + Theme.S(10), e.Bounds.Y, Math.Max(0, e.Bounds.Width - Theme.S(14)), e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, e.ColumnIndex == 0 ? Theme.UIBold : Font, r, fg,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (PostDrawSubItem != null) PostDrawSubItem(e);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -972,35 +1212,568 @@ namespace BookDownloader
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            FitColumn();
+            if (!fitting && draggingCol < 0 && Visible) FitColumns(false);
         }
 
-        public void FitColumn()
+        public void FitColumn() { FitColumns(true); }
+
+        public void FitColumns(bool remeasure = false)
         {
-            int col = FillColumn >= 0 ? FillColumn : Columns.Count - 1;
-            if (col < 0 || col >= Columns.Count) return;
-            int others = 0;
-            for (int i = 0; i < Columns.Count; i++) if (i != col) others += Columns[i].Width;
-            int w = ClientSize.Width - others - 1;
+            if (remeasure) metricsDirty = true;
+            if (!IsHandleCreated || !Visible || ClientSize.Width <= 0 || Columns.Count == 0 || draggingCol >= 0 || fitting) return;
+            EnsureSpecCapacity();
+            if (metricsDirty || measuredItemCount != Items.Count) MeasureContentMetrics();
+            int W = Math.Max(0, ClientSize.Width - 2);
+            int[] widths = ComputeColumnWidths(W);
+            ApplyColumnWidths(widths);
+        }
+
+        void MeasureContentMetrics()
+        {
+            EnsureSpecCapacity();
+            int n = Columns.Count;
+            if (n == 0) { metricsDirty = false; measuredItemCount = Items.Count; return; }
+            int fill = EffectiveFillColumn();
+            int count = Items.Count;
+
+            var sampleIdx = new List<int>();
+            if (count <= 200)
+            {
+                for (int r = 0; r < count; r++) sampleIdx.Add(r);
+            }
+            else
+            {
+                var seen = new HashSet<int>();
+                for (int r = 0; r < 40; r++) if (seen.Add(r)) sampleIdx.Add(r);
+                int midStart = 40, midEnd = count - 10;
+                double step = Math.Max(1.0, (midEnd - midStart) / 150.0);
+                for (double d = midStart; d < midEnd; d += step)
+                {
+                    int r = (int)d;
+                    if (seen.Add(r)) sampleIdx.Add(r);
+                }
+                for (int r = Math.Max(0, count - 10); r < count; r++) if (seen.Add(r)) sampleIdx.Add(r);
+            }
+
+            using (var g = CreateGraphics())
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    string htxt = (Columns[i].Text ?? "").ToUpperInvariant();
+                    measuredHeader[i] = TextRenderer.MeasureText(g, htxt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPrefix).Width + Theme.S(22);
+
+                    if (count == 0) { measuredContent[i] = 0; continue; }
+
+                    var sp = specs[i];
+                    if (sp.Kind == ColKind.FixedIcon)
+                    {
+                        measuredContent[i] = Theme.S(sp.BaseWidth);
+                        continue;
+                    }
+                    if (sp.Kind == ColKind.Progress)
+                    {
+                        int pw = Theme.S(sp.BaseWidth);
+                        int maxW = Theme.S(sp.MaxWidth > 0 ? sp.MaxWidth : sp.BaseWidth);
+                        for (int si = 0; si < sampleIdx.Count; si++)
+                        {
+                            var it = Items[sampleIdx[si]];
+                            string txt = MeasureCellText != null ? MeasureCellText(it, i)
+                                : (i < it.SubItems.Count ? it.SubItems[i].Text : "");
+                            if (!string.IsNullOrEmpty(txt) && txt.Contains(" · "))
+                            {
+                                int w = TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty,
+                                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + Theme.S(76);
+                                if (w > pw) pw = w;
+                            }
+                        }
+                        measuredContent[i] = Math.Min(pw, maxW);
+                        continue;
+                    }
+
+                    var ws = new List<int>(sampleIdx.Count);
+                    Font cellFont = i == 0 ? Theme.UIBold : Font;
+                    for (int si = 0; si < sampleIdx.Count; si++)
+                    {
+                        var it = Items[sampleIdx[si]];
+                        string txt = MeasureCellText != null ? MeasureCellText(it, i)
+                            : (i < it.SubItems.Count ? it.SubItems[i].Text : "");
+                        if (string.IsNullOrEmpty(txt) || txt == "—") continue;
+                        if (sp.Uppercase) txt = txt.ToUpperInvariant();
+
+                        int w;
+                        if (sp.Kind == ColKind.Pill)
+                            w = TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty,
+                                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + Theme.S(42);
+                        else if (sp.Kind == ColKind.SmallPill)
+                            w = TextRenderer.MeasureText(g, txt, Theme.TinyBold, Size.Empty,
+                                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + Theme.S(28);
+                        else if (sp.Kind == ColKind.CheckboxText)
+                            w = TextRenderer.MeasureText(g, txt, Theme.UIBold, Size.Empty, TextFormatFlags.NoPrefix).Width + Theme.S(44);
+                        else
+                            w = TextRenderer.MeasureText(g, txt, cellFont, Size.Empty, TextFormatFlags.NoPrefix).Width + Theme.S(22);
+                        ws.Add(w);
+                    }
+
+                    if (ws.Count == 0)
+                    {
+                        measuredContent[i] = 0;
+                    }
+                    else
+                    {
+                        ws.Sort();
+                        int pIdx;
+                        if (sp.Kind == ColKind.Pill || sp.Kind == ColKind.SmallPill)
+                            pIdx = ws.Count <= 25 ? ws.Count - 1 : (int)Math.Floor((ws.Count - 1) * 0.95);
+                        else if (i == fill)
+                            pIdx = ws.Count <= 15 ? ws.Count - 1 : (int)Math.Floor((ws.Count - 1) * 0.92);
+                        else
+                            pIdx = ws.Count <= 15 ? ws.Count - 1 : (int)Math.Floor((ws.Count - 1) * 0.90);
+                        measuredContent[i] = ws[pIdx];
+                    }
+                }
+            }
+
+            metricsDirty = false;
+            measuredItemCount = count;
+        }
+
+        void ComputeColumnBounds(bool respectUserWidths, out int[] floorW, out int[] compactW, out int[] idealW)
+        {
+            EnsureSpecCapacity();
+            int n = Columns.Count;
+            int fill = EffectiveFillColumn();
+            floorW = new int[n];
+            compactW = new int[n];
+            idealW = new int[n];
+
+            for (int i = 0; i < n; i++)
+            {
+                var sp = specs[i];
+                int sBase = Theme.S(sp.BaseWidth);
+                int sMin = Theme.S(sp.MinWidth);
+                int sMax = Theme.S(sp.MaxWidth > 0 ? sp.MaxWidth : Math.Max(sp.BaseWidth, (int)(sp.BaseWidth * 1.6)));
+                int sCompactCap = Theme.S(sp.CompactWidth > 0 ? sp.CompactWidth : sp.BaseWidth);
+
+                if (sp.Kind == ColKind.FixedIcon)
+                {
+                    floorW[i] = compactW[i] = idealW[i] = sBase;
+                }
+                else if (respectUserWidths && i != fill && userWidths[i].HasValue)
+                {
+                    int uw = Math.Max(GetUserMinWidth(i), userWidths[i].Value);
+                    floorW[i] = Math.Min(sMin, uw);
+                    compactW[i] = uw;
+                    idealW[i] = uw;
+                }
+                else if (i == fill)
+                {
+                    floorW[i] = sMin;
+                    int rawTitle = Items.Count == 0 ? sBase : Math.Max(measuredHeader[i], measuredContent[i]);
+                    idealW[i] = ClampInt(rawTitle, sMin, sMax);
+                    compactW[i] = idealW[i];
+                }
+                else if (Items.Count == 0)
+                {
+                    floorW[i] = sMin;
+                    compactW[i] = Math.Max(sMin, Math.Min(sBase, sCompactCap));
+                    idealW[i] = Math.Max(compactW[i], Math.Min(sMax, Math.Max(sBase, measuredHeader[i])));
+                }
+                else
+                {
+                    int actualNeed = Math.Max(measuredHeader[i], measuredContent[i]);
+                    floorW[i] = Math.Min(sMin, Math.Max(Theme.S(44), actualNeed));
+                    idealW[i] = ClampInt(actualNeed, floorW[i], sMax);
+                    compactW[i] = ClampInt(actualNeed, floorW[i], Math.Max(floorW[i], Math.Min(sCompactCap, sMax)));
+                }
+            }
+        }
+
+        int[] ComputeColumnWidths(int W)
+        {
+            int n = Columns.Count;
+            int fill = EffectiveFillColumn();
+            int[] floorW, compactW, idealW;
+            ComputeColumnBounds(true, out floorW, out compactW, out idealW);
+
+            int[] w = new int[n];
+            int sum = 0;
+            for (int i = 0; i < n; i++) { w[i] = floorW[i]; sum += w[i]; }
+            int rem = W - sum;
+            if (rem <= 0) return w;
+
+            // Etapa 2: titlul către idealW[fill], celelalte către compactW[i]
+            int needTitle = Math.Max(0, idealW[fill] - w[fill]);
+            int needCompact = 0;
+            for (int i = 0; i < n; i++) if (i != fill) needCompact += Math.Max(0, compactW[i] - w[i]);
+
+            if (rem >= needTitle + needCompact)
+            {
+                w[fill] = idealW[fill];
+                for (int i = 0; i < n; i++) if (i != fill) w[i] = compactW[i];
+                rem -= needTitle + needCompact;
+            }
+            else
+            {
+                var cap2 = new int[n];
+                var wt2 = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    if (i == fill) { cap2[i] = idealW[i]; wt2[i] = 3.0; }
+                    else
+                    {
+                        cap2[i] = compactW[i];
+                        wt2[i] = (specs[i].Kind == ColKind.Pill || specs[i].Kind == ColKind.SmallPill) ? 1.4 : 1.0;
+                    }
+                }
+                rem = WaterFill(w, cap2, wt2, rem);
+            }
+
+            // Etapa 3: titlul are loc; extindem coloanele tăiate între compactW și idealW
+            if (rem > 0)
+            {
+                var cap3 = new int[n];
+                var wt3 = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    cap3[i] = idealW[i];
+                    if (i == fill) wt3[i] = 0.0;
+                    else wt3[i] = (specs[i].Kind == ColKind.Pill || specs[i].Kind == ColKind.SmallPill) ? 1.5 : 1.0;
+                }
+                rem = WaterFill(w, cap3, wt3, rem);
+            }
+
+            // Etapa 4: tot surplusul rămas merge la coloana de titlu / FillColumn
+            if (rem > 0) w[fill] += rem;
+            return w;
+        }
+
+        static int WaterFill(int[] w, int[] cap, double[] weights, int rem)
+        {
+            while (rem > 0)
+            {
+                double totalW = 0;
+                int totalCap = 0;
+                for (int i = 0; i < w.Length; i++)
+                {
+                    if (weights[i] > 0 && w[i] < cap[i])
+                    {
+                        totalW += weights[i];
+                        totalCap += cap[i] - w[i];
+                    }
+                }
+                if (totalW <= 0 || totalCap <= 0) break;
+                if (rem >= totalCap)
+                {
+                    for (int i = 0; i < w.Length; i++)
+                        if (weights[i] > 0 && w[i] < cap[i]) w[i] = cap[i];
+                    rem -= totalCap;
+                    break;
+                }
+                int given = 0;
+                for (int i = 0; i < w.Length; i++)
+                {
+                    if (weights[i] <= 0 || w[i] >= cap[i]) continue;
+                    int room = cap[i] - w[i];
+                    int add = Math.Min(room, (int)Math.Floor(rem * (weights[i] / totalW)));
+                    if (add > 0) { w[i] += add; given += add; }
+                }
+                rem -= given;
+                if (rem <= 0) break;
+                if (given == 0)
+                {
+                    var order = new List<int>();
+                    for (int i = 0; i < w.Length; i++)
+                        if (weights[i] > 0 && w[i] < cap[i]) order.Add(i);
+                    order.Sort(delegate(int a, int b) { return weights[b].CompareTo(weights[a]); });
+                    bool any = false;
+                    for (int k = 0; k < order.Count && rem > 0; k++)
+                    {
+                        int idx = order[k];
+                        if (w[idx] < cap[idx]) { w[idx]++; rem--; any = true; }
+                    }
+                    if (!any) break;
+                }
+            }
+            return rem;
+        }
+
+        void ApplyColumnWidths(int[] w)
+        {
+            bool same = true;
+            for (int i = 0; i < Columns.Count; i++)
+            {
+                if (Columns[i].Width != w[i]) { same = false; break; }
+            }
+            if (same) return;
+
             fitting = true;
-            try { Columns[col].Width = Math.Max(Theme.S(140), w); }
-            finally { fitting = false; }
+            BeginUpdate();
+            try
+            {
+                // micșorăm întâi, apoi mărim, ca să nu apară temporar scrollbar orizontal
+                for (int i = 0; i < Columns.Count; i++)
+                    if (Columns[i].Width > w[i]) Columns[i].Width = w[i];
+                for (int i = 0; i < Columns.Count; i++)
+                    if (Columns[i].Width < w[i]) Columns[i].Width = w[i];
+            }
+            finally
+            {
+                EndUpdate();
+                fitting = false;
+            }
+
+            if (IsHandleCreated)
+            {
+                int total = 0;
+                for (int i = 0; i < w.Length; i++) total += w[i];
+                if (total <= ClientSize.Width)
+                {
+                    int hpos = GetScrollPos(Handle, 0);
+                    if (hpos > 0) SendMessage(Handle, 0x1014, (IntPtr)(-hpos), IntPtr.Zero);   // LVM_SCROLL
+                }
+            }
             if (header != null) header.Repaint();
+            Invalidate();
+        }
+
+        void OnUserColumnResizeFinished(int col, int oldW)
+        {
+            if (IsDisposed || !IsHandleCreated || Columns.Count == 0 || col < 0 || col >= Columns.Count) return;
+            EnsureSpecCapacity();
+            int n = Columns.Count;
+            int fill = EffectiveFillColumn();
+            int W = Math.Max(0, ClientSize.Width - 2);
+
+            int[] w = new int[n];
+            for (int i = 0; i < n; i++) w[i] = Columns[i].Width;
+
+            int minU = GetUserMinWidth(col);
+            int newW = Math.Max(minU, w[col]);
+            if (newW == oldW && w[col] == oldW) return;
+            w[col] = newW;
+
+            int[] floorW, compactW, idealW;
+            ComputeColumnBounds(false, out floorW, out compactW, out idealW);
+
+            if (col != fill)
+            {
+                userWidths[col] = newW;
+                int others = 0;
+                for (int i = 0; i < n; i++) if (i != fill) others += w[i];
+                w[fill] = Math.Max(floorW[fill], W - others);
+            }
+            else
+            {
+                int delta = newW - oldW;
+                int sum = 0;
+                for (int i = 0; i < n; i++) sum += w[i];
+
+                if (delta < 0 && sum < W)
+                {
+                    int extra = W - sum;
+                    // 1. coloanele flexibile care erau sub idealW
+                    var capA = new int[n];
+                    var wtA = new double[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (i == fill || specs[i].Kind == ColKind.FixedIcon) continue;
+                        capA[i] = idealW[i];
+                        wtA[i] = w[i] < idealW[i] ? 1.0 : 0.0;
+                    }
+                    extra = WaterFill(w, capA, wtA, extra);
+
+                    // 2. până la MaxWidth pentru coloanele ne-fixe
+                    if (extra > 0)
+                    {
+                        var capB = new int[n];
+                        var wtB = new double[n];
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (i == fill || specs[i].Kind == ColKind.FixedIcon) continue;
+                            int sMax = Theme.S(specs[i].MaxWidth > 0 ? specs[i].MaxWidth : Math.Max(specs[i].BaseWidth, (int)(specs[i].BaseWidth * 1.6)));
+                            capB[i] = Math.Max(w[i], sMax);
+                            wtB[i] = w[i] < capB[i] ? 1.0 : 0.0;
+                        }
+                        extra = WaterFill(w, capB, wtB, extra);
+                    }
+
+                    // 3. dacă mai rămâne spațiu (ex. FillColumn făcută foarte îngustă), împărțim proporțional la coloanele text ne-fixe
+                    if (extra > 0)
+                    {
+                        var capC = new int[n];
+                        var wtC = new double[n];
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (i == fill || specs[i].Kind == ColKind.FixedIcon) continue;
+                            capC[i] = w[i] + extra;
+                            wtC[i] = specs[i].Kind == ColKind.Text || specs[i].Kind == ColKind.CheckboxText ? Math.Max(1.0, w[i]) : 0.5 * Math.Max(1.0, w[i]);
+                        }
+                        WaterFill(w, capC, wtC, extra);
+                    }
+
+                    for (int i = 0; i < n; i++)
+                        if (i != fill && specs[i].Kind != ColKind.FixedIcon && w[i] != Columns[i].Width)
+                            userWidths[i] = w[i];
+                }
+                else if (delta > 0 && fill < n - 1 && sum > W)
+                {
+                    int take = Math.Min(delta, sum - W);
+                    while (take > 0)
+                    {
+                        int totalExcess = 0;
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (i == fill || specs[i].Kind == ColKind.FixedIcon) continue;
+                            if (w[i] > floorW[i]) totalExcess += w[i] - floorW[i];
+                        }
+                        if (totalExcess <= 0) break;
+                        int step = Math.Min(take, totalExcess);
+                        int trimmed = 0;
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (i == fill || specs[i].Kind == ColKind.FixedIcon) continue;
+                            int ex = w[i] - floorW[i];
+                            if (ex <= 0) continue;
+                            int cut = Math.Min(ex, (int)Math.Floor(step * ((double)ex / totalExcess)));
+                            if (cut > 0) { w[i] -= cut; trimmed += cut; }
+                        }
+                        take -= trimmed;
+                        if (trimmed == 0)
+                        {
+                            // luăm câte 1px de la coloanele cu cel mai mare surplus
+                            var order = new List<int>();
+                            for (int i = 0; i < n; i++)
+                                if (i != fill && specs[i].Kind != ColKind.FixedIcon && w[i] > floorW[i]) order.Add(i);
+                            order.Sort(delegate(int a, int b) { return (w[b] - floorW[b]).CompareTo(w[a] - floorW[a]); });
+                            bool any = false;
+                            for (int k = 0; k < order.Count && take > 0; k++)
+                            {
+                                int idx = order[k];
+                                if (w[idx] > floorW[idx]) { w[idx]--; take--; any = true; }
+                            }
+                            if (!any) break;
+                        }
+                    }
+                    for (int i = 0; i < n; i++)
+                        if (i != fill && specs[i].Kind != ColKind.FixedIcon && w[i] != Columns[i].Width)
+                            userWidths[i] = w[i];
+                }
+            }
+
+            ApplyColumnWidths(w);
+        }
+
+        void AutoFitSingleColumn(int col)
+        {
+            if (IsDisposed || !IsHandleCreated || Columns.Count == 0 || col < 0 || col >= Columns.Count) return;
+            EnsureSpecCapacity();
+            if (metricsDirty || measuredItemCount != Items.Count) MeasureContentMetrics();
+            int n = Columns.Count;
+            int fill = EffectiveFillColumn();
+            if (col == fill)
+            {
+                ResetUserWidths();
+                FitColumns(true);
+                return;
+            }
+
+            var sp = specs[col];
+            if (sp.Kind == ColKind.FixedIcon) return;
+
+            int W = Math.Max(0, ClientSize.Width - 2);
+            int[] w = new int[n];
+            for (int i = 0; i < n; i++) w[i] = Columns[i].Width;
+
+            int target = Math.Max(measuredHeader[col], measuredContent[col]);
+            int ceiling = Math.Max(Theme.S(sp.MaxWidth), Theme.S(360));
+            target = ClampInt(target, GetUserMinWidth(col), ceiling);
+            w[col] = target;
+            userWidths[col] = target;
+
+            int[] floorW, compactW, idealW;
+            ComputeColumnBounds(false, out floorW, out compactW, out idealW);
+            int others = 0;
+            for (int i = 0; i < n; i++) if (i != fill) others += w[i];
+            w[fill] = Math.Max(floorW[fill], W - others);
+
+            ApplyColumnWidths(w);
         }
 
         protected override void WndProc(ref Message m)
         {
-            base.WndProc(ref m);
-            // Tema Windows desenează linii de coloană în zona goală de sub ultimul rând: o acoperim.
-            if (m.Msg == 0x000F && Items.Count > 0)
+            if (m.Msg == 0x004E && header != null && m.LParam != IntPtr.Zero)   // WM_NOTIFY
             {
                 try
                 {
-                    int top = Items[Items.Count - 1].Bounds.Bottom;
-                    if (top < ClientSize.Height)
-                        using (var g = Graphics.FromHwnd(Handle))
-                        using (var b = new SolidBrush(BackColor))
-                            g.FillRectangle(b, 0, Math.Max(0, top), ClientSize.Width, ClientSize.Height - top);
+                    var hdr = (NMHDR)Marshal.PtrToStructure(m.LParam, typeof(NMHDR));
+                    if (hdr.hwndFrom == header.Handle)
+                    {
+                        if (hdr.code == -306 || hdr.code == -326)   // HDN_BEGINTRACKA / HDN_BEGINTRACKW
+                        {
+                            var nmh = (NMHEADER)Marshal.PtrToStructure(m.LParam, typeof(NMHEADER));
+                            if (nmh.iItem >= 0 && nmh.iItem < Columns.Count)
+                            {
+                                draggingCol = nmh.iItem;
+                                dragStartWidth = Columns[draggingCol].Width;
+                            }
+                        }
+                        else if (hdr.code == -307 || hdr.code == -327)   // HDN_ENDTRACKA / HDN_ENDTRACKW
+                        {
+                            var nmh = (NMHEADER)Marshal.PtrToStructure(m.LParam, typeof(NMHEADER));
+                            int col = (nmh.iItem >= 0 && nmh.iItem < Columns.Count) ? nmh.iItem : draggingCol;
+                            int oldW = dragStartWidth;
+                            draggingCol = -1;
+                            if (col >= 0 && col < Columns.Count && IsHandleCreated && !IsDisposed)
+                                BeginInvoke((Action)(() => OnUserColumnResizeFinished(col, oldW)));
+                        }
+                        else if (hdr.code == -305 || hdr.code == -325)   // HDN_DIVIDERDBLCLICKA / HDN_DIVIDERDBLCLICKW
+                        {
+                            var nmh = (NMHEADER)Marshal.PtrToStructure(m.LParam, typeof(NMHEADER));
+                            int col = nmh.iItem;
+                            if (col >= 0 && col < Columns.Count && IsHandleCreated && !IsDisposed)
+                                BeginInvoke((Action)(() => AutoFitSingleColumn(col)));
+                            m.Result = IntPtr.Zero;
+                            return;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            base.WndProc(ref m);
+
+            if (m.Msg == 0x0114)   // WM_HSCROLL
+            {
+                if (header != null) header.Repaint();
+            }
+
+            // Tema Windows desenează linii de coloană în zona goală de sub ultimul rând și la dreapta ultimei coloane: le acoperim.
+            if (m.Msg == 0x000F)
+            {
+                try
+                {
+                    int headerH = 0;
+                    if (header != null && header.Handle != IntPtr.Zero)
+                    {
+                        RECT hr;
+                        if (GetClientRect(header.Handle, out hr)) headerH = hr.Bottom;
+                    }
+                    using (var g = Graphics.FromHwnd(Handle))
+                    using (var b = new SolidBrush(BackColor))
+                    {
+                        if (Items.Count > 0)
+                        {
+                            int top = Items[Items.Count - 1].Bounds.Bottom;
+                            if (top < ClientSize.Height)
+                                g.FillRectangle(b, 0, Math.Max(headerH, top), ClientSize.Width, ClientSize.Height - Math.Max(headerH, top));
+                        }
+                        int totalW = 0;
+                        for (int i = 0; i < Columns.Count; i++) totalW += Columns[i].Width;
+                        int rightEdge = totalW - GetScrollPos(Handle, 0);
+                        if (rightEdge < ClientSize.Width && ClientSize.Height > headerH)
+                            g.FillRectangle(b, Math.Max(0, rightEdge), Math.Max(0, headerH),
+                                ClientSize.Width - Math.Max(0, rightEdge), ClientSize.Height - Math.Max(0, headerH));
+                    }
                 }
                 catch { }
             }
@@ -1008,9 +1781,12 @@ namespace BookDownloader
 
         public static void Pill(Graphics g, Rectangle cell, string text, Color color)
         {
+            int maxW = cell.Width - Theme.S(10) - Theme.S(6);
+            if (maxW <= Theme.S(12)) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Size ts = TextRenderer.MeasureText(text, Theme.SmallBold);
-            var r = new RectangleF(cell.X + Theme.S(10), cell.Y + (cell.Height - Theme.S(22)) / 2f, ts.Width + Theme.S(22), Theme.S(22));
+            Size ts = TextRenderer.MeasureText(text, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            float pillW = Math.Min(ts.Width + Theme.S(26), maxW);
+            var r = new RectangleF(cell.X + Theme.S(10), cell.Y + (cell.Height - Theme.S(22)) / 2f, pillW, Theme.S(22));
             using (var path = Theme.Round(r, r.Height / 2))
             using (var b = new SolidBrush(Color.FromArgb(38, color)))
             using (var p = new Pen(Color.FromArgb(110, color)))
@@ -1018,10 +1794,43 @@ namespace BookDownloader
                 g.FillPath(b, path);
                 g.DrawPath(p, path);
             }
-            float d = Theme.Sf(6);
-            using (var b = new SolidBrush(color)) g.FillEllipse(b, r.X + Theme.Sf(8), r.Y + (r.Height - d) / 2, d, d);
-            TextRenderer.DrawText(g, text, Theme.SmallBold, new Rectangle((int)(r.X + Theme.Sf(17)), (int)r.Y, ts.Width + Theme.S(4), (int)r.Height), color,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+            bool hasDot = pillW >= Theme.S(20);
+            if (hasDot)
+            {
+                float d = Theme.Sf(6);
+                using (var b = new SolidBrush(color)) g.FillEllipse(b, r.X + Theme.Sf(8), r.Y + (r.Height - d) / 2, d, d);
+            }
+            int textX = (int)(hasDot ? r.X + Theme.Sf(17) : r.X + Theme.Sf(7));
+            int textW = Math.Max(0, (int)Math.Ceiling(r.Right - textX - Theme.Sf(6)));
+            if (textW > 0)
+            {
+                TextRenderer.DrawText(g, text, Theme.SmallBold, new Rectangle(textX, (int)r.Y, textW, (int)r.Height), color,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        public static void SmallPill(Graphics g, Rectangle cell, string text, Color color)
+        {
+            int maxW = cell.Width - Theme.S(8) - Theme.S(6);
+            if (maxW <= Theme.S(12)) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Size ts = TextRenderer.MeasureText(g, text, Theme.TinyBold, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            int h = Theme.S(16);
+            int w = Math.Min(ts.Width + Theme.S(12), maxW);
+            var r = new RectangleF(cell.X + Theme.S(8), cell.Y + (cell.Height - h) / 2f, w, h);
+            using (var path = Theme.Round(r, r.Height / 2f))
+            using (var b = new SolidBrush(Color.FromArgb(34, color)))
+            using (var p = new Pen(Color.FromArgb(100, color)))
+            {
+                g.FillPath(b, path);
+                g.DrawPath(p, path);
+            }
+            var tr = new Rectangle((int)r.X + Theme.S(3), (int)r.Y, Math.Max(0, (int)r.Width - Theme.S(6)), (int)r.Height);
+            if (tr.Width > 0)
+            {
+                TextRenderer.DrawText(g, text, Theme.TinyBold, tr, color,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            }
         }
     }
 

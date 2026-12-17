@@ -62,6 +62,8 @@ namespace BookDownloader
         // serverele lăsate în pauză în timpul descărcării (au răspuns 429/503): server → (până când, ce au răspuns)
         public readonly Dictionary<string, KeyValuePair<DateTime, string>> Cooled = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
         public object Tag;
+        public LibraryEntry Meta;          // metadatele pentru biblioteca personală (titlu, autor, tip, an…)
+        public string LibraryEntryId = ""; // id-ul înregistrării din LibraryStore, dacă fișierul e deja în bibliotecă
         readonly List<string> log = new List<string>();
 
         public event Action<DownloadItem> Changed;

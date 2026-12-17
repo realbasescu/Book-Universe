@@ -1,14 +1,19 @@
 package io.github.realbasescu.bookdownloader.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Settings
@@ -33,6 +39,7 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -51,6 +58,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.realbasescu.bookdownloader.BuildConfig
 import io.github.realbasescu.bookdownloader.DownloadManager
+import io.github.realbasescu.bookdownloader.Files
 import io.github.realbasescu.bookdownloader.Updater
 
 enum class Tab(val key: String, val label: String, val icon: ImageVector) {
@@ -83,23 +93,53 @@ class DownloadPermissions(val request: () -> Unit)
 @Composable
 fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.BOOKS) }
+    val tabHistory = remember { mutableStateListOf<Tab>() }
+    var lastBackMs by remember { mutableLongStateOf(0L) }
+    val ctx = LocalContext.current
+
+    fun navigateTo(next: Tab) {
+        if (next != tab) {
+            if (tabHistory.lastOrNull() != tab) tabHistory.add(tab)
+            if (tabHistory.size > 20) tabHistory.removeAt(0)
+            tab = next
+        }
+    }
+
+    // Handler-ul rădăcină: definit înaintea ecranelor copil ca acestea (sub-taburi, hartă) să aibă prioritate la Înapoi
+    BackHandler(enabled = true) {
+        when {
+            tabHistory.isNotEmpty() -> tab = tabHistory.removeAt(tabHistory.lastIndex)
+            tab != Tab.BOOKS -> tab = Tab.BOOKS
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackMs < 2000L) {
+                    (ctx as? Activity)?.finish()
+                } else {
+                    lastBackMs = now
+                    Toast.makeText(ctx, "Apasă din nou Înapoi pentru a ieși", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(requestedTab) {
-        if (requestedTab != null) { Tab.entries.firstOrNull { it.key == requestedTab }?.let { tab = it }; onTabConsumed() }
+        if (requestedTab != null) { Tab.entries.firstOrNull { it.key == requestedTab }?.let { navigateTo(it) }; onTabConsumed() }
     }
     LaunchedEffect(vm.navRequest) {
         when (vm.navRequest) {
-            "shops" -> tab = Tab.SHOPS
-            "books" -> { tab = Tab.BOOKS; vm.navRequest = null }
-            "articles" -> { tab = Tab.ARTICLES; vm.navRequest = null }
+            "shops" -> navigateTo(Tab.SHOPS)
+            "books" -> { navigateTo(Tab.BOOKS); vm.navRequest = null }
+            "articles" -> { navigateTo(Tab.ARTICLES); vm.navRequest = null }
         }
     }
-    val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
     val perms = remember {
         DownloadPermissions {
             val need = buildList {
                 if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                     add(Manifest.permission.POST_NOTIFICATIONS)
+                if (Build.VERSION.SDK_INT == 29 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                    add(Manifest.permission.READ_EXTERNAL_STORAGE)
                 if (Build.VERSION.SDK_INT < 29 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
                     add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
@@ -136,7 +176,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
                     Spacer(Modifier.height(8.dp))
                     Tab.entries.forEach { t ->
                         NavigationRailItem(
-                            selected = tab == t, onClick = { tab = t },
+                            selected = tab == t, onClick = { navigateTo(t) },
                             icon = { TabIcon(t, active) }, label = { Text(t.label) },
                             colors = NavigationRailItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
                         )
@@ -152,7 +192,7 @@ fun AppRoot(vm: AppViewModel, requestedTab: String?, onTabConsumed: () -> Unit) 
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
-                            selected = tab == t, onClick = { tab = t },
+                            selected = tab == t, onClick = { navigateTo(t) },
                             icon = { TabIcon(t, active) },
                             label = { Text(t.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp)) },
                             colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
@@ -175,7 +215,8 @@ private fun manualInstall(ctx: android.content.Context, apk: java.io.File) {
     catch (e: Exception) { Updater.setStatus(Updater.Status.Error("Nu pot deschide instalatorul: ${e.message}")) }
 }
 
-/** Versiune nouă pe GitHub: banda de sus, cu descărcarea și instalarea. */
+/** Versiune nouă pe GitHub: banda de sus, cu descărcarea în browser ca opțiune principală și instalare în aplicație. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateBanner(vm: AppViewModel) {
     val st by Updater.status.collectAsState()
@@ -196,7 +237,7 @@ fun UpdateBanner(vm: AppViewModel) {
                         when (val s = st) {
                             is Updater.Status.Available -> {
                                 Text("Versiune nouă: ${s.info.version}", style = MaterialTheme.typography.titleSmall)
-                                Text("Ai ${BuildConfig.VERSION_NAME}. Setările și descărcările rămân.", style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.soft)
+                                Text("Ai ${BuildConfig.VERSION_NAME}. Deschide direct pagina versiunii pe GitHub sau actualizează din aplicație.", style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.soft)
                             }
                             is Updater.Status.Downloading -> Text("Descarc actualizarea ${s.info.version}… ${(s.fraction * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
                             is Updater.Status.Installing -> Text("Confirmă instalarea în fereastra Android", style = MaterialTheme.typography.titleSmall)
@@ -214,13 +255,23 @@ fun UpdateBanner(vm: AppViewModel) {
                     TextButton(onClick = { manualInstall(ctx, apk) }) { Text("Instalează manual") }
                 }
                 if (info != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    val releaseUrl = info.pageUrl.ifBlank { Updater.RELEASES_PAGE }
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         if (info.notes.isNotBlank()) TextButton(onClick = { notes = true }) { Text("Ce e nou") }
                         if (apk != null) TextButton(onClick = { manualInstall(ctx, apk) }) { Text("Instalează manual") }
                         else TextButton(onClick = { vm.skipUpdate(info) }) { Text("Mai târziu") }
                         TextButton(onClick = {
                             if (!Updater.canInstall(ctx)) needPermission = true else vm.installUpdate(info)
-                        }) { Text(if (s is Updater.Status.Error) "Încearcă din nou" else "Actualizează") }
+                        }) { Text(if (s is Updater.Status.Error) "Încearcă din nou" else "În aplicație") }
+                        Button(onClick = { Files.openUrl(ctx, releaseUrl) }) {
+                            Icon(Icons.Outlined.OpenInBrowser, null, Modifier.padding(end = 6.dp))
+                            Text("Descarcă în browser")
+                        }
                     }
                     if (notes) AlertDialog(
                         onDismissRequest = { notes = false },

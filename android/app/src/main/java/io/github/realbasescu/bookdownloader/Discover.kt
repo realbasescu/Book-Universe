@@ -168,7 +168,7 @@ object Discovery {
                 title = title, source = "Open Library", rank = rank++, infoUrl = "https://openlibrary.org" + d.str("key"),
                 language = d.strs("language").take(3).joinToString(", "), publisher = d.strs("publisher").firstOrNull() ?: "",
                 year = TextMatch.year(d.str("first_publish_year")), isbn = d.strs("isbn").firstOrNull() ?: "",
-            )
+            ).also { it.workId = d.str("key"); it.isbns = d.strs("isbn").take(8) }
             b.authors.addAll(d.strs("author_name").take(3))
             if (access == "public" && !ia.isNullOrEmpty()) {
                 b.id = "ia:$ia"; b.source = Sources.ARCHIVE; b.mirror = "archive.org"; b.fileType = "pdf"; b.access = BookAccess.FILE; b.note = "prin Open Library"

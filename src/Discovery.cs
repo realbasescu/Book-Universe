@@ -287,6 +287,114 @@ namespace BookDownloader
             return string.IsNullOrEmpty(result) ? null : result;
         }
 
+        /// <summary>Traduce în engleză un lot de titluri (în grupuri de până la 20, cu memorare în sesiune). Întoarce titlu → (traducere, limbă detectată).</summary>
+        public static async Task<Dictionary<string, KeyValuePair<string, string>>> BatchToEn(IList<string> texts, CancellationToken ct)
+        {
+            var res = new Dictionary<string, KeyValuePair<string, string>>(StringComparer.Ordinal);
+            var todo = new List<string>();
+            foreach (var raw in texts ?? new string[0])
+            {
+                string t = (raw ?? "").Trim();
+                if (t.Length == 0 || res.ContainsKey(t)) continue;
+                string cached, lang;
+                lock (cache) cache.TryGetValue("en|" + t, out cached);
+                lock (detected) detected.TryGetValue(t, out lang);
+                if (!string.IsNullOrEmpty(cached)) { res[t] = new KeyValuePair<string, string>(cached, lang ?? ""); continue; }
+                res[t] = new KeyValuePair<string, string>(t, lang ?? "");
+                todo.Add(t);
+            }
+            if (todo.Count == 0) return res;
+
+            // grupăm câte cel mult 20 de titluri (și sub 1400 de caractere), separate prin linie nouă
+            var batches = new List<List<string>>();
+            var cur = new List<string>();
+            int curLen = 0;
+            foreach (var t in todo)
+            {
+                string clean = t.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (cur.Count >= 20 || (cur.Count > 0 && curLen + clean.Length + 1 > 1400))
+                {
+                    batches.Add(cur);
+                    cur = new List<string>();
+                    curLen = 0;
+                }
+                cur.Add(t);
+                curLen += clean.Length + 1;
+            }
+            if (cur.Count > 0) batches.Add(cur);
+
+            var fallback = new List<string>();
+            using (var gate = new SemaphoreSlim(4))
+            {
+                var tasks = batches.Select(async b =>
+                {
+                    await gate.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        string joined = string.Join("\n", b.Select(x => x.Replace('\r', ' ').Replace('\n', ' ').Trim()));
+                        string url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=" + Uri.EscapeDataString(joined);
+                        var r = await Api.Get(url, ct, 8, false).ConfigureAwait(false);
+                        if (r.Ok)
+                        {
+                            var root = Api.Json(r.Body) as object[];
+                            if (root != null && root.Length > 0 && root[0] is object[])
+                            {
+                                var sb = new StringBuilder();
+                                foreach (var seg in (object[])root[0])
+                                {
+                                    var a = seg as object[];
+                                    if (a != null && a.Length > 0 && a[0] != null) sb.Append(Convert.ToString(a[0], CultureInfo.InvariantCulture));
+                                }
+                                string[] lines = sb.ToString().Split(new[] { '\n' }, StringSplitOptions.None);
+                                string batchLang = root.Length > 2 && root[2] is string ? (string)root[2] : "";
+                                if (lines.Length == b.Count)
+                                {
+                                    for (int i = 0; i < b.Count; i++)
+                                    {
+                                        string orig = b[i];
+                                        string tr = lines[i].Trim();
+                                        if (tr.Length == 0) tr = orig;
+                                        string g = TopicFilter.Guess(orig) ?? (b.Count == 1 ? batchLang : "");
+                                        lock (cache) cache["en|" + orig] = tr;
+                                        if (!string.IsNullOrEmpty(g)) lock (detected) detected[orig] = g;
+                                        lock (res) res[orig] = new KeyValuePair<string, string>(tr, g);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; }
+                    catch { }
+                    finally { gate.Release(); }
+                    lock (fallback) fallback.AddRange(b);
+                }).ToList();
+                try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch (OperationCanceledException) { throw; } catch { }
+            }
+
+            if (fallback.Count > 0)
+            {
+                using (var gate = new SemaphoreSlim(6))
+                {
+                    var tasks = fallback.Select(async orig =>
+                    {
+                        await gate.WaitAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            string tr = await To(orig, "en", ct).ConfigureAwait(false);
+                            string lang = SourceLang(orig) ?? TopicFilter.Guess(orig) ?? "";
+                            if (!string.IsNullOrEmpty(tr)) lock (res) res[orig] = new KeyValuePair<string, string>(tr, lang);
+                        }
+                        catch (OperationCanceledException) { if (ct.IsCancellationRequested) throw; }
+                        catch { }
+                        finally { gate.Release(); }
+                    }).ToList();
+                    try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch (OperationCanceledException) { throw; } catch { }
+                }
+            }
+            return res;
+        }
+
         /// <summary>Limba textului, dacă a fost detectată la o traducere anterioară.</summary>
         public static string SourceLang(string text)
         {
@@ -421,7 +529,7 @@ namespace BookDownloader
     /// <summary>Un articol găsit la căutare.</summary>
     public class Article
     {
-        public string Doi = "", Title = "", Venue = "", Language = "", Source = "", OaUrl, PageUrl, Note = "", Abstract = "", Publisher = "";
+        public string Doi = "", Title = "", Venue = "", Language = "", Source = "", OaUrl, PageUrl, Note = "", Abstract = "", Publisher = "", DocType = "";
         public List<string> Authors = new List<string>();
         public int? Year;
         public int Citations = -1;
@@ -667,7 +775,8 @@ namespace BookDownloader
                 {
                     Title = title, Source = "Open Library", Rank = rank++, FileType = "", InfoUrl = "https://openlibrary.org" + J.Str(d, "key"),
                     Language = string.Join(", ", J.Strs(d, "language").Take(3)), Publisher = J.Strs(d, "publisher").FirstOrDefault() ?? "",
-                    Year = Year(J.Str(d, "first_publish_year")), Isbn = J.Strs(d, "isbn").FirstOrDefault() ?? ""
+                    Year = Year(J.Str(d, "first_publish_year")), Isbn = J.Strs(d, "isbn").FirstOrDefault() ?? "",
+                    WorkId = J.Str(d, "key"), Isbns = J.Strs(d, "isbn").Take(8).ToList()
                 };
                 b.Authors.AddRange(J.Strs(d, "author_name").Take(3));
                 if (access == "public" && !string.IsNullOrEmpty(ia))
@@ -811,7 +920,8 @@ namespace BookDownloader
                 var a = new Article
                 {
                     Doi = J.Str(it, "doi"), Title = Clean(J.Str(it, "title")), Venue = J.Str(it, "publisher"), Source = "CORE", Rank = rank++,
-                    Language = J.Str(J.Obj(it, "language"), "code"), Year = Year(J.Str(it, "yearPublished")), Abstract = AbstractText(J.Str(it, "abstract"))
+                    Language = J.Str(J.Obj(it, "language"), "code"), Year = Year(J.Str(it, "yearPublished")), Abstract = AbstractText(J.Str(it, "abstract")),
+                    DocType = J.Str(it, "documentType")
                 };
                 foreach (var au in J.Objs(it, "authors").Take(8)) a.Authors.Add(J.Str(au, "name"));
                 string dl = J.Str(it, "downloadUrl");
@@ -866,7 +976,7 @@ namespace BookDownloader
                 var a = new Article
                 {
                     Doi = Regex.Replace(J.Str(it, "doi"), @"^https?://doi\.org/", ""), Title = Clean(J.Str(it, "display_name")), Source = "OpenAlex", Rank = rank++,
-                    Language = J.Str(it, "language"), Year = Year(J.Str(it, "publication_year"))
+                    Language = J.Str(it, "language"), Year = Year(J.Str(it, "publication_year")), DocType = J.Str(it, "type")
                 };
                 int c;
                 if (int.TryParse(J.Str(it, "cited_by_count"), out c)) a.Citations = c;

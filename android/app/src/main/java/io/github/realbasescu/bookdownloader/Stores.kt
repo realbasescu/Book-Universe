@@ -157,7 +157,7 @@ class StoreQuery(var mode: Int = ANYWHERE, var title: String = "", var author: S
     }
 }
 
-/** Lista de magazine (aceeași ca în versiunea Windows, catalogul 7). */
+/** Lista de magazine (aceeași ca în versiunea Windows, catalogul 9). */
 object StoreCatalog {
     const val ANT_RO = "Anticariate și second-hand (RO)"
     const val LIB_RO = "Librării (RO)"
@@ -182,11 +182,9 @@ object StoreCatalog {
         "$ANT_RO|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București|Bd. Timișoara 101, București (Târgul Valea Cascadelor)",
         "$ANT_RO|Cartea de citit|https://www.carteadecitit.ro/?s={q}&post_type=product|",
         "$ANT_RO|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product||București|Str. Academiei 4-6, București (la Anticariat Unu)",
-        "$ANT_RO|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
-        "$ANT_RO|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
         "$ANT_RO|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
         "$ANT_RO|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
-        "$LIB_RO|Libris|https://www.libris.ro/search?iv.q={q}|",
+        "$LIB_RO|Libris|https://www.libris.ro/search?iv.q={q}||Brașov|Str. Mureșenilor 14, Brașov",
         "$LIB_RO|Cărturești|https://carturesti.ro/product/search/{q}|",
         "$LIB_RO|Elefant|https://www.elefant.ro/search?SearchTerm={q}|",
         "$LIB_RO|eMAG (cărți)|https://www.emag.ro/search/{q}|",
@@ -197,7 +195,9 @@ object StoreCatalog {
         "$LIB_RO|Libristo|https://www.libristo.ro/ro/cautare?t={q}|",
         "$LIB_RO|Cartepedia|https://www.cartepedia.ro/f/search/{q}|",
         "$LIB_RO|Librăria Delfin|https://www.librariadelfin.ro/cauta?q={q}|",
-        "$LIB_RO|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Ion Minulescu 36, București",
+        "$LIB_RO|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
+        "$LIB_RO|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
+        "$LIB_RO|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Bibescu Vodă 19, București",
         "$LIB_RO|BookNation|https://www.booknation.ro/cauta?q={q}|",
         "$LIB_RO|CLB|https://www.clb.ro/toate-produsele?fts_fts={q}&ord=200|",
         "$LIB_RO|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",

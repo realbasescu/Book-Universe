@@ -313,10 +313,101 @@ namespace BookDownloader
                     string abs = Html.Resolve(page, href);
                     if (abs != null && abs.StartsWith("http") && !urls.Contains(abs)) urls.Add(abs);
                 }
+                if (urls.Count == 0)
+                    urls.AddRange(ExtractGenericDownloadLinks(r.Body, page, md5));
                 Mirrors.WorkingAnna = domain;
                 return urls;
             }
             return new List<string>();
+        }
+
+        // ------------------------------------------------------------------ extractor generic pentru oglinzi noi de pe open-slum.org
+
+        static readonly Regex GenericLinkRx = new Regex(@"<a\b[^>]*href\s*=\s*[""']([^""']+)[""'][^>]*>([\s\S]*?)</a>", RegexOptions.IgnoreCase);
+        static readonly Regex GenericFormRx = new Regex(@"<form\b[^>]*action\s*=\s*[""']([^""']+)[""'][^>]*>", RegexOptions.IgnoreCase);
+        static readonly Regex GenericMetaRefreshRx = new Regex(@"http-equiv\s*=\s*[""']refresh[""'][^>]*url\s*=\s*([^""';\s>]+)", RegexOptions.IgnoreCase);
+        static readonly Regex GenericDataAttrRx = new Regex(@"data-(?:url|download|href)\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+        static readonly Regex GenericJsonUrlRx = new Regex(@"""(?:downloadLink|download_url|direct_url|file_url)""\s*:\s*""([^""]+)""", RegexOptions.IgnoreCase);
+        static readonly Regex GenericIpfsCidRx = new Regex(@"""ipfs_cid""\s*:\s*""([a-zA-Z0-9]{40,})""", RegexOptions.IgnoreCase);
+
+        static int ScoreGenericCandidate(string absUrl, string anchorText, string md5)
+        {
+            if (string.IsNullOrEmpty(absUrl) || !absUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return -1;
+            string low = absUrl.ToLowerInvariant();
+            if (low.Contains("/slow_download/") || low.Contains("/fast_download/") || low.Contains("login") ||
+                low.Contains("register") || low.Contains("signup") || low.Contains("donate") || low.Contains("account") ||
+                low.Contains("javascript:") || low.StartsWith("magnet:") || low.Contains(".torrent"))
+                return -1;
+            if (Regex.IsMatch(low, @"\.(?:css|js|png|jpe?g|gif|svg|ico|woff2?|webp)(\?|$)")) return -1;
+
+            int score = 0;
+            if (Regex.IsMatch(low, @"\.(?:pdf|epub|mobi|azw3?|djvu|fb2|cb[zr]|chm|lit)(\?|$)")) score += 80;
+            if (low.Contains("/get.php") || low.Contains("get.php?")) score += 75;
+            if (low.Contains("/ipfs/") || low.Contains("cloudflare-ipfs") || low.Contains("dweb.link")) score += 70;
+            if (low.Contains("/download") || low.Contains("/dl/") || low.Contains("/file/")) score += 55;
+            if (!string.IsNullOrEmpty(md5) && low.Contains("/main/" + md5.ToLowerInvariant())) score += 60;
+            string text = Regex.Replace(Html.Text(anchorText ?? ""), @"\s+", " ").Trim().ToLowerInvariant();
+            if (Regex.IsMatch(text, @"\b(get|download|descarc[aă]|cloudflare|ipfs|direct|mirror\s*\d*)\b")) score += 45;
+            if (score > 0 && !string.IsNullOrEmpty(md5) && low.Contains(md5.ToLowerInvariant())) score += 15;
+            return score;
+        }
+
+        /// <summary>Extrage și ierarhizează linkuri probabile de descărcare de pe o oglindă web necunoscută dinainte.</summary>
+        public static List<string> ExtractGenericDownloadLinks(string html, string pageUrl, string md5)
+        {
+            if (string.IsNullOrEmpty(html)) return new List<string>();
+            var scored = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            Action<string, string, int> consider = (raw, label, bonus) =>
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                string decoded = WebUtility.HtmlDecode(raw).Replace("\\/", "/");
+                string abs = Html.Resolve(pageUrl, decoded);
+                if (abs == null) return;
+                int s = ScoreGenericCandidate(abs, label, md5);
+                if (s <= 0) return;
+                s += bonus;
+                int prev;
+                if (!scored.TryGetValue(abs, out prev) || s > prev) scored[abs] = s;
+            };
+
+            foreach (Match m in GenericLinkRx.Matches(html)) consider(m.Groups[1].Value, m.Groups[2].Value, 0);
+            foreach (Match m in GenericFormRx.Matches(html)) consider(m.Groups[1].Value, "download", 10);
+            foreach (Match m in GenericMetaRefreshRx.Matches(html)) consider(m.Groups[1].Value, "download", 20);
+            foreach (Match m in GenericDataAttrRx.Matches(html)) consider(m.Groups[1].Value, "download", 10);
+            foreach (Match m in GenericJsonUrlRx.Matches(html)) consider(m.Groups[1].Value, "download", 25);
+            foreach (Match m in GenericIpfsCidRx.Matches(html)) consider("https://ipfs.io/ipfs/" + m.Groups[1].Value, "ipfs", 20);
+
+            return scored.OrderByDescending(kv => kv.Value).Select(kv => kv.Key).Take(12).ToList();
+        }
+
+        /// <summary>Încearcă oglinzi noi apărute pe open-slum.org pentru a detecta automat linkuri de descărcare.</summary>
+        public static async Task<List<string>> DynamicMirrorLinks(string md5, CancellationToken ct)
+        {
+            var urls = new List<string>();
+            if (string.IsNullOrEmpty(md5)) return urls;
+            var dyn = Mirrors.OrderedDynamic();
+            if (dyn.Count == 0) return urls;
+
+            string[] templates = { "/md5/{0}", "/ads.php?md5={0}", "/book/{0}" };
+            foreach (var domain in dyn.Take(4))
+            {
+                if (Mirrors.StatusOf(domain) == "DOWN") continue;
+                foreach (var tpl in templates)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string page = "https://" + domain + string.Format(tpl, Uri.EscapeDataString(md5));
+                    var r = await Http.GetText(page, ct, ApiTimeout).ConfigureAwait(false);
+                    if (!r.Ok || Http.IsChallenge(r)) continue;
+                    var found = ExtractGenericDownloadLinks(r.Body, page, md5);
+                    foreach (var u in found) if (!urls.Contains(u)) urls.Add(u);
+                    if (urls.Count > 0)
+                    {
+                        Mirrors.WorkingDynamic = domain;
+                        return urls;
+                    }
+                }
+            }
+            return urls;
         }
 
         // ------------------------------------------------------------------ Internet Archive (archive.org)
@@ -424,7 +515,8 @@ namespace BookDownloader
             var lgTask = SafeRun(() => LibGen.GetAllDownloadLinks(book, ct));
             var rbTask = SafeRun(() => RandombookLinks(book.Id, ct));
             var aaTask = SafeRun(() => AnnaLinks(book.Id, ct));
-            await Task.WhenAll(lgTask, rbTask, aaTask).ConfigureAwait(false);
+            var dynTask = SafeRun(() => DynamicMirrorLinks(book.Id, ct));
+            await Task.WhenAll(lgTask, rbTask, aaTask, dynTask).ConfigureAwait(false);
 
             if (lgTask.Result != null)
                 foreach (var l in lgTask.Result)
@@ -437,6 +529,11 @@ namespace BookDownloader
             res.Notes.Add("Randombook: " + (rbTask.Result == null ? "eroare" : rbTask.Result.Count + " linkuri"));
             if (aaTask.Result != null) foreach (var u in aaTask.Result) if (!res.Urls.Contains(u)) res.Urls.Add(u);
             res.Notes.Add("Anna's Archive: " + (aaTask.Result == null || aaTask.Result.Count == 0 ? "indisponibil fără browser" : aaTask.Result.Count + " linkuri"));
+            if (dynTask.Result != null && dynTask.Result.Count > 0)
+            {
+                foreach (var u in dynTask.Result) if (!res.Urls.Contains(u)) res.Urls.Add(u);
+                res.Notes.Add("Oglinzi noi (open-slum): " + dynTask.Result.Count + " linkuri");
+            }
 
             res.BrowserPages.AddRange(BrowserPagesFor(book));
             return res;
@@ -452,6 +549,8 @@ namespace BookDownloader
                 pages.Add("https://" + (book.Source == "LibGen" && book.Mirror != null ? book.Mirror : Mirrors.OrderedLibGen().First()) + "/ads.php?md5=" + book.Id);
                 pages.Add("https://" + Mirrors.OrderedAnna().First() + "/md5/" + book.Id);
                 pages.Add("https://" + Mirrors.OrderedRandombook().First() + "/book/" + book.Id);
+                foreach (var d in Mirrors.OrderedDynamic().Where(x => Mirrors.StatusOf(x) != "DOWN").Take(2))
+                    pages.Add("https://" + d + "/md5/" + book.Id);
             }
             string q = Uri.EscapeDataString((book.Title + " " + (book.Authors.Count > 0 ? book.Authors[0] : "")).Trim());
             pages.Add("https://" + Mirrors.OrderedZLib().First() + "/s/" + q);

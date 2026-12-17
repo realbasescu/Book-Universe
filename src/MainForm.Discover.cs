@@ -161,6 +161,7 @@ namespace BookDownloader
             searchCts = cts;
             var ct = cts.Token;
             var tab = CurTab;
+            if (lvBooks != null) lvBooks.ResetUserWidths();
             tab.Back = null;
             TabLink(tab, null, null);
             BooksBusy(cts, "Căutare tematică: „" + q + "”");
@@ -376,7 +377,7 @@ namespace BookDownloader
         void ActOnCatalogBook(Book b)
         {
             if (b.Files != null && b.Files.Count > 0) { ShowFilesView(b, b.Files); return; }
-            if (b.Access == BookAccess.Page) { if (b.InfoUrl != null) OpenUrl(b.InfoUrl); return; }
+            if (b.Access == BookAccess.Page) { if (b.InfoUrl != null) { BrowserWatch.TrackBook(b, b.InfoUrl); OpenUrl(b.InfoUrl); } return; }
             FindFilesFor(b);
         }
 
@@ -504,7 +505,20 @@ namespace BookDownloader
             var urls = DeepSearch.BrowserQueries(r);
             if (MessageBox.Show(this, "Deschid " + urls.Count + " căutări în browser (Google, Yandex, Bing)?\n\nAcolo poți trece singur de verificările anti-robot pe care aplicația nu le ocolește.",
                     "Caută și în browser", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            foreach (var u in urls) OpenUrl(u);
+            foreach (var u in urls)
+            {
+                BrowserWatch.TrackOpened(new OpenedWork
+                {
+                    Title = r.Title,
+                    Authors = string.IsNullOrEmpty(r.Author) ? new List<string>() : new List<string> { r.Author },
+                    IsArticle = r.Article,
+                    Isbn = r.Isbn ?? "",
+                    Doi = r.Doi ?? "",
+                    Source = "Browser",
+                    Url = u,
+                });
+                OpenUrl(u);
+            }
         }
 
         async void DoDeepSearch()
@@ -518,6 +532,7 @@ namespace BookDownloader
             deepCts = cts;
             var ct = cts.Token;
             var tab = CurTab;
+            if (lvBooks != null) lvBooks.ResetUserWidths();
             tab.Back = null;
             TabLink(tab, null, null);
             deepLog.Clear();

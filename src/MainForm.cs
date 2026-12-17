@@ -64,8 +64,14 @@ namespace BookDownloader
         NeonButton btnSciDownload, btnSciInfo, btnSciBrowser;
 
         // Descărcări
+        const int DlColTitle = 0, DlColFormat = 1, DlColKind = 2, DlColFolder = 3, DlColAdded = 4, DlColSize = 5, DlColState = 6;
         DarkListView lvDownloads;
         Label downloadsEmpty;
+        ToolTip dlCellTip;
+        ListViewItem dlTipItem;
+        int dlTipCol = -1;
+        string dlTipText;
+        bool dlTipIsError;
 
         // Oglinzi
         DarkListView lvMirrors, lvProviders;
@@ -139,6 +145,7 @@ namespace BookDownloader
             Shown += async (s, e) =>
             {
                 txtQuery.Box.Focus();
+                InitLibraryAndWatchers();
                 FillMirrorList();
                 if (settings.AutoCheckUpdates) { var _ = CheckForUpdates(false); }
                 if (settings.AutoUpdateMirrors) await RefreshMirrors(false);
@@ -557,13 +564,19 @@ namespace BookDownloader
             };
             Stack(resBar, lnkSuggest, lblResults);
             lvBooks = new DarkListView { FillColumn = 0 };
-            foreach (var c in new object[] { "Titlu", 290, "Autor(i)", 150, "An", 52, "Limbă", 70, "Mărime", 72, "Format", 76, "Disponibilitate", 132, "Sursă", 112 })
-                if (c is string) lvBooks.Columns.Add((string)c); else lvBooks.Columns[lvBooks.Columns.Count - 1].Width = S((int)c);
+            lvBooks.AddColumn("Titlu", 300, 180, 760, DarkListView.ColKind.Text);
+            lvBooks.AddColumn("Autor(i)", 150, 100, 230, DarkListView.ColKind.Text, 145);
+            lvBooks.AddColumn("An", 52, 46, 66, DarkListView.ColKind.Text, 54);
+            lvBooks.AddColumn("Limbă", 76, 64, 120, DarkListView.ColKind.Text, 84);
+            lvBooks.AddColumn("Mărime", 72, 60, 96, DarkListView.ColKind.Text, 74);
+            lvBooks.AddColumn("Format", 84, 70, 145, DarkListView.ColKind.Pill, 96, true);
+            lvBooks.AddColumn("Disponibilitate", 124, 98, 155, DarkListView.ColKind.Text, 118);
+            lvBooks.AddColumn("Sursă", 128, 92, 215, DarkListView.ColKind.Pill, 140);
             lvBooks.CustomCell = e =>
             {
                 if (string.IsNullOrEmpty(e.SubItem.Text)) return false;
                 if (e.ColumnIndex == 5) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text.ToUpperInvariant(), FormatColor(e.SubItem.Text)); return true; }
-                if (e.ColumnIndex == 6) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, AccessColor((Book)e.Item.Tag)); return true; }
+                if (e.ColumnIndex == 7) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, AccessColor((Book)e.Item.Tag)); return true; }
                 if (e.ColumnIndex == 7) { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, SourceColor(((Book)e.Item.Tag).Source)); return true; }
                 return false;
             };
@@ -584,7 +597,7 @@ namespace BookDownloader
                     return;
                 }
                 string url = BookPage(b, false);
-                if (url != null) { OpenUrl(url); SetStatus("Deschis în browser: " + b.Title + "   (dublu-clic pe format sau pe „descărcabil” pornește descărcarea)"); }
+                if (url != null) { BrowserWatch.TrackBook(b, url); OpenUrl(url); SetStatus("Deschis în browser: " + b.Title + "   (dublu-clic pe format sau pe „descărcabil” pornește descărcarea)"); }
                 else SetStatus("Cartea nu are o pagină web. Folosește „Caută fișierele” din dreapta.");
             };
             lvBooks.SelectedIndexChanged += (s, e) => UpdateBookInfo();
@@ -959,6 +972,7 @@ namespace BookDownloader
             var srcs = ddSources.CheckedKeys;
 
             var tab = CurTab;
+            if (lvBooks != null) lvBooks.ResetUserWidths();
             BooksBusy(cts, "Caut „" + q + "”");
             TabLink(tab, null, null);
             TabLabel(tab, "Se caută „" + q + "” …");
@@ -1163,7 +1177,7 @@ namespace BookDownloader
             foreach (var b in SelectedBooks().Take(5))
             {
                 string url = BookPage(b, downloadPage);
-                if (url != null) OpenUrl(url);
+                if (url != null) { BrowserWatch.TrackBook(b, url); OpenUrl(url); }
             }
         }
 
@@ -1209,6 +1223,20 @@ namespace BookDownloader
                     BrowserFallback = BookPage(book, true),
                     StrictBook = book.StrictWeb,
                     IsBook = true,
+                    Meta = new LibraryEntry
+                    {
+                        IsArticle = false,
+                        Title = book.Title ?? "",
+                        Authors = (book.Authors ?? new List<string>()).ToList(),
+                        Year = book.Year,
+                        Venue = book.Publisher ?? "",
+                        Language = book.Language ?? "",
+                        Isbn = book.Isbn ?? "",
+                        Md5 = book.HasMd5 ? book.Id.ToLowerInvariant() : "",
+                        Origin = "app",
+                        Source = ShortSource(book.Source),
+                        BrowserUrl = BookPage(book, true) ?? "",
+                    },
                 };
                 item.Sources.Add(MakeSource(book, false));
                 // dacă fișierul cerut nu se poate lua de nicăieri, aplicația încearcă alte fișiere ale aceleiași cărți
@@ -1338,7 +1366,7 @@ namespace BookDownloader
             FillThemeCombo();
             ApplyThemeIcon();
             ResumeLayout(true);
-            foreach (var lv in new[] { lvBooks, lvStores, lvArticles, lvDownloads, lvMirrors, lvProviders }) lv.FitColumn();
+            foreach (var lv in new[] { lvBooks, lvStores, lvArticles, lvBiblio, bdEditions, lvDownloads, lvMirrors, lvProviders }) if (lv != null) lv.FitColumn();
             Theme.DarkTitleBar(this);
             Invalidate(true);
             settings.Theme = Theme.Current.Key;
@@ -1453,6 +1481,14 @@ namespace BookDownloader
                     Source = "Sci-Hub",
                     Folder = settings.DownloadFolder,
                     ExpectPdf = true,
+                    Meta = new LibraryEntry
+                    {
+                        IsArticle = true,
+                        Title = id,
+                        Doi = SciHub.IsDoi(id) ? id : "",
+                        Origin = "app",
+                        Source = "Sci-Hub",
+                    },
                 };
                 item.GetCandidates = async (it, ct) =>
                 {
@@ -1461,6 +1497,13 @@ namespace BookDownloader
                     if (meta != null)
                     {
                         it.Name = SciHub.FileNameFor(id, meta);
+                        if (it.Meta != null)
+                        {
+                            it.Meta.Title = meta.Title ?? it.Meta.Title;
+                            it.Meta.Authors = (meta.Authors ?? new List<string>()).ToList();
+                            it.Meta.Year = meta.Year;
+                            it.Meta.Venue = meta.Journal ?? "";
+                        }
                         BeginInvokeSafe(() => SciLog(id + "  →  " + meta.Describe()));
                     }
                     // întâi PDF-ul liber de pe pagina articolului (revistă, depozitul universității), apoi Sci-Hub
@@ -1521,14 +1564,19 @@ namespace BookDownloader
             var ids = SciIds();
             if (ids.Count == 0) { Nudge(txtDois, "Scrie unul sau mai multe DOI-uri (câte unul pe rând)."); return; }
             string mirror = Mirrors.OrderedSciHub().First();
-            foreach (var id in ids.Take(5)) OpenUrl("https://" + mirror + "/" + id);
+            foreach (var id in ids.Take(5))
+            {
+                string url = "https://" + mirror + "/" + id;
+                BrowserWatch.TrackOpened(new OpenedWork { Title = id, Doi = SciHub.IsDoi(id) ? id : "", IsArticle = true, Source = "Sci-Hub", Url = url });
+                OpenUrl(url);
+            }
         }
 
-        // ================================================================ pagina Descărcări
+        // ================================================================ pagina Descărcări (bibliotecă personală + coadă)
         Panel BuildDownloadsPage()
         {
             Panel header;
-            var page = NewPage("Descărcări", "Coada de descărcare. Fișierele se salvează în folderul ales în Setări.", out header);
+            var page = NewPage("Descărcări", "Biblioteca ta personală și coada de descărcare. Fișierele din aplicație, browser sau adăugate manual apar automat aici.", out header);
 
             var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Bg, WrapContents = false };
             var bOpen = new NeonButton("Deschide fișierul", GFile, ButtonKind.Primary);
@@ -1538,43 +1586,98 @@ namespace BookDownloader
             var bConvert = new NeonButton("Convertește", GConvert, ButtonKind.Secondary);
             bConvert.Click += (s, e) => ConvertSelected();
             var bManual = new NeonButton("Descarcă manual din browser", GOpen, ButtonKind.Secondary);
-            bManual.Click += (s, e) => { foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5)) OpenUrl(d.BrowserFallback); };
+            bManual.Click += (s, e) => OpenSelectedManualBrowser();
             var bCancel = new NeonButton("Anulează", GCancel, ButtonKind.Danger);
             bCancel.Click += (s, e) => { foreach (var d in SelectedDownloads()) d.Cts.Cancel(); };
             var bLog = new NeonButton("Jurnal", GLog, ButtonKind.Secondary);
             bLog.Click += (s, e) => ShowDownloadLog();
-            var bClear = new NeonButton("Curăță terminate", GClear, ButtonKind.Ghost);
+            var bClear = new NeonButton("Curăță eșuate/anulate", GClear, ButtonKind.Ghost);
             bClear.Click += (s, e) =>
             {
-                foreach (ListViewItem it in lvDownloads.Items.Cast<ListViewItem>().ToList())
-                    if (((DownloadItem)it.Tag).Finished) lvDownloads.Items.Remove(it);
-                UpdateDownloadsBadge();
+                sessionQueue.RemoveAll(d => d.Finished && (d.State != DownloadState.Done || string.IsNullOrEmpty(d.LibraryEntryId)));
+                RebuildLibraryList();
             };
             toolbar.Controls.AddRange(new Control[] { bOpen, bFolder, bConvert, bManual, bLog, bCancel, bClear });
-            // într-o fereastră îngustă butoanele trec pe rândul următor, nu ies din pagină
             toolbar.WrapContents = true;
             toolbar.AutoSize = true;
             toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             foreach (Control c in toolbar.Controls) c.Margin = new Padding(0, 0, S(8), S(6));
 
+            var libBar = BuildLibraryBar();
+
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             lvDownloads = new DarkListView { FillColumn = 0 };
-            foreach (var c in new object[] { "Fișier", 300, "Sursă", 95, "Mărime", 85, "Progres", 230, "Stare", 250 })
-                if (c is string) lvDownloads.Columns.Add((string)c); else lvDownloads.Columns[lvDownloads.Columns.Count - 1].Width = S((int)c);
+            lvDownloads.AddColumn("Lucrare / Fișier", 280, 180, 780, DarkListView.ColKind.Text);
+            lvDownloads.AddColumn("Format", 64, 56, 86, DarkListView.ColKind.SmallPill, 68);
+            lvDownloads.AddColumn("Tip", 44, 44, 44, DarkListView.ColKind.FixedIcon, 44);
+            lvDownloads.AddColumn("Folder", 140, 88, 240, DarkListView.ColKind.Text, 140);
+            lvDownloads.AddColumn("Adăugat", 108, 84, 145, DarkListView.ColKind.Text, 112);
+            lvDownloads.AddColumn("Mărime", 82, 66, 105, DarkListView.ColKind.Text, 84);
+            lvDownloads.AddColumn("Stare", 142, 112, 185, DarkListView.ColKind.Progress, 144);
             lvDownloads.CustomCell = DrawDownloadCell;
+            lvDownloads.CustomRowBack = DownloadRowBack;
+            lvDownloads.PostDrawSubItem = DrawDownloadGroupChrome;
             lvDownloads.DoubleClick += (s, e) => OpenSelectedFile();
+            lvDownloads.ColumnClick += (s, e) => SortLibrary(e.Column);
+            dlCellTip = new ToolTip { OwnerDraw = true, ShowAlways = true, UseFading = true, UseAnimation = true };
+            dlCellTip.Popup += (s, e) => { e.ToolTipSize = MeasureDownloadTip(dlTipText ?? ""); };
+            dlCellTip.Draw += (s, e) =>
+            {
+                var g = e.Graphics;
+                using (var b = new SolidBrush(Theme.Surface2)) g.FillRectangle(b, e.Bounds);
+                Color borderCol = dlTipIsError ? Color.FromArgb(165, Theme.Danger) : Theme.Border;
+                using (var p = new Pen(borderCol)) g.DrawRectangle(p, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                int leftPad = S(9);
+                if (dlTipIsError)
+                {
+                    using (var sb = new SolidBrush(Theme.Danger)) g.FillRectangle(sb, 1, 1, S(3), Math.Max(1, e.Bounds.Height - 2));
+                    leftPad = S(13);
+                }
+                var tr = new Rectangle(leftPad, S(6), Math.Max(1, e.Bounds.Width - leftPad - S(9)), Math.Max(1, e.Bounds.Height - S(12)));
+                TextRenderer.DrawText(g, e.ToolTipText, Theme.Small, tr, Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            };
+            lvDownloads.MouseMove += (s, e) =>
+            {
+                var hit = lvDownloads.HitTest(e.Location);
+                int col = (hit.Item != null && hit.SubItem != null) ? hit.Item.SubItems.IndexOf(hit.SubItem) : -1;
+                bool isErr;
+                string tip = GetDownloadCellToolTip(hit.Item, col, out isErr);
+                if (hit.Item == dlTipItem && col == dlTipCol && string.Equals(tip, dlTipText, StringComparison.Ordinal))
+                    return;
+                HideDownloadCellTip();
+                if (string.IsNullOrEmpty(tip) || hit.SubItem == null) return;
+                dlTipItem = hit.Item;
+                dlTipCol = col;
+                dlTipText = tip;
+                dlTipIsError = isErr;
+                Size sz = MeasureDownloadTip(tip);
+                var sb = hit.SubItem.Bounds;
+                int tx = Math.Min(sb.Left, lvDownloads.ClientSize.Width - sz.Width - S(8));
+                if (tx < S(8)) tx = S(8);
+                int ty = sb.Bottom + S(4);
+                if (ty + sz.Height > lvDownloads.ClientSize.Height - S(4))
+                    ty = Math.Max(S(4), sb.Top - sz.Height - S(4));
+                dlCellTip.Show(tip, lvDownloads, new Point(tx, ty), 15000);
+            };
+            lvDownloads.MouseLeave += (s, e) => HideDownloadCellTip();
+            lvDownloads.MouseDown += (s, e) => HideDownloadCellTip();
+            lvDownloads.MouseWheel += (s, e) => HideDownloadCellTip();
             lvDownloads.ContextMenuStrip = DarkMenu(
                 new object[] { "Deschide fișierul", (Action)OpenSelectedFile },
                 new object[] { "Arată în folder", (Action)OpenFolder },
                 new object[] { "Convertește în alt format…", (Action)ConvertSelected },
-                new object[] { "Descarcă manual din browser", (Action)(() => { foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5)) OpenUrl(d.BrowserFallback); }) },
+                new object[] { "Detectează metadate (primele pagini + OCR)…", (Action)(() => OpenMetadataDetectDialog(true)) },
+                new object[] { "Editează detalii (titlu, autor, tip, an…)", (Action)EditSelectedLibraryEntry },
+                new object[] { "Exportă biblioteca în Excel (.xlsx)…", (Action)ExportLibraryToXlsx },
+                new object[] { "Descarcă manual din browser", (Action)OpenSelectedManualBrowser },
                 new object[] { "Jurnalul descărcării (linkuri încercate, viteze)", (Action)ShowDownloadLog },
                 null,
-                new object[] { "Anulează", (Action)(() => { foreach (var d in SelectedDownloads()) d.Cts.Cancel(); }) });
+                new object[] { "Anulează", (Action)(() => { foreach (var d in SelectedDownloads()) d.Cts.Cancel(); }) },
+                new object[] { "Șterge fișierul de pe disc…", (Action)DeleteSelectedLibraryFiles });
             downloadsEmpty = new Label
             {
                 Dock = DockStyle.Fill, BackColor = Theme.Surface, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Nicio descărcare încă.\nCaută o carte sau lipește un DOI ca să începi."
+                Text = "Nicio lucrare încă.\nDescarcă o carte, deschide una în browser sau copiază un fișier în folderul de descărcări."
             };
             Stack(listCard, downloadsEmpty, lvDownloads);
             lvDownloads.Visible = false;
@@ -1587,13 +1690,108 @@ namespace BookDownloader
                 foreach (ListViewItem it in lvDownloads.Items)
                 {
                     var d = it.Tag as DownloadItem;
-                    if (d != null && d.Indeterminate) lvDownloads.Invalidate(it.SubItems[3].Bounds);
+                    if (d != null && (d.Indeterminate || d.State == DownloadState.Resolving) && it.SubItems.Count > DlColState)
+                        lvDownloads.Invalidate(it.SubItems[DlColState].Bounds);
                 }
             };
             anim.Start();
 
-            Stack(page, header, toolbar, Gap(DockStyle.Top, 14), listCard);
+            Stack(page, header, toolbar, Gap(DockStyle.Top, 8), libBar, Gap(DockStyle.Top, 12), listCard);
             return page;
+        }
+
+        void OpenSelectedManualBrowser()
+        {
+            foreach (var d in SelectedDownloads().Where(x => x.BrowserFallback != null).Take(5))
+            {
+                TrackFromDownloadItem(d, d.BrowserFallback);
+                OpenUrl(d.BrowserFallback);
+            }
+        }
+
+        static void TrackFromDownloadItem(DownloadItem d, string url)
+        {
+            if (d == null || string.IsNullOrEmpty(url)) return;
+            var w = new OpenedWork
+            {
+                Title = d.Meta != null && !string.IsNullOrEmpty(d.Meta.Title) ? d.Meta.Title : Path.GetFileNameWithoutExtension(d.Name ?? ""),
+                Authors = d.Meta != null && d.Meta.Authors != null ? d.Meta.Authors.ToList() : new List<string>(),
+                Year = d.Meta != null ? d.Meta.Year : null,
+                IsArticle = d.Meta != null ? d.Meta.IsArticle : !d.IsBook,
+                Venue = d.Meta != null ? d.Meta.Venue : "",
+                Language = d.Meta != null ? d.Meta.Language : "",
+                Md5 = d.ExpectedMd5 ?? "",
+                Doi = d.Meta != null ? d.Meta.Doi : "",
+                Isbn = d.Meta != null ? d.Meta.Isbn : "",
+                Source = d.Source ?? "",
+                Url = url,
+            };
+            BrowserWatch.TrackOpened(w);
+        }
+
+        static Color FormatBadgeColor(string fmt)
+        {
+            switch ((fmt ?? "").ToUpperInvariant())
+            {
+                case "PDF": return Theme.Ink(0xF87171);
+                case "EPUB": return Theme.Ink(0x2DD4BF);
+                case "DJVU": return Theme.Accent2;
+                case "MOBI":
+                case "AZW3":
+                case "AZW": return Theme.Warning;
+                case "FB2": return Theme.Ink(0x38BDF8);
+                default: return Theme.TextSoft;
+            }
+        }
+
+        Size MeasureDownloadTip(string text)
+        {
+            int padX = dlTipIsError ? S(24) : S(20);
+            Size ts = TextRenderer.MeasureText(text ?? "", Theme.Small, new Size(S(320), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            return new Size(Math.Max(S(60), ts.Width + padX), Math.Max(S(24), ts.Height + S(12)));
+        }
+
+        void HideDownloadCellTip()
+        {
+            dlTipItem = null;
+            dlTipCol = -1;
+            dlTipText = null;
+            dlTipIsError = false;
+            if (dlCellTip != null && lvDownloads != null) dlCellTip.Hide(lvDownloads);
+        }
+
+        string GetDownloadCellToolTip(ListViewItem item, int col, out bool isError)
+        {
+            isError = false;
+            if (item == null) return null;
+            var d = item.Tag as DownloadItem;
+            if (d == null) return null;
+            if (col == DlColState)
+            {
+                switch (d.State)
+                {
+                    case DownloadState.Failed:
+                        isError = true;
+                        return string.IsNullOrWhiteSpace(d.Detail) ? "Descărcarea a eșuat." : "Nu s-a descărcat: " + d.Detail;
+                    case DownloadState.Canceled:
+                        return "Descărcare anulată.";
+                    case DownloadState.Queued:
+                        return "În așteptare…";
+                    case DownloadState.Resolving:
+                        return string.IsNullOrWhiteSpace(d.Detail) ? "Se pregătește descărcarea…" : d.Detail;
+                    case DownloadState.Downloading:
+                        return d.StateText;
+                    default:
+                        return null;
+                }
+            }
+            if (col == DlColKind && item.SubItems.Count > DlColKind)
+            {
+                string kind = item.SubItems[DlColKind].Text;
+                if (kind == "carte") return "Carte";
+                if (kind == "articol") return "Articol";
+            }
+            return null;
         }
 
         bool DrawDownloadCell(DrawListViewSubItemEventArgs e)
@@ -1601,33 +1799,117 @@ namespace BookDownloader
             var d = e.Item.Tag as DownloadItem;
             if (d == null) return false;
             var g = e.Graphics;
-            if (e.ColumnIndex == 3)
+            if (e.ColumnIndex == DlColFormat)
+            {
+                string fmt = e.SubItem.Text;
+                if (string.IsNullOrEmpty(fmt) || fmt == "—") return false;
+                DarkListView.SmallPill(g, e.Bounds, fmt, FormatBadgeColor(fmt));
+                return true;
+            }
+            if (e.ColumnIndex == DlColKind)
+            {
+                string kind = e.SubItem.Text;
+                if (string.IsNullOrEmpty(kind)) return true;
+                bool isArt = kind == "articol";
+                Color col = isArt ? Theme.Ink(0x60A5FA) : Theme.Accent;
+                string glyph = isArt ? GArticle : GBook;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int sz = S(20);
+                var box = new RectangleF(e.Bounds.X + (e.Bounds.Width - sz) / 2f, e.Bounds.Y + (e.Bounds.Height - sz) / 2f, sz, sz);
+                using (var path = Theme.Round(box, Theme.Sf(5)))
+                using (var b = new SolidBrush(Color.FromArgb(26, col)))
+                using (var p = new Pen(Color.FromArgb(80, col)))
+                {
+                    g.FillPath(b, path);
+                    g.DrawPath(p, path);
+                }
+                TextRenderer.DrawText(g, glyph, Theme.Icons, Rectangle.Round(box), col,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                return true;
+            }
+            if (e.ColumnIndex == DlColFolder && dlHasFolderGroups && e.SubItem.Text != "—")
+            {
+                FolderGroupVisual fgv;
+                if (dlFolderGroups.TryGetValue(e.Item, out fgv) && fgv.HasFolder)
+                {
+                    Color fc = Theme.Mix(Theme.TextSoft, fgv.GroupColor, fgv.IsFirstInGroup ? 0.65f : 0.35f);
+                    var r = new Rectangle(e.Bounds.X + S(10), e.Bounds.Y, e.Bounds.Width - S(14), e.Bounds.Height);
+                    TextRenderer.DrawText(g, e.SubItem.Text, fgv.IsFirstInGroup ? Theme.UIBold : Theme.UI, r, fc,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    return true;
+                }
+            }
+            if (e.ColumnIndex == DlColState)
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                string txt = d.ProgressText;
-                if (txt.Length == 0 && d.State == DownloadState.Failed) txt = "—";
-                // textul primește cât îi trebuie; bara ia restul (cu viteza, textul nu mai e tăiat)
-                int pad = S(10), gap = S(8);
-                int tw = txt.Length > 0 ? TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width : 0;
-                if (txt.Length > 0 && e.Bounds.Width - 2 * pad - gap - tw < S(44) && txt.Contains(" · "))
-                {
-                    txt = txt.Substring(0, txt.IndexOf(" · "));   // coloană îngustă: fără viteză
-                    tw = TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width;
-                }
-                float trackW = Math.Max(S(20), e.Bounds.Width - 2 * pad - (tw > 0 ? tw + gap : 0));
-                var track = new RectangleF(e.Bounds.X + pad, e.Bounds.Y + (e.Bounds.Height - S(6)) / 2f, trackW, S(6));
-                using (var path = Theme.Round(track, S(3))) using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, Theme.Border, 0.5f))) g.FillPath(b, path);
                 double frac = d.Fraction;
-                if (d.Indeterminate)
+                string txt = "";
+                Color txtCol = Theme.TextSoft;
+                bool showX = false, showPulse = false;
+                Color xCol = Theme.Danger, pulseCol = Theme.Muted;
+                switch (d.State)
                 {
-                    // fără mărimea fișierului: un segment care alunecă de-a lungul barei
+                    case DownloadState.Done:
+                        txt = "100%";
+                        break;
+                    case DownloadState.Downloading:
+                        txt = d.ProgressText;
+                        break;
+                    case DownloadState.Resolving:
+                        showPulse = true;
+                        pulseCol = Theme.Warning;
+                        txt = d.ProgressText;
+                        txtCol = Theme.Warning;
+                        break;
+                    case DownloadState.Queued:
+                        showPulse = true;
+                        pulseCol = Theme.Muted;
+                        break;
+                    case DownloadState.Failed:
+                        showX = true;
+                        xCol = Theme.Danger;
+                        if (frac > 0) { txt = ((int)(frac * 100)) + "%"; txtCol = Theme.Danger; }
+                        break;
+                    case DownloadState.Canceled:
+                        showX = true;
+                        xCol = Theme.Muted;
+                        if (frac > 0) { txt = ((int)(frac * 100)) + "%"; txtCol = Theme.Muted; }
+                        break;
+                }
+
+                int pad = S(10), gap = S(7);
+                int badgeW = (showX || showPulse) ? S(16) : 0;
+                int tw = txt.Length > 0 ? TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width : 0;
+                int rightW = tw + (tw > 0 && badgeW > 0 ? S(5) : 0) + badgeW;
+                if (txt.Length > 0 && txt.Contains(" · ") && e.Bounds.Width - 2 * pad - gap - rightW < S(44))
+                {
+                    txt = txt.Substring(0, txt.IndexOf(" · "));
+                    tw = TextRenderer.MeasureText(g, txt, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width;
+                    rightW = tw + (tw > 0 && badgeW > 0 ? S(5) : 0) + badgeW;
+                }
+
+                float trackW = Math.Max(S(20), e.Bounds.Width - 2 * pad - (rightW > 0 ? rightW + gap : 0));
+                var track = new RectangleF(e.Bounds.X + pad, e.Bounds.Y + (e.Bounds.Height - S(6)) / 2f, trackW, S(6));
+                using (var path = Theme.Round(track, S(3)))
+                {
+                    using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, Theme.Border, 0.5f))) g.FillPath(b, path);
+                    if (d.State == DownloadState.Failed)
+                        using (var p = new Pen(Color.FromArgb(140, Theme.Danger))) g.DrawPath(p, path);
+                }
+
+                if (d.Indeterminate || (d.State == DownloadState.Resolving && frac < 0))
+                {
                     float seg = track.Width * 0.3f;
                     float t = (Environment.TickCount % 1400) / 1400f;
                     float x = track.X - seg + (track.Width + seg) * t;
                     var clip = g.Clip;
                     g.SetClip(track);
                     var r = new RectangleF(x, track.Y, seg, track.Height);
-                    using (var path = Theme.Round(r, S(3))) using (var b = Theme.AccentBrush(track, 1f)) g.FillPath(b, path);
+                    using (var path = Theme.Round(r, S(3)))
+                    {
+                        Brush b = d.State == DownloadState.Resolving ? (Brush)new SolidBrush(Theme.Warning) : Theme.AccentBrush(track, 1f);
+                        using (b) g.FillPath(b, path);
+                    }
                     g.Clip = clip;
                 }
                 else if (frac > 0)
@@ -1638,38 +1920,76 @@ namespace BookDownloader
                         Brush b = d.State == DownloadState.Done ? new SolidBrush(Theme.Success)
                             : d.State == DownloadState.Failed ? new SolidBrush(Theme.Danger)
                             : d.State == DownloadState.Canceled ? new SolidBrush(Theme.Muted)
+                            : d.State == DownloadState.Resolving ? new SolidBrush(Theme.Warning)
                             : (Brush)Theme.AccentBrush(track, 1f);
                         using (b) g.FillPath(b, path);
                     }
                 }
-                if (txt.Length > 0)
-                    TextRenderer.DrawText(g, txt, Theme.SmallBold, new Rectangle((int)track.Right + gap, e.Bounds.Y, tw + S(4), e.Bounds.Height), Theme.TextSoft,
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
-                return true;
-            }
-            if (e.ColumnIndex == 4)
-            {
-                Color c; string glyph;
-                switch (d.State)
+
+                int rx = (int)track.Right + gap;
+                if (tw > 0)
                 {
-                    case DownloadState.Done: c = Theme.Success; glyph = GCheck; break;
-                    case DownloadState.Failed: c = Theme.Danger; glyph = GWarn; break;
-                    case DownloadState.Canceled: c = Theme.Muted; glyph = GCancel; break;
-                    case DownloadState.Downloading: c = Theme.Accent; glyph = GDownload; break;
-                    default: c = Theme.Warning; glyph = GPulse; break;
+                    TextRenderer.DrawText(g, txt, Theme.SmallBold, new Rectangle(rx, e.Bounds.Y, tw + S(2), e.Bounds.Height), txtCol,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    rx += tw + S(5);
                 }
-                TextRenderer.DrawText(g, glyph, Theme.Icons, new Rectangle(e.Bounds.X + S(10), e.Bounds.Y, S(18), e.Bounds.Height), c,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(g, d.StateText, Theme.UI, new Rectangle(e.Bounds.X + S(34), e.Bounds.Y, e.Bounds.Width - S(38), e.Bounds.Height), c,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                return true;
-            }
-            if (e.ColumnIndex == 1)
-            {
-                DarkListView.Pill(g, e.Bounds, d.Source, SourceColor(d.Source));
+                if (showX)
+                {
+                    int bsz = S(16);
+                    var br = new RectangleF(rx, e.Bounds.Y + (e.Bounds.Height - bsz) / 2f, bsz, bsz);
+                    using (var b = new SolidBrush(Color.FromArgb(d.State == DownloadState.Failed ? 36 : 30, xCol)))
+                    using (var p = new Pen(Color.FromArgb(d.State == DownloadState.Failed ? 120 : 100, xCol)))
+                    {
+                        g.FillEllipse(b, br);
+                        g.DrawEllipse(p, br);
+                    }
+                    float m = Theme.Sf(4.6f);
+                    using (var xp = new Pen(xCol, Theme.Sf(1.6f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        g.DrawLine(xp, br.Left + m, br.Top + m, br.Right - m, br.Bottom - m);
+                        g.DrawLine(xp, br.Right - m, br.Top + m, br.Left + m, br.Bottom - m);
+                    }
+                }
+                else if (showPulse)
+                {
+                    TextRenderer.DrawText(g, GPulse, Theme.Icons, new Rectangle(rx, e.Bounds.Y, S(16), e.Bounds.Height), pulseCol,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                }
                 return true;
             }
             return false;
+        }
+
+        Color? DownloadRowBack(DrawListViewSubItemEventArgs e)
+        {
+            if (!dlHasFolderGroups) return null;
+            FolderGroupVisual v;
+            if (!dlFolderGroups.TryGetValue(e.Item, out v)) return null;
+            float mix = v.GroupIndex % 2 == 0
+                ? (e.ItemIndex % 2 == 0 ? 0.085f : 0.06f)
+                : (e.ItemIndex % 2 == 0 ? 0.035f : 0.015f);
+            return Theme.Mix(Theme.Surface, v.GroupColor, mix);
+        }
+
+        void DrawDownloadGroupChrome(DrawListViewSubItemEventArgs e)
+        {
+            if (!dlHasFolderGroups) return;
+            FolderGroupVisual v;
+            if (!dlFolderGroups.TryGetValue(e.Item, out v)) return;
+            if (v.IsFirstInGroup && e.ItemIndex > 0)
+            {
+                Color lineCol = v.HasFolder ? Color.FromArgb(145, v.GroupColor) : Theme.Border;
+                using (var pen = new Pen(lineCol, 1f))
+                    e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Top, e.Bounds.Right, e.Bounds.Top);
+            }
+            if (e.ColumnIndex == 0 && !e.Item.Selected && v.HasFolder)
+            {
+                int topPad = v.IsFirstInGroup ? S(3) : 0;
+                int botPad = v.IsLastInGroup ? S(3) : 0;
+                int h = Math.Max(4, e.Bounds.Height - topPad - botPad);
+                using (var b = new SolidBrush(Color.FromArgb(205, v.GroupColor)))
+                    e.Graphics.FillRectangle(b, e.Bounds.X + 1, e.Bounds.Y + topPad, S(3), h);
+            }
         }
 
         void ShowDownloadLog()
@@ -1689,9 +2009,11 @@ namespace BookDownloader
         /// <summary>Un rând nou în lista din Descărcări (descărcare sau conversie), actualizat la fiecare schimbare.</summary>
         void AddDownloadRow(DownloadItem item)
         {
-            var lvi = new ListViewItem(new[] { item.Name, item.Source, "", "", item.StateText }) { Tag = item };
+            var lvi = MakeDownloadListViewItem(item);
+            sessionQueue.Insert(0, item);
             item.Tag = lvi;
             lvDownloads.Items.Insert(0, lvi);
+            RebuildDownloadFolderVisuals();
             lvDownloads.Visible = true;
             downloadsEmpty.Visible = false;
             item.Changed += d => BeginInvokeSafe(() => RefreshDownloadRow(d));
@@ -1702,10 +2024,17 @@ namespace BookDownloader
         {
             var lvi = d.Tag as ListViewItem;
             if (lvi == null || lvi.ListView == null) return;
-            lvi.SubItems[0].Text = d.FilePath != null ? Path.GetFileName(d.FilePath) : d.Name;
-            lvi.SubItems[2].Text = d.SizeText;
-            lvi.SubItems[3].Text = d.ProgressText;
-            lvi.SubItems[4].Text = d.StateText;
+            var fresh = MakeDownloadListViewItem(d);
+            for (int i = 0; i < Math.Min(lvi.SubItems.Count, fresh.SubItems.Count); i++)
+                lvi.SubItems[i].Text = fresh.SubItems[i].Text;
+            lvi.ToolTipText = fresh.ToolTipText;
+            if (dlTipItem == lvi)
+            {
+                bool isErr;
+                string nextTip = GetDownloadCellToolTip(lvi, dlTipCol, out isErr);
+                if (!string.Equals(nextTip, dlTipText, StringComparison.Ordinal) || isErr != dlTipIsError)
+                    HideDownloadCellTip();
+            }
             lvDownloads.Invalidate(lvi.Bounds);
             UpdateDownloadsBadge();
         }
@@ -1722,23 +2051,32 @@ namespace BookDownloader
 
         void OnDownloadFinished(DownloadItem d)
         {
-            RefreshDownloadRow(d);
             if (d.State == DownloadState.Done)
             {
+                RegisterFinishedDownload(d, false);
+                RebuildLibraryList();
                 SetStatus("Descărcat: " + Path.GetFileName(d.FilePath));
                 ShowToast(GCheck, Theme.Success, "Descărcare terminată", Path.GetFileName(d.FilePath) + "  ·  clic pentru a deschide", d.FilePath);
             }
-            else if (d.State == DownloadState.Failed)
+            else
             {
-                SetStatus("Descărcarea a eșuat: " + d.Name);
-                if (d.BrowserFallback != null && settings.OpenBrowserOnFailure) OpenUrl(d.BrowserFallback);
-                else if (d.BrowserFallback != null)
+                RefreshDownloadRow(d);
+                if (d.State == DownloadState.Failed)
                 {
-                    var r = MessageBox.Show(this,
-                        "Descărcarea automată a eșuat pentru:\n" + d.Name + "\n\nMotiv: " + d.Detail +
-                        "\n\nSite-ul poate fi suprasolicitat sau poate cere o verificare făcută de un om. Deschid pagina în browser ca să descarci manual?",
-                        "Descărcare eșuată", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                    if (r == DialogResult.Yes) OpenUrl(d.BrowserFallback);
+                    SetStatus("Descărcarea a eșuat: " + d.Name);
+                    if (d.BrowserFallback != null && settings.OpenBrowserOnFailure)
+                    {
+                        TrackFromDownloadItem(d, d.BrowserFallback);
+                        OpenUrl(d.BrowserFallback);
+                    }
+                    else if (d.BrowserFallback != null)
+                    {
+                        var r = MessageBox.Show(this,
+                            "Descărcarea automată a eșuat pentru:\n" + d.Name + "\n\nMotiv: " + d.Detail +
+                            "\n\nSite-ul poate fi suprasolicitat sau poate cere o verificare făcută de un om. Deschid pagina în browser ca să descarci manual?",
+                            "Descărcare eșuată", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        if (r == DialogResult.Yes) { TrackFromDownloadItem(d, d.BrowserFallback); OpenUrl(d.BrowserFallback); }
+                    }
                 }
             }
         }
@@ -1802,8 +2140,11 @@ namespace BookDownloader
 
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
             lvMirrors = new DarkListView { FillColumn = 4 };
-            foreach (var c in new object[] { "Serviciu", 160, "Domeniu", 190, "Stare (open-slum)", 150, "Test din aplicație", 210, "Folosit pentru", 200 })
-                if (c is string) lvMirrors.Columns.Add((string)c); else lvMirrors.Columns[lvMirrors.Columns.Count - 1].Width = S((int)c);
+            lvMirrors.AddColumn("Serviciu", 155, 110, 215, DarkListView.ColKind.Text, 155);
+            lvMirrors.AddColumn("Domeniu", 185, 120, 260, DarkListView.ColKind.Text, 185);
+            lvMirrors.AddColumn("Stare (open-slum)", 145, 115, 175, DarkListView.ColKind.Pill, 145);
+            lvMirrors.AddColumn("Test din aplicație", 195, 115, 280, DarkListView.ColKind.Text, 185);
+            lvMirrors.AddColumn("Folosit pentru", 200, 150, 640, DarkListView.ColKind.Text);
             lvMirrors.CustomCell = e =>
             {
                 if (e.ColumnIndex == 2 && e.SubItem.Text != "—") { DarkListView.Pill(e.Graphics, e.Bounds, e.SubItem.Text, StatusColor(e.SubItem.Text)); return true; }
@@ -1841,8 +2182,13 @@ namespace BookDownloader
             };
             Stack(provHead, provReset, provTitle);
             lvProviders = new DarkListView { FillColumn = 6 };
-            foreach (var c in new object[] { "Server", 220, "Viteză medie", 105, "Maximă", 95, "Reușite", 75, "Eșecuri", 75, "Scor", 90, "Ultima eroare", 200 })
-                if (c is string) lvProviders.Columns.Add((string)c); else lvProviders.Columns[lvProviders.Columns.Count - 1].Width = S((int)c);
+            lvProviders.AddColumn("Server", 210, 125, 280, DarkListView.ColKind.Text, 200);
+            lvProviders.AddColumn("Viteză medie", 105, 88, 135, DarkListView.ColKind.Text, 108);
+            lvProviders.AddColumn("Maximă", 92, 72, 120, DarkListView.ColKind.Text, 94);
+            lvProviders.AddColumn("Reușite", 74, 62, 90, DarkListView.ColKind.Text, 74);
+            lvProviders.AddColumn("Eșecuri", 72, 62, 90, DarkListView.ColKind.Text, 72);
+            lvProviders.AddColumn("Scor", 88, 68, 115, DarkListView.ColKind.Text, 88);
+            lvProviders.AddColumn("Ultima eroare", 200, 140, 640, DarkListView.ColKind.Text);
             lvProviders.CustomCell = e =>
             {
                 if (e.ColumnIndex != 1 || e.Item.Tag == null) return false;
@@ -2040,9 +2386,12 @@ namespace BookDownloader
             txtFolder.Text = settings.DownloadFolder;
             txtFolder.Box.Leave += (s, e) =>
             {
-                settings.DownloadFolder = txtFolder.Text.Trim().Length > 0 ? txtFolder.Text.Trim() : AppSettings.DefaultFolder();
+                string next = txtFolder.Text.Trim().Length > 0 ? txtFolder.Text.Trim() : AppSettings.DefaultFolder();
+                bool changed = !string.Equals(next, settings.DownloadFolder, StringComparison.OrdinalIgnoreCase);
+                settings.DownloadFolder = next;
                 txtFolder.Text = settings.DownloadFolder;
                 settings.Save();
+                if (changed) InitLibraryAndWatchers();
             };
             var bChoose = new NeonButton("Alege…", null, ButtonKind.Secondary) { Dock = DockStyle.Right, Height = S(38) };
             bChoose.Click += (s, e) => ChooseFolder();
@@ -2136,10 +2485,11 @@ namespace BookDownloader
             Stack(cAbout, tAbout, about, link);
 
             // pagina de setări e mai înaltă decât fereastra minimă: o fac derulabilă
+            var cLib = BuildLibrarySettingsCard();
             var scroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, AutoScroll = true };
-            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 112 + 14 + 236 + 14 + 214 + 14 + 150 + 14 + 290) };
+            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 440 + 14 + 112 + 14 + 236 + 14 + 214 + 14 + 150 + 14 + 290) };
             cAbout.Dock = DockStyle.Fill;
-            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), BuildApiKeysCard(), Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
+            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLib, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), BuildApiKeysCard(), Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
             scroll.Controls.Add(inner);
             Theme.DarkScrollbars(scroll);
             Stack(page, header, scroll);
@@ -2166,6 +2516,7 @@ namespace BookDownloader
             settings.DownloadFolder = path;
             txtFolder.Text = path;
             settings.Save();
+            InitLibraryAndWatchers();
         }
 
         // ================================================================ actualizări
@@ -2274,6 +2625,9 @@ namespace BookDownloader
                 e.Cancel = true;
                 return;
             }
+            libraryWatcher.Dispose();
+            browserWatch.Dispose();
+            if (dlCellTip != null) dlCellTip.Dispose();
             foreach (ListViewItem i in lvDownloads.Items) ((DownloadItem)i.Tag).Cts.Cancel();
             SaveWindowPlacement();
             settings.Save();
@@ -2314,6 +2668,11 @@ namespace BookDownloader
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
+            if (!e.Item.Enabled)
+            {
+                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, Theme.Muted, e.TextFormat);
+                return;
+            }
             e.TextColor = e.Item.Selected ? Theme.Accent : Theme.Text;
             base.OnRenderItemText(e);
         }

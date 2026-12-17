@@ -9,8 +9,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -28,15 +32,41 @@ import kotlin.coroutines.resume
 @SuppressLint("StaticFieldLeak")
 object PageRenderer {
     /** Câte pagini se încarcă deodată (pe Windows 5; pe telefon mai puține, pentru memorie). */
-    const val SLOTS = 3
+    const val SLOTS = 2
     private var app: Context? = null
     @Volatile private var failed = false
     private val gate = Semaphore(SLOTS)
     private val idle = ArrayDeque<WebView>()   // doar pe firul principal
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var cleanupJob: Job? = null
 
     val enabled get() = app != null && !failed
 
     fun init(ctx: Context) { app = ctx.applicationContext }
+
+    fun releaseIdle() {
+        scope.launch {
+            cleanupJob?.cancel()
+            cleanupJob = null
+            while (idle.isNotEmpty()) {
+                val w = idle.removeFirst()
+                runCatching { w.destroy() }
+            }
+        }
+    }
+
+    private fun scheduleIdleCleanup() {
+        cleanupJob?.cancel()
+        cleanupJob = scope.launch {
+            delay(25_000)
+            if (current.isEmpty()) {
+                while (idle.isNotEmpty()) {
+                    val w = idle.removeFirst()
+                    runCatching { w.destroy() }
+                }
+            }
+        }
+    }
 
     // starea paginii: readyState, lungimea HTML-ului, titlul și câți termeni căutați conține deja textul
     private const val INFO_JS = """(function(h){var d=document,b=d.body,t='';try{t=(b?b.innerText:'')||'';}catch(e){}
@@ -143,7 +173,10 @@ return document.documentElement.outerHTML;})()"""
             if (dead) runCatching { wv.destroy() }
             else {
                 runCatching { wv.stopLoading(); wv.loadUrl("about:blank") }
-                if (idle.size < SLOTS) idle.addLast(wv) else runCatching { wv.destroy() }
+                if (idle.size < SLOTS) {
+                    idle.addLast(wv)
+                    scheduleIdleCleanup()
+                } else runCatching { wv.destroy() }
             }
         }
         return result

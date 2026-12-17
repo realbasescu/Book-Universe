@@ -60,7 +60,9 @@ namespace BookDownloader
         public static readonly List<string> ZLib = new List<string> { "z-library.sk", "z-lib.sk", "1lib.sk", "z-lib.gl", "z-lib.gd", "go-to-library.sk", "library-access.sk" };
         public static readonly List<string> Welib = new List<string> { "welib.org" };
         public static readonly List<string> Motw = new List<string> { "library.memoryoftheworld.org" };
-        public static string WorkingAnna, WorkingRandombook, WorkingMotw;
+        // Oglinzi noi descoperite automat de pe open-slum.org la actualizare
+        public static readonly List<string> DynamicMirrors = new List<string>();
+        public static string WorkingAnna, WorkingRandombook, WorkingMotw, WorkingDynamic;
 
         /// <summary>Celelalte site-uri de pe care aplicația caută sau descarcă (nu sunt pe open-slum).</summary>
         public static readonly List<SourceSite> Others = new List<SourceSite>
@@ -110,6 +112,7 @@ namespace BookDownloader
             if (AnnaFiles.Contains(domain)) return "cărți: serverele de fișiere ale Anna's Archive (403 „Link expired” e normal)";
             if (Anna.Contains(domain) || Welib.Contains(domain)) return "cărți: căutare + linkuri după MD5, dacă nu cere verificare; altfel browser";
             if (ZLib.Contains(domain)) return "cărți: doar în browser (cere cont)";
+            if (DynamicMirrors.Contains(domain)) return "cărți: oglindă detectată automat (open-slum)";
             var o = Other(domain);
             if (o != null) return o.UsedFor;
             return LinkOnly;
@@ -178,6 +181,17 @@ namespace BookDownloader
         public static List<string> OrderedRandombook() { return Ordered(Randombook, WorkingRandombook); }
         public static List<string> OrderedZLib() { return Ordered(ZLib, null); }
         public static List<string> OrderedMotw() { return Ordered(Motw, WorkingMotw); }
+        public static List<string> OrderedDynamic() { return Ordered(DynamicMirrors, WorkingDynamic); }
+
+        static bool IsNonBookMetaHost(string domain)
+        {
+            string d = (domain ?? "").ToLowerInvariant();
+            if (d.Length == 0) return true;
+            if (d.StartsWith("software.") || d.StartsWith("blog.") || d.StartsWith("forum.") || d.StartsWith("status.") || d.StartsWith("docs.") || d.StartsWith("wiki."))
+                return true;
+            return d.Contains("github.com") || d.Contains("fmhy.net") || d.Contains("open-slum.org") || d.Contains("reddit.com") ||
+                   d == "t.me" || d.Contains("telegram.") || d.Contains("wikipedia.org");
+        }
 
         static void AddTo(List<string> list, string domain)
         {
@@ -209,10 +223,11 @@ namespace BookDownloader
             lock (sync)
             {
                 foreach (var m in found) status[m.Domain] = m.Status;
-                foreach (var m in found.Where(x => x.Service.IndexOf("Library Genesis", StringComparison.OrdinalIgnoreCase) >= 0))
+                foreach (var m in found.Where(x => x.Service.IndexOf("Library Genesis", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                   x.Service.IndexOf("LibGen", StringComparison.OrdinalIgnoreCase) >= 0))
                     if (!LibGen.Contains(m.Domain, StringComparer.OrdinalIgnoreCase)) LibGen.Add(m.Domain.ToLowerInvariant());
-                foreach (var m in found.Where(x => x.Service.IndexOf("Sci-Hub", StringComparison.OrdinalIgnoreCase) >= 0
-                                                   && x.Domain.StartsWith("sci-hub.", StringComparison.OrdinalIgnoreCase)))
+                foreach (var m in found.Where(x => x.Service.IndexOf("Sci-Hub", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                                   !x.Domain.StartsWith("software.", StringComparison.OrdinalIgnoreCase)))
                     if (!SciHub.Contains(m.Domain, StringComparer.OrdinalIgnoreCase)) SciHub.Add(m.Domain.ToLowerInvariant());
                 foreach (var m in found)
                 {
@@ -227,9 +242,17 @@ namespace BookDownloader
                     }
                     if (svc.Contains("anna") && !d.StartsWith("software.")) AddTo(Anna, d);
                     else if (svc.Contains("randombook")) AddTo(Randombook, d);
-                    else if (svc.Contains("z-library") || svc.Contains("zlibrary")) AddTo(ZLib, d);
+                    else if (svc.Contains("z-library") || svc.Contains("zlibrary") || svc.Contains("z-lib")) AddTo(ZLib, d);
                     else if (d.Contains("welib")) AddTo(Welib, d);
                     else if (d.Contains("memoryoftheworld")) AddTo(Motw, d);
+                    else if (!LibGen.Contains(d, StringComparer.OrdinalIgnoreCase) &&
+                             !SciHub.Contains(d, StringComparer.OrdinalIgnoreCase) &&
+                             !AnnaFiles.Contains(d, StringComparer.OrdinalIgnoreCase) &&
+                             Other(d) == null &&
+                             !IsNonBookMetaHost(d))
+                    {
+                        AddTo(DynamicMirrors, d);
+                    }
                 }
                 All = found;
                 LastUpdate = DateTime.Now;

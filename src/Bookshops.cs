@@ -360,39 +360,41 @@ namespace BookDownloader
         // ------------------------------------------------------------------ geocodare (Nominatim), pentru adresele din lista de magazine
 
         // adresele magazinelor implicite, geocodate cu Nominatim (OpenStreetMap), ca prima deschidere a hărții să nu aștepte
+        // coordonatele verificate pe Google Maps (decembrie 2026); au întâietate față de geocode-cache.txt
         static readonly string[] GeoSeed =
         {
             "str. mașina de pâine 49-51, bucurești|44.4551108|26.1262425",
             "str. doamnei 27-29, bucurești|44.4337613|26.1025694",
-            "bd. gheorghe magheru 18, bucurești|44.4432566|26.0988619",
-            "bd. gheorghe șincai 1-1a, bucurești|44.4160876|26.1118134",
-            "piața unirii 25, cluj-napoca|46.7710317|23.5891776",
-            "str. academiei 4-6, bucurești|44.4343231|26.0997690",
-            "str. zborului 5, iași|47.1596548|27.6282552",
-            "str. bariera vâlcii 259, craiova|44.3355743|23.8168921",
-            "mogoșești, jud. iași|47.0291667|27.4946943",
+            "bd. gheorghe magheru 18, bucurești|44.4430943|26.0988338",
+            "bd. gheorghe șincai 1-1a, bucurești|44.4147582|26.1048496",
+            "piața unirii 25, cluj-napoca|46.7708290|23.5893808",
+            "str. academiei 4-6, bucurești|44.4343204|26.0997418",
+            "str. zborului 5, iași|47.1599790|27.6290870",
+            "str. bariera vâlcii 259, craiova|44.3506294|23.8169478",
+            "mogoșești, jud. iași|47.0252514|27.5079336",
             "str. andrei șaguna, sibiu|45.7934452|24.1447113",
-            "str. alexandru lăpușneanu 11, iași|47.1676133|27.5785325",
-            "str. iacob negruzzi 37, bucurești|44.4504091|26.0751457",
+            "str. alexandru lăpușneanu 11, iași|47.1676394|27.5785076",
+            "str. iacob negruzzi 37, bucurești|44.4504995|26.0751685",
             "șos. mihai bravu 2, bucurești|44.4483678|26.1245842",
             "bd. iancu de hunedoara 64, bucurești|44.4527515|26.0983538",
             "piața victoriei 8, timișoara|45.7517793|21.2242825",
-            "piața unirii 2, iași|47.1675271|27.5803465",
-            "str. râpei 21, mogoșești, jud. iași|47.0291667|27.4946943|~",
+            "piața unirii 2, iași|47.1665950|27.5796242",
+            "str. râpei 21, mogoșești, jud. iași|47.0252514|27.5079336",
             "bd. timișoara 101, bucurești|44.423326|25.998853",
-            "str. ion minulescu 36, bucurești|44.4174912|26.1178374",
+            "str. bibescu vodă 19, bucurești|44.4253212|26.1025319",
+            "str. mureșenilor 14, brașov|45.6438332|25.5893664",
             "bd. regina elisabeta 16, bucurești|44.4352632|26.0993710",
             "str. doamnei 23, bucurești|44.4335046|26.1021653",
-            "bd. nicolae bălcescu 18, bucurești|44.4382729|26.1016269",
+            "bd. nicolae bălcescu 18, bucurești|44.4381363|26.1013558",
             "bd. carol i 40-42, bucurești|44.4368545|26.1106120",
-            "str. luigi cazzavillan 12, bucurești|44.4412864|26.0878058",
+            "str. luigi cazzavillan 12, bucurești|44.4412131|26.0878090",
             "str. alexandru lăpușneanu, iași|47.1677500|27.5783800|~",
             "pietonalul lăpușneanu, iași|47.1674800|27.5786800|~",
-            "bd. eroilor 18, cluj-napoca|46.7697647|23.5936702",
-            "iulius mall, cluj-napoca|46.7723690|23.6279750",
-            "vivo, str. avram iancu 492-500, florești|46.7504163|23.5337367",
-            "shopping city, timișoara|45.7246565|21.1986958",
-            "str. nicolae bălcescu 10, galați|45.4354224|28.0535409",
+            "bd. eroilor 18, cluj-napoca|46.7695785|23.5938946",
+            "iulius mall, cluj-napoca|46.7717863|23.6261591",
+            "vivo, str. avram iancu 492-500, florești|46.7500111|23.5339756",
+            "shopping city, timișoara|45.7257920|21.1986526",
+            "str. nicolae bălcescu 10, galați|45.4353556|28.0535982",
         };
 
         // ------------------------------------------------------------------ magazine verificate pe site-urile lor
@@ -461,8 +463,10 @@ namespace BookDownloader
             new ShopFact { Name = "Anticariatul Queen", Address = "Shopping City, Timișoara", Source = "https://www.facebook.com/anticariatqueentimisoara/" },
             new ShopFact { Name = "Anticariat Cronos", Address = "Str. Nicolae Bălcescu 10, Galați", Hours = "Mo-Fr 09:00-17:00", Phone = "0751 167 540",
                            Note = "Și antichități, tablouri.", Website = "https://anticariat-cronos.ro/", Source = "https://anticariat-cronos.ro/" },
-            new ShopFact { Store = "Librăria Sophia", Name = "Librăria Sophia", Kind = "librarie", Address = "Str. Ion Minulescu 36, București", Note = "Carte ortodoxă.",
+            new ShopFact { Store = "Librăria Sophia", Name = "Librăria Sophia", Kind = "librarie", Address = "Str. Bibescu Vodă 19, București", Note = "Carte ortodoxă.",
                            Website = "https://www.librariasophia.ro/", Source = "https://www.librariasophia.ro/" },
+            new ShopFact { Store = "Libris", Name = "Librăria Ștefan Octavian Iosif", Kind = "librarie", Address = "Str. Mureșenilor 14, Brașov",
+                           Note = "Librăria Libris din Brașov; la aceeași adresă e și sediul libris.ro.", Website = "https://www.libris.ro/", Source = "https://www.libris.ro/" },
             new ShopFact { Store = "Librăria Eminescu", Name = "Librăria Mihai Eminescu", Kind = "librarie", Address = "Bd. Regina Elisabeta 16, București", Hours = "Mo-Fr 10:30-18:00",
                            Website = "https://www.librariaeminescu.ro/", Source = "https://librariaeminescu.ro/contact/" },
         };
@@ -481,8 +485,9 @@ namespace BookDownloader
         {
             if (geoCache != null) return geoCache;
             var c = new Dictionary<string, double[]>();
-            var lines = new List<string>(GeoSeed);
+            var lines = new List<string>();
             try { if (File.Exists(GeoCachePath)) lines.AddRange(File.ReadAllLines(GeoCachePath, Encoding.UTF8)); } catch { }
+            lines.AddRange(GeoSeed);   // coordonatele verificate înlocuiesc geocodările mai vechi din cache
             foreach (var l in lines)
             {
                 var p = l.Split('|');
@@ -638,6 +643,69 @@ namespace BookDownloader
             return n.Length >= 3 && n != "all" && n != "rao" && n != "art" && n != "trei" ? n : "";
         }
 
+        /// <summary>Partea distinctivă a unui nume: fără „librăria”, „anticariat”, numere și semne („Librăria CLB nr. 87” → „clb”).</summary>
+        static string NameKey(string name)
+        {
+            string n = Generic.Replace(StoreSearch.Fold(name ?? ""), " ");
+            return string.Join(" ", n.Split(' ').Where(w => w.Length > 0 && w != "nr" && !w.All(char.IsDigit)));
+        }
+
+        /// <summary>
+        /// Numele unui loc începe cu numele magazinului (fără spații: „Printre Cărți” = „PrintreCarti”; „Cărturești Carusel” = „Cărturești”)
+        /// sau, pentru nume lungi, se termină cu el („Verso Cărturești”). Nu se potrivesc „Anticariat Ex-libris” sau „Sedcom Libris” cu Libris.
+        /// </summary>
+        static bool SameName(string placeName, string key)
+        {
+            string ck = (key ?? "").Replace(" ", "");
+            if (ck.Length < 3) return false;
+            foreach (var words in new[] { NameKey(placeName).Split(' '), Regex.Replace(StoreSearch.Fold(placeName ?? ""), @"[^\p{L}\p{N}]+", " ").Trim().Split(' ') })
+            {
+                string acc = "";
+                foreach (var w in words) { acc += w; if (acc == ck) return true; if (acc.Length >= ck.Length) break; }
+                if (ck.Length >= 8)
+                {
+                    acc = "";
+                    for (int i = words.Length - 1; i >= 0; i--) { acc = words[i] + acc; if (acc == ck) return true; if (acc.Length >= ck.Length) break; }
+                }
+            }
+            return false;
+        }
+
+        static bool SharesDistinctiveWord(string a, string b)
+        {
+            var wa = NameKey(a).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 4).ToList();
+            var wb = new HashSet<string>(NameKey(b).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 4));
+            return wa.Any(wb.Contains);
+        }
+
+        /// <summary>
+        /// Locuri din OpenStreetMap care dublează altele (verificate pe Google Maps): „Anticariat "Antic Exlibris"” stă de fapt
+        /// pe Anticariat Unu (Str. Academiei 4-6); Antic Exlibris e doar pe Str. Doamnei 23.
+        /// </summary>
+        static readonly HashSet<string> OsmDuplicates = new HashSet<string> { "node/1814904281" };
+
+        /// <summary>Același loc pus de două ori în OpenStreetMap (același nume, la mai puțin de 60 m): rămâne cel cu mai multe date.</summary>
+        static void RemoveOsmDuplicates(List<MapPlace> list)
+        {
+            list.RemoveAll(p => OsmDuplicates.Contains(p.OsmRef));
+            var drop = new HashSet<MapPlace>();
+            for (int i = 0; i < list.Count; i++)
+                for (int j = i + 1; j < list.Count; j++)
+                {
+                    var a = list[i]; var b = list[j];
+                    if (drop.Contains(a) || drop.Contains(b) || a.Source != "osm" || b.Source != "osm" || a.Unnamed || b.Unnamed) continue;
+                    string ka = NameKey(a.Name);
+                    if (ka.Length < 3 || ka.Replace(" ", "") != NameKey(b.Name).Replace(" ", "") || Km(a.Lat, a.Lon, b.Lat, b.Lon) > 0.15) continue;
+                    drop.Add(Richness(a) >= Richness(b) ? b : a);
+                }
+            list.RemoveAll(drop.Contains);
+        }
+
+        static int Richness(MapPlace p)
+        {
+            return new[] { p.Street, p.Website, p.Phone, p.Hours, p.Email, p.Facebook }.Count(x => !string.IsNullOrEmpty(x));
+        }
+
         static bool WordIn(string text, string word)
         {
             return word.Length > 0 && Regex.IsMatch(" " + text + " ", @"[^\p{L}\p{N}]" + Regex.Escape(word) + @"[^\p{L}\p{N}]");
@@ -655,6 +723,7 @@ namespace BookDownloader
         public static List<MapPlace> Merge(List<MapPlace> osm, List<Store> catalog, List<MapPlace> user, List<string> toGeocode)
         {
             var list = new List<MapPlace>(osm);
+            RemoveOsmDuplicates(list);
             var local = (catalog ?? new List<Store>()).Where(s => s.Enabled && s.Kind != "browser" && (s.Category == StoreCatalog.AntRo || s.Category == StoreCatalog.LibRo)).ToList();
 
             // lanțurile de librării (Cărturești, Humanitas, Diverta…): site-ul din listă, unde OpenStreetMap nu are unul
@@ -665,7 +734,7 @@ namespace BookDownloader
                 var cities = s.Cities.Select(StoreSearch.Fold).ToList();
                 foreach (var p in list)
                 {
-                    if (p.StoreName.Length > 0 || !WordIn(StoreSearch.Fold(p.Name), key)) continue;
+                    if (p.StoreName.Length > 0 || !SameName(p.Name, key)) continue;
                     if (cities.Count > 0 && !cities.Contains(StoreSearch.Fold(p.City))) continue;
                     p.StoreName = s.Name;
                     if (p.Website.Length == 0) p.Website = SiteOf(s);
@@ -680,9 +749,13 @@ namespace BookDownloader
                 var c = Cached(f.Address);
                 if (c == null) { if (toGeocode != null && !toGeocode.Contains(f.Address)) toGeocode.Add(f.Address); continue; }
                 string fkey = Regex.Replace(Generic.Replace(StoreSearch.Fold(f.Store.Length > 0 ? f.Store : f.Name), " "), @"\s+", " ").Trim();
-                var same = list.Where(p => p.Source == "osm" && Km(p.Lat, p.Lon, c[0], c[1]) < 0.15)
+                var same = list.Where(p => p.Source == "osm" && Km(p.Lat, p.Lon, c[0], c[1]) < 0.2)
                                .OrderBy(p => Km(p.Lat, p.Lon, c[0], c[1]))
-                               .FirstOrDefault(p => fkey.Length > 0 && (WordIn(StoreSearch.Fold(p.Name), fkey) || WordIn(StoreSearch.Fold(p.Name), StoreSearch.Fold(f.Name))));
+                               .FirstOrDefault(p => SameName(p.Name, fkey) || SameName(p.Name, NameKey(f.Name)));
+                if (same == null)
+                    same = list.Where(p => p.Source == "osm" && Km(p.Lat, p.Lon, c[0], c[1]) < 0.03)
+                               .OrderBy(p => Km(p.Lat, p.Lon, c[0], c[1]))
+                               .FirstOrDefault(p => p.Unnamed || SharesDistinctiveWord(p.Name, f.Name));
                 if (same == null)
                 {
                     same = new MapPlace { Id = "s" + (++n), Name = f.Name, Lat = c[0], Lon = c[1], Approx = c[2] > 0, Source = "site" };
@@ -712,7 +785,7 @@ namespace BookDownloader
                     var near = list.Where(p => p.Source != "user" && Km(p.Lat, p.Lon, c[0], c[1]) < 0.15)
                                    .OrderBy(p => Km(p.Lat, p.Lon, c[0], c[1])).ToList();
                     string key = StoreKey(s);
-                    var same = near.FirstOrDefault(p => p.StoreName == s.Name || (key.Length > 0 && WordIn(StoreSearch.Fold(p.Name), key)));
+                    var same = near.FirstOrDefault(p => p.StoreName == s.Name || SameName(p.Name, key));
                     if (same != null)
                     {
                         same.StoreName = s.Name;
@@ -721,6 +794,8 @@ namespace BookDownloader
                         if (same.Street.Length == 0) same.Street = StreetOf(addr);
                         continue;
                     }
+                    // aceeași adresă ca un magazin deja pus (ex. „Cumpăr și vând cărți” e site-ul Anticariatului Unu): fără al doilea semn în același punct
+                    if (near.Any(p => p.Source != "osm" && Km(p.Lat, p.Lon, c[0], c[1]) < 0.025)) continue;
                     list.Add(new MapPlace
                     {
                         Id = "c" + (++n), Name = s.Name, Kind = s.Category == StoreCatalog.AntRo ? "anticariat" : "librarie",

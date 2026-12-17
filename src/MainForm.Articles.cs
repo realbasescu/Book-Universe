@@ -175,8 +175,20 @@ namespace BookDownloader
                 Text = "Dublu clic pe un articol îl descarcă: întâi PDF-ul liber, apoi prin DOI (Sci-Hub). Clic dreapta pentru mai multe opțiuni." };
             infoBar.Controls.Add(lblArtInfo);
             lvArticles = new DarkListView { FillColumn = 0 };
-            foreach (var c in new object[] { "Titlu", 360, "Autori", 190, "An", 56, "Revistă", 180, "Citări", 64, "Acces", 120, "Sursă", 96 })
-                if (c is string) lvArticles.Columns.Add((string)c); else lvArticles.Columns[lvArticles.Columns.Count - 1].Width = S((int)c);
+            lvArticles.AddColumn("Titlu", 340, 185, 780, DarkListView.ColKind.Text);
+            lvArticles.AddColumn("Autori", 170, 95, 240, DarkListView.ColKind.Text, 145);
+            lvArticles.AddColumn("An", 52, 46, 64, DarkListView.ColKind.Text, 54);
+            lvArticles.AddColumn("Revistă", 160, 95, 230, DarkListView.ColKind.Text, 140);
+            lvArticles.AddColumn("Citări", 64, 56, 84, DarkListView.ColKind.Text, 66);
+            lvArticles.AddColumn("Acces", 120, 92, 175, DarkListView.ColKind.Pill, 126);
+            lvArticles.AddColumn("Sursă", 102, 82, 180, DarkListView.ColKind.Pill, 112);
+            lvArticles.MeasureCellText = (it, col) =>
+            {
+                var a = it.Tag as Article;
+                if (a != null && col == 5) return ArticleAccess(a);
+                if (a != null && col == 6) return a.Source == "Web" ? Http.HostOf(a.OaUrl ?? a.PageUrl ?? "") : a.Source;
+                return col < it.SubItems.Count ? it.SubItems[col].Text : "";
+            };
             lvArticles.CustomCell = e =>
             {
                 var a = e.Item.Tag as Article;
@@ -191,7 +203,7 @@ namespace BookDownloader
             lvArticles.ColumnClick += (s, e) => SortArticles(e.Column);
             lvArticles.ContextMenuStrip = DarkMenu(
                 new object[] { "Descarcă PDF", (Action)DownloadSelectedArticles },
-                new object[] { "Deschide pagina articolului", (Action)(() => { foreach (var a in SelectedArticles().Take(5)) OpenUrl(a.PageUrl ?? a.OaUrl); }) },
+                new object[] { "Deschide pagina articolului", (Action)(() => { foreach (var a in SelectedArticles().Take(5)) { string u = a.PageUrl ?? a.OaUrl; if (u != null) { BrowserWatch.TrackArticle(a, u); OpenUrl(u); } } }) },
                 new object[] { "Copiază DOI-ul", (Action)(() => { var d = string.Join(Environment.NewLine, SelectedArticles().Where(a => a.Doi.Length > 0).Select(a => a.Doi)); if (d.Length > 0) Clipboard.SetText(d); }) },
                 new object[] { "Copiază referința", (Action)CopyArticleReference },
                 null,
@@ -252,7 +264,7 @@ namespace BookDownloader
             adDownload = new NeonButton("Descarcă PDF", GDownload, ButtonKind.Primary) { Dock = DockStyle.Top, Height = S(42) };
             adDownload.Click += (s, e) => DownloadSelectedArticles();
             adOpen = new NeonButton("Deschide pagina articolului", GOpen, ButtonKind.Secondary) { Dock = DockStyle.Top };
-            adOpen.Click += (s, e) => { foreach (var a in SelectedArticles().Take(5)) OpenUrl(a.PageUrl ?? a.OaUrl); };
+            adOpen.Click += (s, e) => { foreach (var a in SelectedArticles().Take(5)) { string u = a.PageUrl ?? a.OaUrl; if (u != null) { BrowserWatch.TrackArticle(a, u); OpenUrl(u); } } };
             // „Copiază DOI-ul” și „Copiază referința” rămân în meniul clic-dreapta; aici, doar acțiunile principale
             var buttons = new Panel { Dock = DockStyle.Bottom, Height = S(10 + 42 + 8 + 36), BackColor = Theme.Surface, Padding = new Padding(0, S(10), 0, 0) };
             Stack(buttons, adDownload, Gap(DockStyle.Top, 8), adOpen);
@@ -482,6 +494,7 @@ namespace BookDownloader
             var cts = new CancellationTokenSource();
             artCts = cts;
             var ct = cts.Token;
+            if (lvArticles != null) lvArticles.ResetUserWidths();
             int field = cmbArtField.SelectedIndex;   // 0 temă, 1 titlu, 2 autor
             if (artJob != null) EndJob(artJob);
             artJob = BeginJob("Caut articole: „" + q + "”", navArticles, btnArtSearch);
@@ -659,7 +672,8 @@ namespace BookDownloader
         void RefreshArticleRows()
         {
             foreach (ListViewItem it in lvArticles.Items) { var a = it.Tag as Article; if (a != null) it.SubItems[5].Text = ArticleAccess(a); }
-            lvArticles.Invalidate();
+            if (lvArticles.Visible) lvArticles.FitColumn();
+            else lvArticles.Invalidate();
         }
 
         void RefreshArticleRow(Article a)
@@ -692,7 +706,7 @@ namespace BookDownloader
                 var a = a0;
                 if (string.IsNullOrEmpty(a.OaUrl) && a.Doi.Length == 0)
                 {
-                    if (sel.Count == 1 && a.PageUrl != null) OpenUrl(a.PageUrl);
+                    if (sel.Count == 1 && a.PageUrl != null) { BrowserWatch.TrackArticle(a, a.PageUrl); OpenUrl(a.PageUrl); }
                     continue;
                 }
                 var item = new DownloadItem
@@ -703,6 +717,19 @@ namespace BookDownloader
                     ExpectPdf = true,
                     StrictBook = true,     // link liber de pe un site oarecare: doar PDF, scanat antivirus
                     BrowserFallback = a.PageUrl ?? a.OaUrl,
+                    Meta = new LibraryEntry
+                    {
+                        IsArticle = true,
+                        Title = a.Title ?? "",
+                        Authors = (a.Authors ?? new List<string>()).ToList(),
+                        Year = a.Year,
+                        Venue = a.Venue ?? "",
+                        Language = a.Language ?? "",
+                        Doi = a.Doi ?? "",
+                        Origin = "app",
+                        Source = a.Source == "Web" ? "Web" : !string.IsNullOrEmpty(a.OaUrl) ? a.Source : "Sci-Hub",
+                        BrowserUrl = a.PageUrl ?? a.OaUrl ?? "",
+                    },
                 };
                 item.GetCandidates = async (it, ct) =>
                 {
@@ -817,6 +844,7 @@ namespace BookDownloader
             artJob = BeginJob("Căutare avansată de articol: „" + req.Title + "”", navArticles, btnArtSearch);
             btnArtSearch.Text = "Oprește";
             btnArtSearch.Enabled = true;
+            if (lvArticles != null) lvArticles.ResetUserWidths();
             artResults = new List<Article>();
             ShowArticles();
             artEmpty.Text = "Caut în indexurile academice, apoi pe internet…\nPDF-urile verificate apar aici pe măsură ce sunt găsite.";

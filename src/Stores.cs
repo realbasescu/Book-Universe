@@ -155,7 +155,7 @@ namespace BookDownloader
         /// <summary>Categoriile cu magazine fizice din România, pentru care contează orașul.</summary>
         public static readonly string[] LocalCategories = { AntRo, LibRo, EdRo };
 
-        const int CatalogVersion = 7;
+        const int CatalogVersion = 9;
         // bibliotecile digitale s-au mutat în pagina Cărți (versiunea 2 a listei); versiunea 3: orașele și adresele anticariatelor;
         // versiunea 5: scoase Bookhub (blog cultural, nu librărie) și căutarea Google (o face butonul „Caută pe Google”);
         // versiunea 6: adresele de căutare noi (Libris, CLB, Cartepedia, Librex, Polirom, Humanitas, Vremea, Maremagnum, B&N), Decitre s-a închis
@@ -180,12 +180,10 @@ namespace BookDownloader
             AntRo + "|Anticariat Doamnei|https://www.anticariat-doamnei.com/||București|Bd. Timișoara 101, București (Târgul Valea Cascadelor)",
             AntRo + "|Cartea de citit|https://www.carteadecitit.ro/?s={q}&post_type=product|",
             AntRo + "|Cumpăr și vând cărți|https://cumparvandcarti.ro/?s={q}&post_type=product||București|Str. Academiei 4-6, București (la Anticariat Unu)",
-            AntRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
-            AntRo + "|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
             AntRo + "|OLX — cărți|https://www.olx.ro/oferte/q-{q-}/|",
             AntRo + "|Okazii|https://www.okazii.ro/cautare/{q+}.html|",
             // ---- librării, România
-            LibRo + "|Libris|https://www.libris.ro/search?iv.q={q}|",
+            LibRo + "|Libris|https://www.libris.ro/search?iv.q={q}||Brașov|Str. Mureșenilor 14, Brașov",
             LibRo + "|Cărturești|https://carturesti.ro/product/search/{q}|",
             LibRo + "|Elefant|https://www.elefant.ro/search?SearchTerm={q}|",
             LibRo + "|eMAG (cărți)|https://www.emag.ro/search/{q}|",
@@ -196,7 +194,9 @@ namespace BookDownloader
             LibRo + "|Libristo|https://www.libristo.ro/ro/cautare?t={q}|",
             LibRo + "|Cartepedia|https://www.cartepedia.ro/f/search/{q}|",
             LibRo + "|Librăria Delfin|https://www.librariadelfin.ro/cauta?q={q}|",
-            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Ion Minulescu 36, București",
+            LibRo + "|LibrăriaOnline.ro|https://www.librariaonline.ro/advanced_search_result.html?keywords={q}||București|Str. Iacob Negruzzi 37, București",
+            LibRo + "|Librarie.net|https://www.librarie.net/cautare-rezultate.php?t={q}|",
+            LibRo + "|Librăria Sophia|https://www.librariasophia.ro/?filters.q={q}||București|Str. Bibescu Vodă 19, București",
             LibRo + "|BookNation|https://www.booknation.ro/cauta?q={q}|",
             LibRo + "|CLB|https://www.clb.ro/toate-produsele?fts_fts={q}&ord=200|",
             LibRo + "|Diverta|https://diverta.ro/?q={q}&dispatch=search.results&match=all&pname=Y&pkeywords=Y&search_performed=Y|",
@@ -301,7 +301,8 @@ namespace BookDownloader
             // adresa scrisă de utilizator rămâne; dacă e doar o parte din adresele implicite (o listă mai veche), se ia cea nouă
             var mine = old.Addresses.Select(StoreSearch.Fold).ToList();
             var defaults = d.Addresses.Select(StoreSearch.Fold).ToList();
-            if (mine.Count == 0 || (d.Address.Length > 0 && mine.All(defaults.Contains))) old.Address = d.Address;
+            if (mine.Count == 0 || (d.Address.Length > 0 && (mine.All(defaults.Contains) || (mine.Count == 1 && mine[0] == "str. ion minulescu 36, bucuresti"))))
+                old.Address = d.Address;
         }
 
         /// <summary>Citește lista; la prima pornire (sau după o versiune nouă a aplicației) adaugă magazinele implicite.</summary>
@@ -327,6 +328,7 @@ namespace BookDownloader
                         else { old.SearchUrl = d.SearchUrl; old.Kind = d.Kind; old.Category = d.Category; MergeLocation(old, d); }
                     }
                     list.RemoveAll(x => Removed.Contains(x.Name, StringComparer.OrdinalIgnoreCase));
+                    list = SortByCategory(list);
                     Write(list);
                 }
                 return list.Count > 0 ? list : defaults;
@@ -334,11 +336,26 @@ namespace BookDownloader
             catch { return defaults; }
         }
 
+        static List<Store> SortByCategory(List<Store> list)
+        {
+            return list.Select((s, i) => new { Store = s, Index = i })
+                       .OrderBy(x =>
+                       {
+                           int idx = Array.IndexOf(Categories, x.Store.Category);
+                           return idx >= 0 ? idx : 999;
+                       })
+                       .ThenBy(x => x.Store.Category ?? "", StringComparer.OrdinalIgnoreCase)
+                       .ThenBy(x => x.Index)
+                       .Select(x => x.Store)
+                       .ToList();
+        }
+
         public static void Write(List<Store> list)
         {
             try
             {
                 Directory.CreateDirectory(AppSettings.Dir);
+                list = SortByCategory(list);
                 var sb = new StringBuilder();
                 sb.AppendLine("# catalog-version: " + CatalogVersion);
                 sb.AppendLine("# Magazinele în care Book Downloader verifică disponibilitatea unei cărți.");

@@ -1,5 +1,6 @@
 package io.github.realbasescu.bookdownloader.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.realbasescu.bookdownloader.Article
 import io.github.realbasescu.bookdownloader.ArticleSearch
+import io.github.realbasescu.bookdownloader.BrowserTrack
 import io.github.realbasescu.bookdownloader.Files
 import io.github.realbasescu.bookdownloader.Fmt
 import io.github.realbasescu.bookdownloader.Http
@@ -75,7 +78,12 @@ fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
     var detail by remember { mutableStateOf<Article?>(null) }
     var showSources by remember { mutableStateOf(false) }
     var showLangs by remember { mutableStateOf(false) }
+    val modeHistory = remember { mutableStateListOf<Int>() }
     Settings.version.collectAsState().value
+
+    BackHandler(enabled = modeHistory.isNotEmpty()) {
+        vm.articleMode = modeHistory.removeAt(modeHistory.lastIndex)
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxSize()) {
@@ -85,7 +93,17 @@ fun ArticlesScreen(vm: AppViewModel, perms: DownloadPermissions) {
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 listOf("După DOI", "Căutare").forEachIndexed { i, label ->
-                    SegmentedButton(selected = vm.articleMode == i, onClick = { vm.articleMode = i }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
+                    SegmentedButton(
+                        selected = vm.articleMode == i,
+                        onClick = {
+                            if (i != vm.articleMode) {
+                                if (modeHistory.lastOrNull() != vm.articleMode) modeHistory.add(vm.articleMode)
+                                if (modeHistory.size > 10) modeHistory.removeAt(0)
+                                vm.articleMode = i
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label) }
                 }
             }
             if (vm.articleMode == 0) DoiPane(vm, perms) else {
@@ -217,7 +235,11 @@ private fun ArticleSheet(a: Article, onDismiss: () -> Unit, onDownload: () -> Un
                         (a.year?.let { "($it). " } ?: "") + a.title + ". " + (if (a.venue.isNotEmpty()) a.venue + ". " else "") +
                         (if (a.doi.isNotEmpty()) "https://doi.org/" + a.doi else a.pageUrl ?: ""))
                 }, modifier = Modifier.weight(1f)) { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Referința") }
-                OutlinedButton(onClick = { Files.openUrl(ctx, a.pageUrl ?: a.oaUrl) }, enabled = (a.pageUrl ?: a.oaUrl) != null, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = {
+                    val u = a.pageUrl ?: a.oaUrl
+                    BrowserTrack.trackArticle(a, u)
+                    Files.openUrl(ctx, u)
+                }, enabled = (a.pageUrl ?: a.oaUrl) != null, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.OpenInBrowser, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Pagina")
                 }
             }

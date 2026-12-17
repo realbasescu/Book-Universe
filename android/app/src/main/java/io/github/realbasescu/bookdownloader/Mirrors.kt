@@ -23,12 +23,14 @@ object Mirrors {
     val zlib = mutableListOf("z-library.sk", "z-lib.sk", "1lib.sk", "z-lib.gl", "z-lib.gd")
     val welib = mutableListOf("welib.org")
     val motw = mutableListOf("library.memoryoftheworld.org")
+    val dynamicMirrors = mutableListOf<String>()
 
     @Volatile var workingLibGen: String? = null
     @Volatile var workingSciHub: String? = null
     @Volatile var workingAnna: String? = null
     @Volatile var workingRandombook: String? = null
     @Volatile var workingMotw: String? = null
+    @Volatile var workingDynamic: String? = null
 
     private val status = HashMap<String, String>()
     private val probed = HashMap<String, Int>()   // 0 merge, 1 lent/verificare, 4 nu merge
@@ -56,6 +58,7 @@ object Mirrors {
     fun orderedRandombook() = ordered(randombook, workingRandombook)
     fun orderedZLib() = ordered(zlib, null)
     fun orderedMotw() = ordered(motw, workingMotw)
+    fun orderedDynamic() = ordered(dynamicMirrors, workingDynamic)
 
     fun statusOf(domain: String): String = synchronized(lock) { status[domain] ?: "—" }
 
@@ -67,7 +70,14 @@ object Mirrors {
         domain in annaFiles -> "cărți: serverele de fișiere Anna's Archive"
         domain in anna || domain in welib -> "cărți: căutare + linkuri, dacă nu cere verificare"
         domain in zlib -> "cărți: doar în browser (cere cont)"
+        domain in dynamicMirrors -> "cărți: oglindă detectată automat (open-slum)"
         else -> "doar link (browser)"
+    }
+
+    private fun isNonBookMetaHost(domain: String): Boolean {
+        val d = domain.lowercase()
+        if (d.startsWith("software.") || d.startsWith("blog.") || d.startsWith("forum.") || d.startsWith("status.") || d.startsWith("docs.") || d.startsWith("wiki.")) return true
+        return "github.com" in d || "fmhy.net" in d || "open-slum.org" in d || "reddit.com" in d || d == "t.me" || "telegram." in d || "wikipedia.org" in d
     }
 
     private fun addTo(list: MutableList<String>, d: String) { if (list.none { it.equals(d, true) }) list.add(d.lowercase()) }
@@ -83,8 +93,8 @@ object Mirrors {
             for (m in found) {
                 val svc = m.service.lowercase()
                 val d = m.domain
-                if (svc.contains("library genesis")) addTo(libGen, d)
-                if (svc.contains("sci-hub") && d.startsWith("sci-hub.")) addTo(sciHub, d)
+                if (svc.contains("library genesis") || svc.contains("libgen")) addTo(libGen, d)
+                if (svc.contains("sci-hub") && !d.startsWith("software.", true)) addTo(sciHub, d)
                 if (m.section.contains("download", true)) {
                     anna.removeAll { it.equals(d, true) }
                     if (svc.contains("anna")) addTo(annaFiles, d)
@@ -94,9 +104,10 @@ object Mirrors {
                 when {
                     svc.contains("anna") && !d.startsWith("software.") -> addTo(anna, d)
                     svc.contains("randombook") -> addTo(randombook, d)
-                    svc.contains("z-library") || svc.contains("zlibrary") -> addTo(zlib, d)
+                    svc.contains("z-library") || svc.contains("zlibrary") || svc.contains("z-lib") -> addTo(zlib, d)
                     d.contains("welib") -> addTo(welib, d)
                     d.contains("memoryoftheworld") -> addTo(motw, d)
+                    d !in libGen && d !in sciHub && d !in annaFiles && !isNonBookMetaHost(d) -> addTo(dynamicMirrors, d)
                 }
             }
         }

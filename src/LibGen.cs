@@ -33,6 +33,8 @@ namespace BookDownloader
         public int Rank;                          // ordinea relevanței la sursă
         public List<Book> Variants;               // aceeași carte din mai multe surse (Relevance.Group): toate variantele, cea afișată prima
         public int Pages = -1;                    // numărul de pagini, când se știe (PDF verificat, catalog)
+        public string WorkId = "";                // identificatorul operei (de ex. /works/OL...W din Open Library)
+        public List<string> Isbns = new List<string>();
 
         public string AuthorsText { get { return string.Join(", ", Authors); } }
 

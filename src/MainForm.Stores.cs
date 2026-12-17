@@ -20,6 +20,14 @@ namespace BookDownloader
         const string OnlineKey = "\u0001online";
         Dictionary<string, List<MapPlace>> storeMapCache;   // magazinul din listă → locurile lui de pe Hartă
         Dictionary<Store, List<string>> storeCityCache;     // magazinul → orașele lui (lista + Harta)
+        readonly HashSet<string> ctrlSelectedStores = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool storeCtrlDragging, storeDragTargetSelect;
+        int storeLastDragIdx = -1;
+        NeonButton btnStoresOnMap, btnClearStoreSel;
+        CtrlDragHintPanel storesHintBanner;
+        Panel storesHintGap;
+        ContextMenuStrip storesMenu;
+        ToolStripMenuItem miStoreOpenOffer, miStoreOpenSearch, miStoreShowHits, miStoreShowMap, miStoreToggleSel, miStoreSetCity, miStoreOpenAvail, miStoreOpenBlocked, miStoreCopyExcel;
         Label lblStoreModeHint;
         DarkListView lvStores;
         Label lblStoresSummary, storesEmpty;
@@ -152,21 +160,73 @@ namespace BookDownloader
             tools.Controls.AddRange(new Control[] { bGoogle, bBlocked, bEdit, bReload });
 
             var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(S(2), S(10), S(2), S(10)) };
-            var resBar = new Panel { Dock = DockStyle.Top, Height = S(34), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
+            var resBar = new Panel { Dock = DockStyle.Top, Height = S(40), BackColor = Theme.Surface, Padding = new Padding(S(14), 0, S(14), S(6)) };
             lblStoresSummary = new Label { Dock = DockStyle.Fill, Font = Theme.UIBold, ForeColor = Theme.TextSoft, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, BackColor = Theme.Surface, AutoEllipsis = true };
-            var bOnMap = new NeonButton("Vezi pe hartă", GMap, ButtonKind.Ghost) { Dock = DockStyle.Right, Margin = new Padding(0) };
-            bOnMap.Click += (s, e) => ShowStoresOnMap();
-            new ToolTip().SetToolTip(bOnMap, "Arată pe hartă, cu verde, librăriile și anticariatele în care s-a găsit cartea (cu rândul selectat: doar acel magazin).");
-            resBar.Height = S(40);
+            btnClearStoreSel = new NeonButton("Deselectează", GCancel, ButtonKind.Ghost) { Dock = DockStyle.Right, Margin = new Padding(0, 0, S(6), 0), Visible = false };
+            btnClearStoreSel.Click += (s, e) => ClearCtrlSelectedStores();
+            btnStoresOnMap = new NeonButton("Vezi pe hartă", GMap, ButtonKind.Ghost) { Dock = DockStyle.Right, Margin = new Padding(0) };
+            btnStoresOnMap.Click += (s, e) => ShowStoresOnMap();
+            var mapTip = new ToolTip();
+            mapTip.SetToolTip(btnStoresOnMap, "Arată pe hartă magazinele cu cartea. Ține Ctrl + Click (și trage peste rânduri) pentru a selecta anumite magazine cu nume și preț pe hartă.");
             resBar.Controls.Add(lblStoresSummary);
-            resBar.Controls.Add(bOnMap);
+            resBar.Controls.Add(btnClearStoreSel);
+            resBar.Controls.Add(btnStoresOnMap);
             lvStores = new DarkListView { FillColumn = 5 };
-            foreach (var c in new object[] { "Magazin", 170, "Oraș", 110, "Categorie", 140, "Stare", 150, "Ediție", 100, "Rezultat", 280, "Preț", 100, "Potriviri", 76 })
-                if (c is string) lvStores.Columns.Add((string)c); else lvStores.Columns[lvStores.Columns.Count - 1].Width = S((int)c);
+            lvStores.AddColumn("Magazin", 175, 115, 225, DarkListView.ColKind.CheckboxText, 165);
+            lvStores.AddColumn("Oraș", 98, 68, 145, DarkListView.ColKind.Text, 96);
+            lvStores.AddColumn("Categorie", 125, 82, 160, DarkListView.ColKind.Text, 115);
+            lvStores.AddColumn("Stare", 145, 105, 185, DarkListView.ColKind.Pill, 145);
+            lvStores.AddColumn("Ediție", 96, 68, 128, DarkListView.ColKind.Pill, 96);
+            lvStores.AddColumn("Rezultat", 280, 155, 740, DarkListView.ColKind.Text);
+            lvStores.AddColumn("Preț", 92, 68, 125, DarkListView.ColKind.Text, 90);
+            lvStores.AddColumn("Potriviri", 74, 62, 88, DarkListView.ColKind.Text, 74);
+            lvStores.MeasureCellText = (it, col) =>
+            {
+                var r = RowResult(it);
+                if (r != null && col == 3) { Color unused; return StoreStatusText(r, out unused); }
+                return col < it.SubItems.Count ? it.SubItems[col].Text : "";
+            };
+            lvStores.CustomRowBack = e =>
+            {
+                var r = RowResult(e.Item);
+                if (r != null && ctrlSelectedStores.Contains(r.Store.Name))
+                    return Theme.Mix(Theme.Surface, Theme.Accent, 0.14f);
+                return null;
+            };
             lvStores.CustomCell = e =>
             {
                 var r = RowResult(e.Item);
                 if (r == null) return false;
+                if (e.ColumnIndex == 0)
+                {
+                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    bool isChecked = ctrlSelectedStores.Contains(r.Store.Name);
+                    bool canCheck = CanCheckStore(r);
+                    var cb = new Rectangle(e.Bounds.X + S(8), e.Bounds.Y + (e.Bounds.Height - S(14)) / 2, S(14), S(14));
+                    using (var p = Theme.Round(cb, S(3)))
+                    using (var fill = new SolidBrush(isChecked ? Theme.Accent : canCheck ? Theme.Surface2 : Color.FromArgb(45, Theme.Surface2)))
+                    using (var pen = new Pen(isChecked ? Theme.Accent : canCheck ? Theme.Muted : Color.FromArgb(80, Theme.Border), 1.2f))
+                    {
+                        e.Graphics.FillPath(fill, p);
+                        e.Graphics.DrawPath(pen, p);
+                    }
+                    if (isChecked)
+                    {
+                        using (var pen = new Pen(Theme.OnAccent, 2f))
+                            e.Graphics.DrawLines(pen, new[]
+                            {
+                                new Point(cb.X + S(3), cb.Y + cb.Height / 2),
+                                new Point(cb.X + cb.Width / 2 - 1, cb.Bottom - S(3)),
+                                new Point(cb.Right - S(3), cb.Y + S(3))
+                            });
+                    }
+                    Color fg = e.Item.ForeColor;
+                    if (fg == lvStores.ForeColor || fg.IsEmpty || fg == SystemColors.WindowText) fg = Theme.Text;
+                    var tr = new Rectangle(cb.Right + S(8), e.Bounds.Y, Math.Max(10, e.Bounds.Right - cb.Right - S(10)), e.Bounds.Height);
+                    TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Theme.UIBold, tr, fg,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    return true;
+                }
                 if (e.ColumnIndex == 3)
                 {
                     Color col;
@@ -183,19 +243,16 @@ namespace BookDownloader
                 return false;
             };
             lvStores.DoubleClick += (s, e) => OpenSelectedStore(false);
-            lvStores.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) OpenSelectedStore(false); };
+            lvStores.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) OpenSelectedStore(false);
+                else if (e.KeyCode == Keys.Escape && ctrlSelectedStores.Count > 0) { ClearCtrlSelectedStores(); e.Handled = true; }
+            };
             lvStores.ColumnClick += (s, e) => SortStores(e.Column);
-            lvStores.ContextMenuStrip = DarkMenu(
-                new object[] { "Deschide rezultatul găsit", (Action)(() => OpenSelectedStore(false)) },
-                new object[] { "Deschide pagina de căutare a magazinului", (Action)(() => OpenSelectedStore(true)) },
-                new object[] { "Arată toate potrivirile", (Action)ShowStoreHits },
-                new object[] { "Vezi pe hartă unde se află", (Action)ShowStoresOnMap },
-                null,
-                new object[] { "Orașul și adresa magazinului…", (Action)SetSelectedStoreCity },
-                null,
-                new object[] { "Deschide magazinele blocate și pe cele de verificat", (Action)(() => OpenStoreResults(NeedsBrowser)) },
-                new object[] { "Deschide toate rezultatele disponibile (și cele cu stoc necunoscut)", (Action)(() => OpenStoreResults(r => r.Available || r.StockUnknown)) },
-                new object[] { "Copiază lista (pentru Excel)", (Action)CopyStoreResults });
+            lvStores.MouseDown += OnStoreMouseDown;
+            lvStores.MouseMove += OnStoreMouseMove;
+            lvStores.MouseUp += OnStoreMouseUp;
+            lvStores.ContextMenuStrip = BuildStoresContextMenu();
             storesEmpty = new Label
             {
                 Dock = DockStyle.Fill, BackColor = Theme.Surface, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
@@ -206,7 +263,16 @@ namespace BookDownloader
             lvStores.Visible = false;
             storesEmptyDefault = storesEmpty.Text;
 
-            Stack(page, header, search, Gap(DockStyle.Top, 12), tools, Gap(DockStyle.Top, 10), listCard);
+            storesHintBanner = new CtrlDragHintPanel
+            {
+                Dock = DockStyle.Top,
+                Height = S(68),
+                HintText = "Selecție rapidă: ține apăsat Ctrl + click stânga și trage cursorul peste rânduri pentru a bifa sau debifa mai multe magazine deodată (pentru afișarea pe hartă). Dublu-clic pe un rând deschide oferta în browser."
+            };
+            storesHintGap = Gap(DockStyle.Top, 8);
+            storesHintBanner.Dismissed += (s, e) => { storesHintBanner.Visible = false; storesHintGap.Visible = false; };
+
+            Stack(page, header, search, Gap(DockStyle.Top, 12), tools, Gap(DockStyle.Top, 8), storesHintBanner, storesHintGap, listCard);
             UpdateStoreCount();
             return page;
         }
@@ -511,11 +577,14 @@ namespace BookDownloader
 
             var cts = new CancellationTokenSource();
             storeCts = cts;
+            ctrlSelectedStores.Clear();
+            UpdateStoreSelectionUi();
             lastStoreQuery = query;
             storeQuery = query.Text;
             btnStoreSearch.Text = "Oprește";
             var job = BeginJob("Verific în " + stores.Count + " magazine", navStores, btnStoreSearch);
             var rows = new Dictionary<Store, ListViewItem>();
+            lvStores.ResetUserWidths();
             lvStores.BeginUpdate();
             lvStores.Items.Clear();
             foreach (var s in stores)
@@ -602,10 +671,21 @@ namespace BookDownloader
         void RefreshStoreRows()
         {
             if (lvStores.Items.Count == 0) return;
+            var validChecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             lvStores.BeginUpdate();
             foreach (ListViewItem it in lvStores.Items)
+            {
                 if (((StoreResult)it.Tag).Status != StoreStatus.Pending) FillStoreRow(it);
+                var rr = RowResult(it);
+                if (CanCheckStore(rr)) validChecked.Add(rr.Store.Name);
+            }
             lvStores.EndUpdate();
+            lvStores.FitColumn();
+            if (ctrlSelectedStores.RemoveWhere(n => !validChecked.Contains(n)) > 0)
+            {
+                UpdateStoreSelectionUi();
+                if (storeCts == null) SendAvailToMap(null, false, ctrlSelectedStores);
+            }
             if (storeCts == null)
             {
                 int n = lvStores.Items.Count;
@@ -650,6 +730,7 @@ namespace BookDownloader
             lvStores.Items.Clear();
             lvStores.Items.AddRange(items.ToArray());
             lvStores.EndUpdate();
+            lvStores.FitColumn();
         }
 
         static double PriceValue(string s)
@@ -662,6 +743,310 @@ namespace BookDownloader
         List<StoreResult> SelectedStoreResults()
         {
             return lvStores.SelectedItems.Cast<ListViewItem>().Select(RowResult).Where(r => r != null).ToList();
+        }
+
+        static bool CanCheckStore(StoreResult r)
+        {
+            return r != null && (r.Available || r.StockUnknown);
+        }
+
+        void ToggleStoreRow(int idx, bool val)
+        {
+            if (idx < 0 || idx >= lvStores.Items.Count) return;
+            var lvi = lvStores.Items[idx];
+            var r = RowResult(lvi);
+            if (r == null || (val && !CanCheckStore(r))) return;
+            bool changed = val ? ctrlSelectedStores.Add(r.Store.Name) : ctrlSelectedStores.Remove(r.Store.Name);
+            if (changed) lvStores.Invalidate(lvi.Bounds);
+        }
+
+        void CommitStoreCheckedChanged()
+        {
+            UpdateStoreSelectionUi();
+            if (storeCts == null && lvStores != null && lvStores.Items.Count > 0)
+                SendAvailToMap(null, false, ctrlSelectedStores);
+            if (lvStores != null) lvStores.Invalidate();
+        }
+
+        void OnStoreMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            var hit = lvStores.HitTest(e.Location);
+            if (hit.Item == null) return;
+            int idx = hit.Item.Index;
+            var r = RowResult(hit.Item);
+            if (r == null) return;
+
+            bool ctrlHeld = (ModifierKeys & Keys.Control) != 0;
+            bool onCheckBox = e.X >= hit.Item.Bounds.X && e.X <= hit.Item.Bounds.X + S(26);
+            if (ctrlHeld || onCheckBox)
+            {
+                bool curChecked = ctrlSelectedStores.Contains(r.Store.Name);
+                storeDragTargetSelect = !curChecked;
+                ToggleStoreRow(idx, storeDragTargetSelect);
+                storeCtrlDragging = ctrlHeld;
+                storeLastDragIdx = idx;
+                UpdateStoreSelectionUi();
+            }
+        }
+
+        void OnStoreMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!storeCtrlDragging || (e.Button & MouseButtons.Left) == 0) return;
+            if (e.Y < S(28) && lvStores.TopItem != null && lvStores.TopItem.Index > 0)
+                lvStores.EnsureVisible(lvStores.TopItem.Index - 1);
+            else if (e.Y > lvStores.ClientSize.Height - S(18) && lvStores.Items.Count > 0)
+            {
+                var last = lvStores.HitTest(new Point(e.X, Math.Max(0, lvStores.ClientSize.Height - S(22))));
+                if (last.Item != null && last.Item.Index + 1 < lvStores.Items.Count)
+                    lvStores.EnsureVisible(last.Item.Index + 1);
+            }
+
+            var hit = lvStores.HitTest(new Point(Math.Max(S(30), e.X), Math.Max(S(30), Math.Min(lvStores.ClientSize.Height - 4, e.Y))));
+            if (hit.Item == null) return;
+            int cur = hit.Item.Index;
+            int from = Math.Min(storeLastDragIdx < 0 ? cur : storeLastDragIdx, cur);
+            int to = Math.Max(storeLastDragIdx < 0 ? cur : storeLastDragIdx, cur);
+            for (int i = from; i <= to; i++) ToggleStoreRow(i, storeDragTargetSelect);
+            storeLastDragIdx = cur;
+            UpdateStoreSelectionUi();
+        }
+
+        void OnStoreMouseUp(object sender, MouseEventArgs e)
+        {
+            if (storeCtrlDragging)
+            {
+                storeCtrlDragging = false;
+                storeLastDragIdx = -1;
+                CommitStoreCheckedChanged();
+            }
+        }
+
+        public void ClearCtrlSelectedStores()
+        {
+            if (ctrlSelectedStores.Count == 0) return;
+            ctrlSelectedStores.Clear();
+            if (lvStores != null) lvStores.Invalidate();
+            UpdateStoreSelectionUi();
+            if (storeCts == null && lvStores != null && lvStores.Items.Count > 0)
+                SendAvailToMap(null, false, null);
+        }
+
+        void UpdateStoreSelectionUi()
+        {
+            if (btnStoresOnMap != null)
+            {
+                btnStoresOnMap.Text = ctrlSelectedStores.Count > 0
+                    ? "Vezi pe hartă (" + ctrlSelectedStores.Count + " selectate)"
+                    : "Vezi pe hartă";
+                btnStoresOnMap.Fit();
+            }
+            if (btnClearStoreSel != null)
+                btnClearStoreSel.Visible = ctrlSelectedStores.Count > 0;
+        }
+
+        ContextMenuStrip BuildStoresContextMenu()
+        {
+            storesMenu = new ContextMenuStrip
+            {
+                Renderer = new DarkMenuRenderer(),
+                BackColor = Theme.Surface2,
+                ForeColor = Theme.Text,
+                Font = Theme.UI,
+                ShowImageMargin = true,
+                ImageScalingSize = new Size(S(18), S(18))
+            };
+            menus.Add(storesMenu);
+
+            Func<string, Action, ToolStripMenuItem> add = (txt, act) =>
+            {
+                var mi = new ToolStripMenuItem(txt) { ForeColor = Theme.Text, Padding = new Padding(S(2), S(4), S(8), S(4)) };
+                mi.Click += (s, e) => act();
+                storesMenu.Items.Add(mi);
+                return mi;
+            };
+
+            miStoreOpenOffer = add("Deschide oferta găsită în browser", () => OpenSelectedStore(false));
+            miStoreOpenSearch = add("Deschide pagina de căutare a magazinului", () => OpenSelectedStore(true));
+            miStoreShowHits = add("Arată toate edițiile găsite aici", ShowStoreHits);
+            storesMenu.Items.Add(new ToolStripSeparator());
+            miStoreShowMap = add("Arată pe hartă unde se află", ShowFocusedStoreOnMap);
+            miStoreToggleSel = add("Bifează rândurile selectate pentru hartă", () =>
+            {
+                var selAvail = SelectedStoreResults().Where(CanCheckStore).ToList();
+                if (selAvail.Count > 0)
+                {
+                    bool allChecked = selAvail.All(x => ctrlSelectedStores.Contains(x.Store.Name));
+                    foreach (var x in selAvail)
+                    {
+                        if (allChecked) ctrlSelectedStores.Remove(x.Store.Name);
+                        else ctrlSelectedStores.Add(x.Store.Name);
+                    }
+                    CommitStoreCheckedChanged();
+                }
+                else if (ctrlSelectedStores.Count > 0)
+                {
+                    ClearCtrlSelectedStores();
+                }
+            });
+            miStoreSetCity = add("Editează orașul și adresa fizică…", SetSelectedStoreCity);
+            storesMenu.Items.Add(new ToolStripSeparator());
+            miStoreOpenAvail = add("Deschide în browser toate cu stoc", () => OpenStoreResults(r => r.Available || r.StockUnknown));
+            miStoreOpenBlocked = add("Verifică în browser magazinele blocate", () => OpenStoreResults(NeedsBrowser));
+            miStoreCopyExcel = add("Copiază tabelul (pentru Excel)", CopyStoreResults);
+
+            Action refreshIcons = () =>
+            {
+                Action<ToolStripMenuItem, Bitmap> setImg = (mi, bmp) =>
+                {
+                    var old = mi.Image;
+                    mi.Image = bmp;
+                    if (old != null) old.Dispose();
+                };
+                setImg(miStoreOpenOffer, DrawStoreMenuIcon("offer", Theme.Success));
+                setImg(miStoreOpenSearch, DrawStoreMenuIcon("search", Theme.Ink(0x60A5FA)));
+                setImg(miStoreShowHits, DrawStoreMenuIcon("list", Theme.Accent));
+                setImg(miStoreShowMap, DrawStoreMenuIcon("pin", Theme.Success));
+                setImg(miStoreToggleSel, DrawStoreMenuIcon("select", Theme.Accent2));
+                setImg(miStoreSetCity, DrawStoreMenuIcon("address", Theme.Warning));
+                setImg(miStoreOpenAvail, DrawStoreMenuIcon("open_all", Theme.Success));
+                setImg(miStoreOpenBlocked, DrawStoreMenuIcon("shield", Theme.Ink(0xFB923C)));
+                setImg(miStoreCopyExcel, DrawStoreMenuIcon("excel", Theme.TextSoft));
+            };
+            refreshIcons();
+            themeHooks.Add(refreshIcons);
+
+            storesMenu.Opening += (s, e) =>
+            {
+                var sel = SelectedStoreResults();
+                var r = sel.FirstOrDefault();
+                var shops = MapShopsByStore();
+                var allRows = lvStores.Items.Cast<ListViewItem>().Select(RowResult).Where(x => x != null).ToList();
+                int availCnt = allRows.Count(x => x.Available || x.StockUnknown);
+                int blockedCnt = allRows.Count(NeedsBrowser);
+                bool anyOnMap = allRows.Any(x => (x.Available || x.StockUnknown) && shops.ContainsKey(x.Store.Name));
+
+                miStoreOpenOffer.Enabled = sel.Count > 0;
+                miStoreOpenOffer.Text = sel.Count >= 2 ? "Deschide ofertele selectate în browser (" + sel.Count + ")"
+                    : r != null && r.Best != null ? "Deschide oferta găsită în browser" + (r.Best.Price.Length > 0 ? "  (" + r.Best.Price + ")" : "")
+                    : "Deschide pagina magazinului în browser";
+
+                miStoreOpenSearch.Enabled = r != null;
+                miStoreOpenSearch.Text = "Deschide pagina de căutare pe site" + (r != null ? "  (" + r.Store.Name + ")" : "");
+
+                miStoreShowHits.Enabled = r != null && r.Hits.Count > 0;
+                miStoreShowHits.Text = r != null && r.Hits.Count > 0
+                    ? "Arată toate edițiile găsite (" + r.Hits.Count + (r.Hits.Count == 1 ? " potrivire)" : " potriviri)")
+                    : "Arată toate edițiile găsite (0)";
+
+                miStoreShowMap.Enabled = anyOnMap;
+                if (ctrlSelectedStores.Count >= 2)
+                    miStoreShowMap.Text = "Arată pe hartă cele " + ctrlSelectedStores.Count + " magazine selectate (cu nume și preț)";
+                else if (r != null && (r.Available || r.StockUnknown) && shops.ContainsKey(r.Store.Name))
+                    miStoreShowMap.Text = "Arată pe hartă unde se află „" + r.Store.Name + "” (în prim-plan)";
+                else if (r != null && !shops.ContainsKey(r.Store.Name))
+                    miStoreShowMap.Text = "Arată pe hartă („" + r.Store.Name + "” e doar online — vezi restul)";
+                else
+                    miStoreShowMap.Text = "Arată pe hartă magazinele disponibile";
+
+                var selAvailRows = sel.Where(CanCheckStore).ToList();
+                miStoreToggleSel.Enabled = selAvailRows.Count > 0 || ctrlSelectedStores.Count > 0;
+                if (selAvailRows.Count > 0)
+                {
+                    bool allChecked = selAvailRows.All(x => ctrlSelectedStores.Contains(x.Store.Name));
+                    miStoreToggleSel.Text = (allChecked ? "Debifează pentru hartă (" : "Bifează pentru hartă (") + selAvailRows.Count + ")";
+                }
+                else
+                {
+                    miStoreToggleSel.Text = ctrlSelectedStores.Count > 0
+                        ? "Deselectează toate magazinele bifate (" + ctrlSelectedStores.Count + ")"
+                        : "Bifează pentru hartă  (Ctrl + Click + trage peste rânduri)";
+                }
+
+                miStoreSetCity.Enabled = r != null;
+                miStoreOpenAvail.Enabled = availCnt > 0;
+                miStoreOpenAvail.Text = "Deschide în browser toate cu stoc (" + availCnt + ")";
+                miStoreOpenBlocked.Enabled = blockedCnt > 0;
+                miStoreOpenBlocked.Text = "Verifică în browser magazinele blocate (" + blockedCnt + ")";
+                miStoreCopyExcel.Enabled = lvStores.Items.Count > 0;
+            };
+            return storesMenu;
+        }
+
+        static Bitmap DrawStoreMenuIcon(string kind, Color color)
+        {
+            int sz = S(18);
+            var bmp = new Bitmap(sz, sz);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                float u = sz / 18f;
+                using (var p = new Pen(color, Math.Max(1.3f, 1.5f * u)) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round })
+                using (var br = new SolidBrush(color))
+                {
+                    switch (kind)
+                    {
+                        case "offer":
+                            g.DrawRectangle(p, 2.5f * u, 5f * u, 10f * u, 10f * u);
+                            g.DrawLine(p, 9f * u, 9f * u, 15.5f * u, 2.5f * u);
+                            g.DrawLine(p, 11.5f * u, 2.5f * u, 15.5f * u, 2.5f * u);
+                            g.DrawLine(p, 15.5f * u, 2.5f * u, 15.5f * u, 6.5f * u);
+                            break;
+                        case "search":
+                            g.DrawEllipse(p, 2.5f * u, 2.5f * u, 9.5f * u, 9.5f * u);
+                            g.DrawLine(p, 10.8f * u, 10.8f * u, 15.5f * u, 15.5f * u);
+                            break;
+                        case "list":
+                            for (int i = 0; i < 3; i++)
+                            {
+                                float y = (4.2f + i * 4.5f) * u;
+                                g.FillEllipse(br, 2.2f * u, y - 1.1f * u, 2.2f * u, 2.2f * u);
+                                g.DrawLine(p, 6.2f * u, y, 15.5f * u, y);
+                            }
+                            break;
+                        case "pin":
+                            g.DrawEllipse(p, 4.5f * u, 2f * u, 9f * u, 9f * u);
+                            g.FillEllipse(br, 7.6f * u, 5.1f * u, 2.8f * u, 2.8f * u);
+                            g.DrawLine(p, 5.2f * u, 8.8f * u, 9f * u, 16f * u);
+                            g.DrawLine(p, 12.8f * u, 8.8f * u, 9f * u, 16f * u);
+                            break;
+                        case "select":
+                            g.DrawRectangle(p, 2.5f * u, 2.5f * u, 13f * u, 13f * u);
+                            g.DrawLine(p, 5f * u, 9.2f * u, 7.8f * u, 12f * u);
+                            g.DrawLine(p, 7.8f * u, 12f * u, 13f * u, 6f * u);
+                            break;
+                        case "address":
+                            g.DrawLine(p, 2f * u, 7f * u, 9f * u, 2.5f * u);
+                            g.DrawLine(p, 9f * u, 2.5f * u, 16f * u, 7f * u);
+                            g.DrawRectangle(p, 3.8f * u, 7f * u, 10.4f * u, 8.5f * u);
+                            g.DrawRectangle(p, 7.5f * u, 11f * u, 3f * u, 4.5f * u);
+                            break;
+                        case "open_all":
+                            g.DrawRectangle(p, 2.5f * u, 4.5f * u, 11f * u, 11f * u);
+                            g.DrawLine(p, 5f * u, 2.5f * u, 15.5f * u, 2.5f * u);
+                            g.DrawLine(p, 15.5f * u, 2.5f * u, 15.5f * u, 13f * u);
+                            g.DrawLine(p, 5f * u, 10.2f * u, 7.2f * u, 12.4f * u);
+                            g.DrawLine(p, 7.2f * u, 12.4f * u, 11f * u, 7.8f * u);
+                            break;
+                        case "shield":
+                            g.DrawPolygon(p, new[] {
+                                new PointF(9f * u, 2f * u), new PointF(15f * u, 4.5f * u),
+                                new PointF(14.5f * u, 10.5f * u), new PointF(9f * u, 16f * u),
+                                new PointF(3.5f * u, 10.5f * u), new PointF(3f * u, 4.5f * u)
+                            });
+                            g.DrawLine(p, 9f * u, 6f * u, 9f * u, 10f * u);
+                            g.FillEllipse(br, 8.1f * u, 11.4f * u, 1.8f * u, 1.8f * u);
+                            break;
+                        default: // excel / table
+                            g.DrawRectangle(p, 2.5f * u, 3f * u, 13f * u, 12f * u);
+                            g.DrawLine(p, 2.5f * u, 7f * u, 15.5f * u, 7f * u);
+                            g.DrawLine(p, 2.5f * u, 11f * u, 15.5f * u, 11f * u);
+                            g.DrawLine(p, 7.5f * u, 3f * u, 7.5f * u, 15f * u);
+                            break;
+                    }
+                }
+            }
+            return bmp;
         }
 
         string StoreSearchPage(StoreResult r)

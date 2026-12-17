@@ -1,6 +1,7 @@
 package io.github.realbasescu.bookdownloader
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
@@ -343,6 +344,84 @@ object Translator {
     }
 
     fun sourceLang(text: String): String? = detected[text]
+
+    /** Traduce în engleză un lot de titluri (grupuri de câte 20, cu memorare în sesiune). Întoarce titlu -> (traducere, limbă detectată). */
+    suspend fun batchToEn(texts: List<String>): Map<String, Pair<String, String>> = kotlinx.coroutines.coroutineScope {
+        val res = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+        val todo = mutableListOf<String>()
+        for (raw in texts) {
+            val t = raw.trim()
+            if (t.isEmpty() || res.containsKey(t)) continue
+            val cached = cache["en|$t"]
+            val lang = detected[t] ?: ""
+            if (!cached.isNullOrEmpty()) { res[t] = cached to lang; continue }
+            res[t] = t to lang
+            todo.add(t)
+        }
+        if (todo.isEmpty()) return@coroutineScope res
+
+        val batches = mutableListOf<List<String>>()
+        var cur = mutableListOf<String>()
+        var curLen = 0
+        for (t in todo) {
+            val clean = t.replace('\r', ' ').replace('\n', ' ').trim()
+            if (cur.size >= 20 || (cur.isNotEmpty() && curLen + clean.length + 1 > 1400)) {
+                batches.add(cur); cur = mutableListOf(); curLen = 0
+            }
+            cur.add(t); curLen += clean.length + 1
+        }
+        if (cur.isNotEmpty()) batches.add(cur)
+
+        val fallback = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        batches.map { b ->
+            async {
+                gate.acquire()
+                try {
+                    val joined = b.joinToString("\n") { it.replace('\r', ' ').replace('\n', ' ').trim() }
+                    val r = Http.getText("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=" + Http.enc(joined), 8_000, accept = "application/json")
+                    if (r.ok) {
+                        val root = JSONArray(r.body)
+                        val segs = root.optJSONArray(0)
+                        if (segs != null) {
+                            val sb = StringBuilder()
+                            for (i in 0 until segs.length()) segs.optJSONArray(i)?.opt(0)?.takeIf { it is String }?.let { sb.append(it) }
+                            val lines = sb.toString().split('\n')
+                            val batchLang = (root.opt(2) as? String) ?: ""
+                            if (lines.size == b.size) {
+                                for (i in b.indices) {
+                                    val orig = b[i]
+                                    val tr = lines[i].trim().ifEmpty { orig }
+                                    val g = TopicFilter.guess(orig) ?: (if (b.size == 1) batchLang else "")
+                                    cache["en|$orig"] = tr
+                                    if (g.isNotEmpty()) detected[orig] = g
+                                    res[orig] = tr to g
+                                }
+                                return@async
+                            }
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
+                } finally { gate.release() }
+                fallback.addAll(b)
+            }
+        }.awaitAll()
+
+        if (fallback.isNotEmpty()) {
+            val fgate = kotlinx.coroutines.sync.Semaphore(6)
+            fallback.map { orig ->
+                async {
+                    fgate.acquire()
+                    try {
+                        val tr = safe { to(orig, "en") }
+                        val lang = sourceLang(orig) ?: TopicFilter.guess(orig) ?: ""
+                        if (!tr.isNullOrEmpty()) res[orig] = tr to lang
+                    } finally { fgate.release() }
+                }
+            }.awaitAll()
+        }
+        res
+    }
 
     /** Formulările căutării în limbile alese: textul original plus traducerile (cele identice cu originalul nu se repetă). */
     suspend fun expand(text: String, langs: List<String>): List<TopicQuery> = coroutineScope {

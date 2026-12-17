@@ -2,9 +2,8 @@
 <html lang="ro">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Hartă</title>
-<link rel="stylesheet" href="leaflet.css">
 <link rel="stylesheet" href="maplibre-gl.css">
 <style>
 :root {
@@ -13,19 +12,20 @@
   --site: #38bdf8; --nosite: #fb923c; --danger: #f87171; --avail: #22c55e; --font: "Segoe UI";
   --shadow: 0 6px 24px rgba(0,0,0,.35);
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px var(--font), "Segoe UI", sans-serif; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; border: 2px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: var(--muted); border: 2px solid transparent; background-clip: content-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 14px var(--font), sans-serif; color-scheme: dark; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+body:not(.dark) { color-scheme: light; }
 button { font: inherit; color: inherit; }
-.ico { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
+input { -webkit-user-select: text; user-select: text; }
+.ico { font-family: inherit; font-style: normal; }
+svg.i { width: 1.15em; height: 1.15em; fill: currentColor; vertical-align: -0.2em; display: inline-block; }
+.tool svg.i { width: 20px; height: 20px; }
 #map { position: absolute; inset: 0; background: var(--bg); }
-.leaflet-container { background: var(--bg); font: inherit; outline: none; }
-.leaflet-tile-pane { transition: filter .3s; filter: grayscale(.85) contrast(.92) brightness(1.04); }
-body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8) brightness(.78) contrast(.92); }
-/* harta vectorială (MapLibre, desenată din harta descărcată); în tema întunecată, aceleași culori inversate */
-.leaflet-gl-layer { transition: filter .3s; }
-body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35) brightness(.82) contrast(.9); }
-.leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 80%, transparent) !important; color: var(--muted); font-size: 11px; border-radius: 6px 0 0 0; }
-.leaflet-control-attribution a { color: var(--soft); }
+.maplibregl-canvas { outline: none; }
 
 /* panoul de căutare și filtre */
 .glass { background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
@@ -33,12 +33,12 @@ body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35
 .searchbox { display: flex; align-items: center; gap: 6px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; height: 38px; }
 .searchbox:focus-within { border-color: var(--accent); }
 .searchbox .ico { color: var(--muted); font-size: 14px; }
-#q { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: 14px var(--font), "Segoe UI", sans-serif; }
+#q { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: 14px var(--font), sans-serif; }
 #q::placeholder { color: var(--muted); }
 #qx { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 4px; display: none; }
 #qx:hover { color: var(--text); }
 #results { margin-top: 6px; max-height: 330px; overflow: auto; display: none; }
-.res { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.res { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 7px; cursor: pointer; }
 .res:hover, .res.on { background: var(--hover); }
 .res .t { flex: 1; min-width: 0; }
 .res .t b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -46,7 +46,7 @@ body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35
 .res .ico { color: var(--muted); width: 14px; text-align: center; }
 .empty { color: var(--muted); padding: 8px; }
 .chips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border); background: transparent; color: var(--soft); cursor: pointer; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid var(--border); background: transparent; color: var(--soft); cursor: pointer; }
 .chip:hover { background: var(--hover); }
 .chip.on { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--text); }
 .chip .n { color: var(--muted); font-size: 12px; }
@@ -62,62 +62,34 @@ body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .dot.site, .shape.site { background: var(--site); }
 .dot.nosite, .shape.nosite { background: var(--nosite); }
+.dot.avail { background: var(--avail); }
 
 #legend { position: absolute; left: 12px; bottom: 22px; z-index: 1000; padding: 10px 12px; display: grid; gap: 6px; font-size: 12px; color: var(--soft); }
 #legend div { display: flex; align-items: center; gap: 7px; }
 #legend .src { color: var(--muted); font-size: 11px; }
+#attr { position: absolute; right: 8px; bottom: 8px; z-index: 999; padding: 3px 8px; font-size: 11px; color: var(--muted); border-radius: 8px; }
+#attr a { color: var(--soft); text-decoration: none; }
 
 /* butoanele din dreapta */
 #tools { position: absolute; top: 12px; right: 12px; z-index: 1000; display: flex; flex-direction: column; gap: 6px; }
-.tool { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow); cursor: pointer; color: var(--soft); display: grid; place-items: center; font-size: 15px; }
+.tool { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow); cursor: pointer; color: var(--soft); display: grid; place-items: center; font-size: 15px; }
 .tool:hover { color: var(--text); background: var(--hover); }
-.tool.g { font: 700 14px var(--font), "Segoe UI", sans-serif; color: var(--accent); }
+.tool.g { font: 700 14px var(--font), sans-serif; color: var(--accent); }
 
-/* marcajele */
-.pin { width: 14px; height: 14px; border: 2px solid var(--bg); box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.35); transition: transform .12s; }
-.pin.a { border-radius: 50%; }
-/* librăria: cartea deschisă (SVG), cu aceleași culori și același contur ca cercul */
-.pinb { width: 22px; height: 18px; filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); transition: transform .12s; cursor: pointer; }
-.pinb svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.pinb .p { stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
-.pinb .s { fill: none; stroke: var(--bg); stroke-width: 1.4; }
-.pinb.site .p { fill: var(--site); }
-.pinb.nosite .p { fill: var(--nosite); }
-.pinb:hover { transform: scale(1.3); }
-.pinb.sel { transform: scale(1.5); }
-.pinb.sel .p { stroke: var(--text); stroke-width: 1.8; }
-.pinb.small { width: 17px; height: 14px; }
-.pin.site { background: var(--site); }
-.pin.nosite { background: var(--nosite); }
-.pin:hover { transform: scale(1.35); }
-.pin.sel { transform: scale(1.6); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 85%, transparent), 0 2px 10px rgba(0,0,0,.5); }
-.pin.small { width: 11px; height: 11px; border-width: 1.5px; }
-.cl { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 2px 8px rgba(0,0,0,.4); cursor: pointer; transition: transform .12s; }
-.cl:hover { transform: scale(1.1); }
-.cl span { width: 26px; height: 26px; border-radius: 50%; background: var(--surface); color: var(--text); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
-.cl.big { width: 44px; height: 44px; }
-.cl.big span { width: 33px; height: 33px; font-size: 13px; }
-/* cartea căutată la Disponibilitate: verde unde e în stoc, restul estompat */
-.pin.avail { background: var(--avail); }
-.pinb.avail .p { fill: var(--avail); }
-.pin.avail, .pinb.avail { animation: glow 1.8s ease-in-out infinite; }
-@keyframes glow { 50% { filter: drop-shadow(0 0 6px var(--avail)); } }
-.dim { opacity: .38; }
-.cl.av span { box-shadow: 0 0 0 3px var(--avail); }
-.dot.avail { background: var(--avail); }
-#availbar { position: absolute; top: 12px; left: 364px; right: 62px; z-index: 1001; padding: 8px 8px 8px 14px; display: none; align-items: center; gap: 10px; max-width: 640px; margin: 0 auto; }
+#availbar { position: absolute; top: 12px; left: 364px; right: 66px; z-index: 1001; padding: 8px 8px 8px 14px; display: none; align-items: center; gap: 10px; max-width: 640px; margin: 0 auto; }
 body:has(#card.show) #availbar { right: 434px; }
-@media (max-width: 760px) { #availbar, body:has(#card.show) #availbar { left: 12px; right: 62px; top: auto; bottom: 26px; } }
+body:has(#card.show.multi) #availbar { right: 466px; }
 #availbar.show { display: flex; }
 #availbar .t { flex: 1; min-width: 0; }
 #availbar .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #availbar .t span { color: var(--muted); font-size: 12px; }
 #availbar .dot { flex: none; width: 12px; height: 12px; }
-#availbar .btn { height: 28px; padding: 0 10px; flex: none; }
-.availrow { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--avail) 55%, var(--border)); background: color-mix(in srgb, var(--avail) 12%, transparent); }
+#availbar .btn { height: 32px; padding: 0 10px; flex: none; }
+.availrow { margin-top: 8px; padding: 9px 11px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--avail) 55%, var(--border)); background: color-mix(in srgb, var(--avail) 12%, transparent); }
 .availrow b { color: var(--text); }
 .availrow .note { margin-top: 4px; }
-.availrow .btn { margin-top: 8px; height: 28px; }
+.availrow .btn { margin-top: 8px; height: 32px; }
+
 /* harta detaliată: descărcarea ei (o singură dată) */
 #mapdl { position: absolute; left: 12px; right: 12px; bottom: 26px; margin: 0 auto; width: fit-content; z-index: 1002; padding: 10px 10px 10px 16px; display: none; align-items: center; gap: 12px; max-width: 620px; }
 #mapdl.show { display: flex; }
@@ -126,23 +98,44 @@ body:has(#card.show) #availbar { right: 434px; }
 #mapdl .bar { height: 4px; border-radius: 2px; background: var(--border); margin-top: 6px; overflow: hidden; display: none; }
 #mapdl .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 #mapdl .btn { flex: none; }
-@media (max-width: 760px) { #mapdl { flex-wrap: wrap; gap: 8px; bottom: 12px; } #mapdl .t { flex-basis: 100%; } }
-.leaflet-tooltip.tip { background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 7px; padding: 4px 8px; font: 12px var(--font), "Segoe UI", sans-serif; }
-.leaflet-tooltip-top.tip:before { border-top-color: var(--border); }
 
 /* cardul */
-#card { position: absolute; top: 12px; right: 62px; z-index: 1001; width: 360px; max-height: calc(100% - 24px); overflow: auto; padding: 16px 16px 12px; display: none; }
+#card { position: absolute; top: 12px; right: 64px; z-index: 1001; width: 360px; max-height: calc(100% - 24px); overflow: auto; padding: 14px 16px 12px; display: none; }
+#card.multi { width: 392px; }
 #card.show { display: block; animation: in .14s ease-out; }
-@keyframes in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-.head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.sheet-bar { display: none; }
+.mcard-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mitem { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); transition: border-color .14s, background .14s; }
+.mitem:hover { background: var(--hover); border-color: color-mix(in srgb, var(--avail) 55%, var(--border)); }
+.mitem.on { border-color: var(--avail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--avail) 45%, transparent); }
+.mitem-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: space-between; }
+.mitem-price { color: color-mix(in srgb, var(--avail) 82%, var(--text)); font-weight: 700; font-size: 12.5px; background: color-mix(in srgb, var(--avail) 14%, transparent); border: 1px solid color-mix(in srgb, var(--avail) 45%, var(--border)); border-radius: 8px; padding: 1px 8px; }
+.mitem-book { margin-top: 5px; font-size: 12.5px; color: var(--text); font-weight: 500; }
+.mitem-meta { margin-top: 6px; font-size: 12px; color: var(--soft); display: grid; gap: 4px; }
+.mitem-meta a { color: var(--site); text-decoration: none; }
+.mitem-meta a:hover { text-decoration: underline; }
+.mrow { display: flex; gap: 8px; align-items: flex-start; }
+.mrow .ico { color: var(--muted); width: 15px; flex: none; padding-top: 2px; text-align: center; font-size: 12.5px; }
+.mrow .mv { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mrow .mv b { color: var(--text); font-weight: 600; }
+.mitem-locs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.mloc { font-size: 11px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--soft); cursor: pointer; }
+.mloc:hover, .mloc.on { border-color: var(--avail); color: var(--text); background: color-mix(in srgb, var(--avail) 12%, var(--surface)); }
+.mloc-detail { margin-top: 8px; padding: 9px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--avail) 45%, var(--border)); background: color-mix(in srgb, var(--surface) 75%, var(--surface2)); }
+.mloc-detail-head { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.mloc-detail .note { margin-top: 4px; font-size: 11.5px; }
+.mitem-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mitem-actions .btn { height: 34px; padding: 0 10px; font-size: 12px; }
+@keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
 .badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; font-weight: 600; background: var(--surface2); color: var(--soft); border: 1px solid var(--border); }
 .badge.site { color: var(--site); border-color: color-mix(in srgb, var(--site) 45%, var(--border)); }
 .badge.nosite { color: var(--nosite); border-color: color-mix(in srgb, var(--nosite) 45%, var(--border)); }
 .close { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 6px; }
 .close:hover { color: var(--text); background: var(--hover); }
-#card h2 { margin: 2px 0 2px; font-size: 19px; line-height: 1.25; font-weight: 650; }
-.sub { color: var(--muted); margin-bottom: 10px; }
-.row { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); align-items: flex-start; }
+#card h2 { margin: 2px 0 2px; font-size: 18px; line-height: 1.25; font-weight: 650; }
+.sub { color: var(--muted); margin-bottom: 8px; font-size: 12.5px; }
+.row { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); align-items: flex-start; }
 .row .ico { color: var(--muted); width: 16px; flex: none; padding-top: 2px; text-align: center; }
 .row .v { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--soft); }
 .row .v b { color: var(--text); font-weight: 600; }
@@ -150,52 +143,66 @@ body:has(#card.show) #availbar { right: 434px; }
 .row a:hover { text-decoration: underline; }
 .hours { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
 .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
-.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); cursor: pointer; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); cursor: pointer; font-weight: 600; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { color: var(--danger); }
-.foot { margin-top: 12px; color: var(--muted); font-size: 11px; display: flex; gap: 10px; flex-wrap: wrap; }
+.foot { margin-top: 10px; color: var(--muted); font-size: 11px; display: flex; gap: 10px; flex-wrap: wrap; }
 .foot a { color: var(--muted); }
 
-/* meniul de clic-dreapta */
-#ctx { position: absolute; z-index: 1002; display: none; padding: 5px; min-width: 260px; }
-#ctx button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px 10px; border: 0; background: none; text-align: left; border-radius: 7px; cursor: pointer; color: var(--text); }
+/* meniul contextual */
+#ctx { position: absolute; z-index: 1002; display: none; padding: 5px; min-width: 240px; }
+#ctx button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 11px 10px; border: 0; background: none; text-align: left; border-radius: 7px; cursor: pointer; color: var(--text); }
 #ctx button:hover { background: var(--hover); }
 #ctx .ico { color: var(--muted); width: 16px; }
-#toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 1003; padding: 8px 14px; display: none; max-width: 70%; }
-/* lucrul de pe fundal (actualizarea din OpenStreetMap): jos, la mijloc, cu buton de oprire */
-#busy { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 1003; padding: 7px 8px 7px 14px; display: none; align-items: center; gap: 12px; max-width: 46%; }
+#toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 1003; padding: 8px 14px; display: none; max-width: 80%; }
+#busy { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 1003; padding: 7px 8px 7px 14px; display: none; align-items: center; gap: 12px; max-width: 72%; }
 #busy.show { display: flex; }
 #busy .spin { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #busy .btn { height: 28px; padding: 0 10px; }
 
-/* Android: pictograme SVG, ecrane tactile înguste */
-.ico { font-family: inherit; }
-svg.i { width: 1.15em; height: 1.15em; fill: currentColor; vertical-align: -0.2em; display: inline-block; }
-.tool svg.i { width: 20px; height: 20px; }
-html, body { font-size: 14px; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
-input { -webkit-user-select: text; user-select: text; }
-.tool { width: 44px; height: 44px; }
-.btn { height: 38px; }
-.chip { height: 32px; }
-.res { padding: 10px 8px; }
-#ctx button { padding: 12px 10px; }
 @media (max-width: 720px) {
-  #panel { left: 8px; right: 62px; top: 8px; width: auto; }
-  #tools { top: 8px; right: 8px; }
-  #card { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 60%; border-radius: 16px; }
-  #legend { left: 8px; bottom: 8px; padding: 7px 9px; font-size: 11px; gap: 3px; }
+  #panel { left: 8px; right: 60px; top: 8px; width: auto; padding: 6px; }
+  .searchbox { height: 36px; }
+  .chips { margin-top: 6px; gap: 5px; }
+  .chip { height: 30px; padding: 0 9px; font-size: 13px; }
+  #tools { top: 8px; right: 8px; gap: 5px; }
+  .tool { width: 42px; height: 42px; }
+  #availbar, body:has(#card.show) #availbar, body:has(#card.show.multi) #availbar { left: 8px; right: 8px; top: auto; bottom: 8px; }
+  #mapdl { flex-wrap: wrap; gap: 8px; bottom: 8px; left: 8px; right: 8px; }
+  #mapdl .t { flex-basis: 100%; }
+  #legend { left: 8px; bottom: 8px; padding: 6px 8px; font-size: 11px; gap: 3px; }
   #legend .src { display: none; }
   #toast, #busy { max-width: 92%; bottom: 14px; }
   #ctx { min-width: 0; max-width: calc(100% - 16px); }
-  #results { max-height: 45vh; }
+  #results { max-height: 44vh; }
+
+  /* cardul pe mobil: compact jos (36vh) ca locul ales de pe hartă să rămână vizibil deasupra */
+  .sheet-bar { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 5px 0 6px; cursor: pointer; }
+  .sheet-bar i { width: 38px; height: 4px; border-radius: 2px; background: var(--border); display: block; }
+  .sheet-bar span { font-size: 11px; color: var(--muted); }
+  #card, #card.multi { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 36vh; border-radius: 16px; padding: 4px 12px 10px; transition: max-height .18s ease-out; }
+  #card.exp, #card.multi.exp { max-height: 68vh; }
+  #card.mini, #card.multi.mini { max-height: 54px; overflow: hidden; padding-bottom: 6px; }
+  #card .head { margin-bottom: 4px; gap: 4px; }
+  #card h2 { font-size: 16px; margin: 0 0 2px; }
+  #card .sub { font-size: 12px; margin-bottom: 6px; }
+  #card .row { padding: 5px 0; gap: 8px; font-size: 13px; }
+  #card .actions { margin-top: 8px; gap: 5px; }
+  #card .actions .btn { height: 34px; font-size: 12px; padding: 0 10px; }
+  #card .foot { margin-top: 8px; }
+  body.card-open #panel .chips,
+  body.card-open #panel .count,
+  body.card-open #legend,
+  body.card-open #availbar,
+  body.card-open #attr { display: none !important; }
 }
 </style>
 </head>
-<body>
+<body class="dark">
 <div id="map"></div>
 
 <div id="panel" class="glass">
@@ -220,6 +227,7 @@ input { -webkit-user-select: text; user-select: text; }
   <div id="legAvail" style="display:none"><i class="dot avail"></i>cartea căutată e aici (în stoc pe site)</div>
   <div class="src" id="src"></div>
 </div>
+<div id="attr" class="glass">&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></div>
 
 <div id="tools">
   <button class="tool ico" id="zin" title="Mărește"><svg class="i" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
@@ -237,132 +245,621 @@ input { -webkit-user-select: text; user-select: text; }
 <div id="toast" class="glass"></div>
 <div id="busy" class="glass"><span class="spin"></span><span id="busyText"></span><button class="btn" id="busyStop">Oprește</button></div>
 
-<script src="leaflet.js"></script>
 <script src="maplibre-gl.js"></script>
-<script src="leaflet-maplibre-gl.js"></script>
 <script>
 "use strict";
-var RO = [[43.62, 20.26], [48.27, 29.72]];
-var host = window.AndroidMap ? { postMessage: function (m) { AndroidMap.post(JSON.stringify(m)); }, addEventListener: function (t, f) { window.__onHost = f; } } : (window.chrome && window.chrome.webview);
+var RO_ML = [[20.26, 43.62], [29.72, 48.27]];
+var host = window.AndroidMap
+  ? { postMessage: function (m) { AndroidMap.post(JSON.stringify(m)); }, addEventListener: function (t, f) { window.__onHost = f; } }
+  : (window.chrome && window.chrome.webview);
 function send(m) { if (host) host.postMessage(m); }
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-function fold(s) { return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
+function fold(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function cssVar(name, fallback) {
+  var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+  return v ? v.trim() : (fallback || "");
+}
+function isMobile() { return window.innerWidth <= 720; }
 
 var places = [], towns = [], byId = {}, selected = null, dark = true;
 var filt = { a: true, l: true, site: false };
+var cardSizeMode = ""; // "", "exp", "mini"
 
-var map = L.map("map", { zoomControl: false, minZoom: 6, maxZoom: 19, zoomSnap: 0.5, wheelPxPerZoomLevel: 90,
-  maxBounds: [[41.5, 17.5], [50.5, 32.5]], maxBoundsViscosity: 0.7 });
-map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-var tiles = null, vector = null, vectorBase = null;
-var OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">contribuitorii OpenStreetMap</a>';
-function setTiles() {
-  if (vector || vectorBase) return;
-  // fără harta descărcată: plăcile salvate de aplicație (offline); aspectul minimalist și varianta întunecată vin din filtrele CSS
-  if (tiles) return;
-  tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, crossOrigin: false, attribution: OSM_ATTR }).addTo(map);
+function blankStyle() {
+  return {
+    version: 8,
+    sources: {},
+    layers: [{ id: "bg", type: "background", paint: { "background-color": cssVar("--bg", "#0a0e1a") } }]
+  };
 }
-// harta vectorială descărcată (generată din datele OpenStreetMap): stilul și plăcile vin de la aplicație, de la adresa `base`
+
+var map = new maplibregl.Map({
+  container: "map",
+  style: blankStyle(),
+  bounds: RO_ML,
+  fitBoundsOptions: { padding: 16 },
+  minZoom: 4.5,
+  maxZoom: 18,
+  maxBounds: [[17.5, 41.5], [32.5, 50.5]],
+  dragRotate: false,
+  touchPitch: false,
+  pitchWithRotate: false,
+  attributionControl: false
+});
+if (map.touchZoomRotate && map.touchZoomRotate.disableRotation) map.touchZoomRotate.disableRotation();
+
+var styleReady = false;
+var rawVectorStyle = null;
+var vectorBase = null;
+var vectorVer = "";
+var themeEpoch = 1;
+var registeredDynKeys = {};
+var geoClusters = { type: "FeatureCollection", features: [] };
+var geoDim = { type: "FeatureCollection", features: [] };
+var geoNorm = { type: "FeatureCollection", features: [] };
+var geoAvail = { type: "FeatureCollection", features: [] };
+var geoSel = { type: "FeatureCollection", features: [] };
+var geoPrices = { type: "FeatureCollection", features: [] };
+var clusterGroupsByKey = {};
+var pendingClusters = [];
+var pendingPrices = [];
+var lastOverlaySent = null;
+
+function notifyOverlay() {
+  var cOpen = $("card").classList.contains("show");
+  document.body.classList.toggle("card-open", cOpen);
+  var open = cOpen || $("results").style.display === "block" || $("ctx").style.display === "block";
+  if (open !== lastOverlaySent) {
+    lastOverlaySent = open;
+    send({ type: "uiState", overlay: open });
+  }
+}
+
+function visiblePadding(expectCard) {
+  var mobile = isMobile();
+  var c = $("card");
+  var cShow = c.classList.contains("show");
+  var cOpen = cShow || !!expectCard;
+  if (mobile) {
+    var pRect = $("panel").getBoundingClientRect();
+    var topPad = pRect.height > 0 ? Math.min(180, Math.round(pRect.bottom) + 12) : 64;
+    var botPad = 36;
+    if (cShow && !c.classList.contains("mini")) {
+      botPad = Math.min(Math.round(window.innerHeight * 0.65), Math.round(c.offsetHeight) + 18);
+    } else if (cOpen && cardSizeMode !== "mini") {
+      botPad = Math.round(window.innerHeight * 0.36) + 18;
+    } else if ($("availbar").classList.contains("show")) {
+      botPad = 84;
+    }
+    return { top: topPad, bottom: botPad, left: 20, right: 56 };
+  }
+  var rightPad = cOpen ? (c.classList.contains("multi") ? 468 : 434) : 66;
+  var leftPad = 364;
+  var topDesk = $("availbar").classList.contains("show") ? 76 : 24;
+  return { top: topDesk, bottom: 28, left: leftPad, right: rightPad };
+}
+
+function clampByte(n) { return n < 0 ? 0 : (n > 255 ? 255 : Math.round(n)); }
+function adjChannel(v, l, g, b, c, isDark) {
+  var x = v * (1 - g) + l * g;
+  if (isDark) {
+    x = x * b;
+    x = (x - 127.5) * c + 127.5;
+  } else {
+    x = (x - 127.5) * c + 127.5;
+    x = x * b;
+  }
+  return clampByte(x);
+}
+function transformColorString(s, isDark) {
+  var m = String(s).trim();
+  var r, g, b, a = 1;
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(m)) {
+    var h = m.slice(1);
+    if (h.length === 3) { r = parseInt(h[0] + h[0], 16); g = parseInt(h[1] + h[1], 16); b = parseInt(h[2] + h[2], 16); }
+    else { r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16); if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255; }
+  } else {
+    var rm = m.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+    if (!rm) return s;
+    r = +rm[1]; g = +rm[2]; b = +rm[3]; if (rm[4] != null) a = +rm[4];
+  }
+  var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  var gs = isDark ? 0.76 : 0.82, br = isDark ? 0.53 : 1.02, ct = isDark ? 1.28 : 0.96;
+  var nr = adjChannel(r, lum, gs, br, ct, isDark);
+  var ng = adjChannel(g, lum, gs, br, ct, isDark);
+  var nb = adjChannel(b, lum, gs, br, ct, isDark);
+  return a < 0.999 ? ("rgba(" + nr + "," + ng + "," + nb + "," + a.toFixed(3) + ")") : ("rgb(" + nr + "," + ng + "," + nb + ")");
+}
+function walkPaintValue(val, isDark) {
+  if (typeof val === "string") return transformColorString(val, isDark);
+  if (Array.isArray(val)) return val.map(function (item) { return walkPaintValue(item, isDark); });
+  return val;
+}
+function transformStyleColors(srcStyle, isDark) {
+  var st = JSON.parse(JSON.stringify(srcStyle));
+  if (Array.isArray(st.layers)) {
+    st.layers.forEach(function (layer) {
+      if (layer && layer.paint) {
+        Object.keys(layer.paint).forEach(function (pk) {
+          if (pk.indexOf("color") >= 0) layer.paint[pk] = walkPaintValue(layer.paint[pk], isDark);
+        });
+      }
+    });
+  }
+  return st;
+}
+
+function setMapImage(id, w, h, drawFn) {
+  var scale = 2;
+  var cv = document.createElement("canvas");
+  cv.width = Math.max(2, Math.round(w * scale));
+  cv.height = Math.max(2, Math.round(h * scale));
+  var c = cv.getContext("2d");
+  c.scale(scale, scale);
+  drawFn(c, w, h);
+  var img = c.getImageData(0, 0, cv.width, cv.height);
+  if (map.hasImage(id)) map.updateImage(id, img);
+  else map.addImage(id, img, { pixelRatio: scale });
+  registeredDynKeys[id] = 1;
+}
+
+function spriteColors() {
+  return {
+    bg: cssVar("--bg", "#0a0e1a"),
+    surface: cssVar("--surface", "#111829"),
+    text: cssVar("--text", "#e6eaf5"),
+    muted: cssVar("--muted", "#7d8aa3"),
+    site: cssVar("--site", "#38bdf8"),
+    nosite: cssVar("--nosite", "#fb923c"),
+    avail: cssVar("--avail", "#22c55e")
+  };
+}
+
+function drawBookPath(c, ox, oy, sc) {
+  c.save();
+  c.translate(ox, oy);
+  c.scale(sc, sc);
+  c.beginPath();
+  c.moveTo(10, 3.2);
+  c.bezierCurveTo(7.4, 1.6, 4, 1.3, 1, 2.1);
+  c.lineTo(1, 14.2);
+  c.bezierCurveTo(4, 13.4, 7.4, 13.7, 10, 15.3);
+  c.bezierCurveTo(12.6, 13.7, 16, 13.4, 19, 14.2);
+  c.lineTo(19, 2.1);
+  c.bezierCurveTo(16, 1.3, 12.6, 1.6, 10, 3.2);
+  c.closePath();
+}
+
+function ensureBaseSprites() {
+  var col = spriteColors();
+  var ep = themeEpoch;
+  var states = [
+    ["site", col.site, false, false],
+    ["nosite", col.nosite, false, false],
+    ["avail", col.avail, true, false],
+    ["site_sel", col.site, false, true],
+    ["nosite_sel", col.nosite, false, true],
+    ["avail_sel", col.avail, true, true]
+  ];
+  states.forEach(function (st) {
+    var keyA = "sp_" + ep + "_a_" + st[0];
+    if (!map.hasImage(keyA)) {
+      setMapImage(keyA, 28, 28, function (c) {
+        var cx = 14, cy = 14;
+        if (st[2]) {
+          c.beginPath();
+          c.arc(cx, cy, st[3] ? 12 : 10.5, 0, Math.PI * 2);
+          c.fillStyle = "rgba(34,197,94,0.28)";
+          c.fill();
+        }
+        if (st[3]) {
+          c.beginPath();
+          c.arc(cx, cy, 10.5, 0, Math.PI * 2);
+          c.strokeStyle = col.text;
+          c.lineWidth = 2.4;
+          c.stroke();
+        }
+        c.beginPath();
+        c.arc(cx, cy, st[3] ? 8.2 : 6.6, 0, Math.PI * 2);
+        c.fillStyle = st[1];
+        c.fill();
+        c.strokeStyle = col.bg;
+        c.lineWidth = 1.8;
+        c.stroke();
+      });
+    }
+    var keyL = "sp_" + ep + "_l_" + st[0];
+    if (!map.hasImage(keyL)) {
+      setMapImage(keyL, 32, 28, function (c) {
+        var sc = st[3] ? 1.25 : 1.05;
+        var ox = 16 - 10 * sc, oy = 14 - 8.5 * sc;
+        if (st[2]) {
+          c.beginPath();
+          c.arc(16, 14, st[3] ? 13 : 11, 0, Math.PI * 2);
+          c.fillStyle = "rgba(34,197,94,0.26)";
+          c.fill();
+        }
+        drawBookPath(c, ox, oy, sc);
+        if (st[3]) {
+          c.strokeStyle = col.text;
+          c.lineWidth = 3.2;
+          c.lineJoin = "round";
+          c.stroke();
+        }
+        c.fillStyle = st[1];
+        c.fill();
+        c.strokeStyle = col.bg;
+        c.lineWidth = 1.6;
+        c.lineJoin = "round";
+        c.stroke();
+        c.beginPath();
+        c.moveTo(10, 3.4);
+        c.lineTo(10, 15);
+        c.strokeStyle = col.bg;
+        c.lineWidth = 1.3;
+        c.stroke();
+        c.restore();
+      });
+    }
+  });
+}
+
+function ensureClusterSprite(id, count, pct, hasAv, big) {
+  if (map.hasImage(id)) return;
+  var col = spriteColors();
+  var size = big ? 46 : 38;
+  var cx = size / 2, cy = size / 2;
+  var rOuter = big ? 20 : 16.5;
+  var rInner = big ? 15 : 12.2;
+  setMapImage(id, size, size, function (c) {
+    c.beginPath();
+    c.arc(cx, cy + 1, rOuter + 0.5, 0, Math.PI * 2);
+    c.fillStyle = "rgba(0,0,0,0.35)";
+    c.fill();
+
+    var start = -Math.PI / 2;
+    var split = start + (pct / 100) * Math.PI * 2;
+    if (pct > 0) {
+      c.beginPath();
+      c.moveTo(cx, cy);
+      c.arc(cx, cy, rOuter, start, pct >= 100 ? start + Math.PI * 2 : split);
+      c.closePath();
+      c.fillStyle = col.site;
+      c.fill();
+    }
+    if (pct < 100) {
+      c.beginPath();
+      c.moveTo(cx, cy);
+      c.arc(cx, cy, rOuter, pct <= 0 ? start : split, start + Math.PI * 2);
+      c.closePath();
+      c.fillStyle = col.nosite;
+      c.fill();
+    }
+
+    c.beginPath();
+    c.arc(cx, cy, rInner, 0, Math.PI * 2);
+    c.fillStyle = col.surface;
+    c.fill();
+    if (hasAv) {
+      c.strokeStyle = col.avail;
+      c.lineWidth = 2.4;
+      c.stroke();
+    }
+
+    c.fillStyle = col.text;
+    c.font = "700 " + (big ? 13 : 12) + "px sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(String(count), cx, cy + 0.5);
+  });
+}
+
+function ensurePriceSprite(id, name, price) {
+  if (map.hasImage(id)) return;
+  var col = spriteColors();
+  var tmp = document.createElement("canvas").getContext("2d");
+  var fontMain = "600 11px sans-serif";
+  var fontPrice = "700 11px sans-serif";
+  tmp.font = fontMain;
+  var wName = tmp.measureText(name).width;
+  var sep = price ? " · " : "";
+  var wSep = sep ? tmp.measureText(sep).width : 0;
+  tmp.font = fontPrice;
+  var wPrice = price ? tmp.measureText(price).width : 0;
+  var pw = Math.ceil(wName + wSep + wPrice + 16);
+  var ph = 24;
+  setMapImage(id, pw, ph, function (c) {
+    var x = 1, y = 1, w = pw - 2, h = 21, rad = 10;
+    c.beginPath();
+    c.moveTo(x + rad, y);
+    c.lineTo(x + w - rad, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + rad);
+    c.lineTo(x + w, y + h - rad);
+    c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    c.lineTo(x + rad, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + rad);
+    c.lineTo(x, y + rad);
+    c.quadraticCurveTo(x, y, x + rad, y);
+    c.closePath();
+    c.fillStyle = col.surface;
+    c.globalAlpha = 0.95;
+    c.fill();
+    c.globalAlpha = 1;
+    c.strokeStyle = col.avail;
+    c.lineWidth = 1.5;
+    c.stroke();
+
+    var tx = 8, ty = 12;
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    c.font = fontMain;
+    c.fillStyle = col.text;
+    c.fillText(name, tx, ty);
+    if (price) {
+      c.fillStyle = col.muted;
+      c.fillText(sep, tx + wName, ty);
+      c.font = fontPrice;
+      c.fillStyle = col.avail;
+      c.fillText(price, tx + wName + wSep, ty);
+    }
+  });
+}
+
+function resetDynamicSprites() {
+  Object.keys(registeredDynKeys).forEach(function (k) {
+    if (map.hasImage(k)) map.removeImage(k);
+  });
+  registeredDynKeys = {};
+  themeEpoch++;
+}
+
+function ensureOverlayLayers() {
+  if (!styleReady) return;
+  ensureBaseSprites();
+  var specs = [
+    ["pin-dim-src", "pins-dim", geoDim, false],
+    ["cl-src", "clusters", geoClusters, false],
+    ["pin-norm-src", "pins-normal", geoNorm, false],
+    ["pin-av-src", "pins-avail", geoAvail, false],
+    ["pin-sel-src", "pins-sel", geoSel, false],
+    ["price-src", "price-tags", geoPrices, true]
+  ];
+  specs.forEach(function (sp) {
+    if (!map.getSource(sp[0])) map.addSource(sp[0], { type: "geojson", data: sp[2] });
+    if (!map.getLayer(sp[1])) {
+      var layout = {
+        "icon-image": ["get", "img"],
+        "icon-size": ["coalesce", ["get", "sz"], 1],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      };
+      if (sp[3]) {
+        layout["icon-anchor"] = "bottom";
+        layout["icon-offset"] = [0, -13];
+      }
+      map.addLayer({
+        id: sp[1],
+        type: "symbol",
+        source: sp[0],
+        layout: layout,
+        paint: { "icon-opacity": ["coalesce", ["get", "alpha"], 1] }
+      });
+    }
+  });
+}
+
+function syncOverlayData() {
+  if (!styleReady) return;
+  ensureOverlayLayers();
+  pendingClusters.forEach(function (c) {
+    ensureClusterSprite(c.img, c.count, c.pct, c.hasAv, c.big);
+  });
+  pendingPrices.forEach(function (pt) {
+    ensurePriceSprite(pt.img, pt.name, pt.price);
+  });
+  var mapSrcs = [
+    ["cl-src", geoClusters],
+    ["pin-dim-src", geoDim],
+    ["pin-norm-src", geoNorm],
+    ["pin-av-src", geoAvail],
+    ["pin-sel-src", geoSel],
+    ["price-src", geoPrices]
+  ];
+  mapSrcs.forEach(function (pair) {
+    var s = map.getSource(pair[0]);
+    if (s) s.setData(pair[1]);
+  });
+}
+
+map.on("load", function () {
+  styleReady = true;
+  syncOverlayData();
+});
+map.on("style.load", function () {
+  styleReady = true;
+  resetDynamicSprites();
+  syncOverlayData();
+});
+
+function applyVectorStyle() {
+  if (!rawVectorStyle) return;
+  styleReady = false;
+  var styled = transformStyleColors(rawVectorStyle, dark);
+  map.setStyle(styled);
+}
+
+// harta vectorială descărcată: protocolul "harta://" trece prin WebView shouldInterceptRequest
 function useVector(base, ver) {
-  if (!base || (vectorBase === base && useVector.ver === ver)) return;
-  vectorBase = base; useVector.ver = ver;
-  // plăcile și fonturile le cere pagina (protocolul „harta://”), nu workerii MapLibre: aplicația vede doar cererile paginii;
-  // o placă lipsă (în afara zonelor cu detaliu) e o placă goală, iar dedesubt rămâne sursa mai puțin detaliată
+  if (!base || (vectorBase === base && vectorVer === ver)) return;
+  vectorBase = base;
+  vectorVer = ver || "";
   if (!useVector.proto) {
     useVector.proto = true;
     maplibregl.addProtocol("harta", function (params) {
-      return fetch(vectorBase + "/" + params.url.slice("harta://".length).replace(/\?.*$/, "")).then(function (r) { return r.ok ? r.arrayBuffer() : new ArrayBuffer(0); })
+      var rel = params.url.slice("harta://".length).replace(/\?.*$/, "");
+      return fetch(vectorBase + "/" + rel)
+        .then(function (r) { return r.ok ? r.arrayBuffer() : new ArrayBuffer(0); })
         .then(function (b) { return { data: b }; });
     });
   }
-  fetch(base + "/style.json").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(function (t) {
-    var style = JSON.parse(t.split("{base}").join("harta:/"));
-    // altă versiune a hărții: alte adrese, ca MapLibre să nu păstreze plăcile vechi
-    if (ver) Object.keys(style.sources).forEach(function (k) { style.sources[k].tiles = style.sources[k].tiles.map(function (u) { return u + "?v=" + encodeURIComponent(ver); }); });
-    var gl = L.maplibreGL({ style: style, attribution: OSM_ATTR, interactive: false });
-    if (tiles) { map.removeLayer(tiles); tiles = null; }
-    if (vector) map.removeLayer(vector);
-    vector = gl.addTo(map);
-    if (!useVector.attr) { useVector.attr = true; map.attributionControl.addAttribution(OSM_ATTR); }
-    vector.getMaplibreMap().on("error", function (e) { if (window.console) console.log("harta:", e && e.error && e.error.message); });
+  fetch(base + "/style.json").then(function (r) {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.text();
+  }).then(function (t) {
+    var st = JSON.parse(t.split("{base}").join("harta:/"));
+    if (vectorVer && st.sources) {
+      Object.keys(st.sources).forEach(function (k) {
+        if (Array.isArray(st.sources[k].tiles)) {
+          st.sources[k].tiles = st.sources[k].tiles.map(function (u) {
+            return u + "?v=" + encodeURIComponent(vectorVer);
+          });
+        }
+      });
+    }
+    rawVectorStyle = st;
+    applyVectorStyle();
     $("mapdl").classList.remove("show");
-  }).catch(function (e) { vectorBase = null; toast("Harta detaliată nu s-a putut deschide: " + e.message, 8000); setTiles(); });
+  }).catch(function (e) {
+    vectorBase = null;
+    rawVectorStyle = null;
+    toast("Harta detaliată nu s-a putut deschide: " + e.message, 8000);
+  });
 }
-map.fitBounds(RO);
-setTiles();
-var layer = L.layerGroup().addTo(map);
 
 function hasSite(p) { return !!p.web; }
 function visible(p) { return (p.k === "a" ? filt.a : filt.l) && (!filt.site || hasSite(p)); }
 
-// cartea deschisă: două pagini curbate și cotorul
 var BOOK = '<path class="p" d="M10 3.2C7.4 1.6 4 1.3 1 2.1V14.2C4 13.4 7.4 13.7 10 15.3C12.6 13.7 16 13.4 19 14.2V2.1C16 1.3 12.6 1.6 10 3.2Z"/><path class="s" d="M10 3.4V15"/>';
 function book(cls) { return '<svg class="bk ' + cls + '" viewBox="0 0 20 16">' + BOOK + "</svg>"; }
 function shape(k, cls) { return k === "a" ? '<i class="shape a ' + cls + '"></i>' : book(cls); }
 
-// cartea verificată la Disponibilitate: magazinele (numele din listă) în care e în stoc → rezultatul lor
+// cartea verificată la Disponibilitate
 var avail = null;
+var focusedStore = null;
+var focusStores = null;
+var selectedStoreOrder = [];
+var multiListOpen = false;
 function availOf(p) { return avail && p.store ? avail.stores[p.store] || null : null; }
-function pinState(p) { return availOf(p) ? " avail" : avail ? " dim" : ""; }
-function pinHtml(p, small) {
-  if (p.k !== "a")
-    return '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>";
-  return '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
+function hasFocusSet() { return !!(focusStores && Object.keys(focusStores).length > 0); }
+function inFocusSet(p) { return !!(hasFocusSet() && p.store && focusStores[p.store]); }
+function hasPriceBadge(p) { return !!(avail && avail.priceMap && p.store && avail.priceMap[p.store] && availOf(p)); }
+function shortStoreLabel(s) { s = String(s || ""); return s.length > 20 ? s.slice(0, 19) + "…" : s; }
+function isForegroundAvail(p) {
+  if (!availOf(p)) return false;
+  if (hasFocusSet()) return inFocusSet(p);
+  if (selected) return p.id === selected;
+  if (focusedStore) return p.store === focusedStore;
+  return true;
 }
 
 function render() {
-  layer.clearLayers();
-  var z = map.getZoom(), b = map.getBounds().pad(0.25), list = places.filter(visible);
+  var z = map.getZoom();
+  var b = map.getBounds();
+  var sw = b.getSouthWest(), ne = b.getNorthEast();
+  var latPad = Math.max(0.2, (ne.lat - sw.lat) * 0.35);
+  var lonPad = Math.max(0.2, (ne.lng - sw.lng) * 0.35);
+  var minLat = sw.lat - latPad, maxLat = ne.lat + latPad, minLon = sw.lng - lonPad, maxLon = ne.lng + lonPad;
+
+  var list = places.filter(visible);
   var na = 0, nl = 0;
-  places.forEach(function (p) { if ((!filt.site || hasSite(p))) { if (p.k === "a") na++; else nl++; } });
-  $("na").textContent = na; $("nl").textContent = nl;
+  places.forEach(function (p) { if (!filt.site || hasSite(p)) { if (p.k === "a") na++; else nl++; } });
+  $("na").textContent = na;
+  $("nl").textContent = nl;
+
   var inView = 0;
-  var cluster = z < 13.5, cell = z < 8 ? 60 : z < 11 ? 50 : 40, groups = {}, singles = [];
+  var cluster = z < 12.5;
+  var cell = z < 7 ? 60 : z < 10 ? 50 : 40;
+  var groups = {}, singles = [];
+
   list.forEach(function (p) {
-    if (!b.contains([p.lat, p.lon])) return;
+    if (p.lat < minLat || p.lat > maxLat || p.lon < minLon || p.lon > maxLon) return;
     inView++;
-    if (!cluster || p.id === selected || (avail && z >= 11 && availOf(p))) { singles.push(p); return; }
-    var pt = map.project([p.lat, p.lon], z), key = Math.floor(pt.x / cell) + ":" + Math.floor(pt.y / cell);
+    if (!cluster || p.id === selected || hasPriceBadge(p) || inFocusSet(p) || (focusedStore && p.store === focusedStore) || (avail && z >= 10 && availOf(p))) {
+      singles.push(p);
+      return;
+    }
+    var pt = map.project([p.lon, p.lat]);
+    var key = Math.floor(pt.x / cell) + ":" + Math.floor(pt.y / cell);
     (groups[key] = groups[key] || []).push(p);
   });
+
+  var clFeats = [], dimFeats = [], normFeats = [], avFeats = [], selFeats = [], priceFeats = [];
+  pendingClusters = [];
+  pendingPrices = [];
+  clusterGroupsByKey = {};
+  var ep = themeEpoch;
+  var clIdx = 0;
+  var smallScale = z < 10 ? 0.8 : 1.0;
+
   Object.keys(groups).forEach(function (k) {
     var g = groups[k];
     if (g.length === 1) { singles.push(g[0]); return; }
     var lat = 0, lon = 0, site = 0, av = 0;
     g.forEach(function (p) { lat += p.lat; lon += p.lon; if (hasSite(p)) site++; if (availOf(p)) av++; });
     lat /= g.length; lon /= g.length;
-    var pct = Math.round(site * 100 / g.length), big = g.length >= 20;
-    var ring = "conic-gradient(var(--site) 0 " + pct + "%, var(--nosite) " + pct + "% 100%)";
-    var m = L.marker([lat, lon], {
-      icon: L.divIcon({ className: "", html: '<div class="cl' + (big ? " big" : "") + (av ? " av" : avail ? " dim" : "") + '" style="background:' + ring + '"><span>' + g.length + "</span></div>",
-        iconSize: big ? [44, 44] : [36, 36], iconAnchor: big ? [22, 22] : [18, 18] }),
-      keyboard: false
+    var pct = Math.round(site * 100 / g.length);
+    var big = g.length >= 20;
+    var hasAvRing = av > 0 && !selected && !focusedStore;
+    var alpha = (avail && (!av || selected || focusedStore || hasFocusSet())) ? 0.38 : 1.0;
+    var imgId = "cl_" + ep + "_" + g.length + "_" + pct + "_" + (hasAvRing ? 1 : 0) + "_" + (big ? 1 : 0);
+    var gKey = "cg_" + (++clIdx);
+    clusterGroupsByKey[gKey] = g;
+    pendingClusters.push({ img: imgId, count: g.length, pct: pct, hasAv: hasAvRing, big: big });
+    clFeats.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [lon, lat] },
+      properties: { kind: "cluster", gkey: gKey, img: imgId, sz: 1, alpha: alpha }
     });
-    var anti = g.filter(function (p) { return p.k === "a"; }).length;
-    m.bindTooltip(g.length + " locuri · " + anti + " anticariate · " + site + " cu site" + (av ? " · <b>cartea e în " + av + "</b>" : ""), { direction: "top", offset: [0, -16], className: "tip" });
-    m.on("click", function () {
-      var bb = L.latLngBounds(g.map(function (p) { return [p.lat, p.lon]; }));
-      map.flyToBounds(bb, { padding: [70, 70], maxZoom: Math.max(z + 2, 14), duration: 0.6 });
-    });
-    layer.addLayer(m);
   });
-  var small = z < 11;
+
   singles.forEach(function (p) {
-    var s = small ? 11 : 14, sel = p.id === selected;
-    var sz = p.k === "a" ? [s, s] : small ? [17, 14] : [22, 18];
-    var m = L.marker([p.lat, p.lon], {
-      icon: L.divIcon({ className: "", html: pinHtml(p, small), iconSize: sz, iconAnchor: [sz[0] / 2, sz[1] / 2] }),
-      keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1000 : availOf(p) ? 500 : 0
-    });
-    m.bindTooltip(esc(p.n) + (p.city ? ' <span style="color:var(--muted)">· ' + esc(p.city) + "</span>" : ""), { direction: "top", offset: [0, -8], className: "tip" });
-    m.on("click", function () { select(p.id, false); });
-    layer.addLayer(m);
+    var isSel = p.id === selected;
+    var av = availOf(p);
+    var isAv = !!av;
+    var fgAv = isAv && isForegroundAvail(p);
+    var stKey = isAv ? "avail" : (hasSite(p) ? "site" : "nosite");
+    var imgId = "sp_" + ep + "_" + (p.k === "a" ? "a" : "l") + "_" + stKey + (isSel ? "_sel" : "");
+    var alpha = 1.0;
+    if (avail) {
+      if (isAv) alpha = fgAv ? 1.0 : 0.36;
+      else alpha = (selected || focusedStore || hasFocusSet()) ? 0.22 : 0.38;
+    }
+    var feat = {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+      properties: { kind: "pin", id: p.id, img: imgId, sz: isSel ? 1.05 : smallScale, alpha: alpha }
+    };
+    if (isSel) selFeats.push(feat);
+    else if (fgAv) avFeats.push(feat);
+    else if (avail && !isAv) dimFeats.push(feat);
+    else normFeats.push(feat);
+
+    if (hasPriceBadge(p)) {
+      var sLabel = shortStoreLabel(p.store || p.n);
+      var pr = av.price || "";
+      var ptId = "pt_" + ep + "_" + encodeURIComponent(sLabel + "|" + pr).replace(/%/g, "_");
+      pendingPrices.push({ img: ptId, name: sLabel, price: pr });
+      priceFeats.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+        properties: { kind: "pin", id: p.id, img: ptId, sz: 1, alpha: fgAv ? 1.0 : 0.4 }
+      });
+    }
   });
+
+  geoClusters = { type: "FeatureCollection", features: clFeats };
+  geoDim = { type: "FeatureCollection", features: dimFeats };
+  geoNorm = { type: "FeatureCollection", features: normFeats };
+  geoAvail = { type: "FeatureCollection", features: avFeats };
+  geoSel = { type: "FeatureCollection", features: selFeats };
+  geoPrices = { type: "FeatureCollection", features: priceFeats };
+
+  syncOverlayData();
   $("count").textContent = list.length + " locuri pe hartă" + (inView < list.length ? " · " + inView + " în zona vizibilă" : "");
 }
 
-// ------------------------------------------------------------- card
+// ------------------------------------------------------------- card & bottom sheet
 var DAYS = { Mo: "Lu", Tu: "Ma", We: "Mi", Th: "Jo", Fr: "Vi", Sa: "Sâ", Su: "Du", PH: "Sărbători" };
 function hoursHtml(h) {
   if (!h) return "";
@@ -383,20 +880,49 @@ function gmapsUrl(p) {
 }
 function row(icon, html) { return html ? '<div class="row"><span class="ico">' + icon + '</span><div class="v">' + html + "</div></div>" : ""; }
 
+function setCardMode(mode) {
+  cardSizeMode = mode || "";
+  var c = $("card");
+  c.classList.toggle("exp", cardSizeMode === "exp");
+  c.classList.toggle("mini", cardSizeMode === "mini");
+  var hint = $("sheetHint");
+  if (hint) {
+    hint.textContent = cardSizeMode === "exp" ? "Micșorează" : cardSizeMode === "mini" ? "Extinde lista" : "Mărește";
+  }
+}
+function toggleCardSize() {
+  if (!isMobile()) return;
+  if ($("card").classList.contains("multi")) {
+    if (cardSizeMode === "") setCardMode("exp");
+    else if (cardSizeMode === "exp") setCardMode("mini");
+    else setCardMode("");
+  } else {
+    setCardMode(cardSizeMode === "exp" ? "" : "exp");
+  }
+}
+function sheetBarHtml() {
+  var lbl = cardSizeMode === "exp" ? "Micșorează" : cardSizeMode === "mini" ? "Extinde" : "Mărește";
+  return '<div class="sheet-bar" onclick="toggleCardSize()"><i></i><span id="sheetHint">' + lbl + '</span></div>';
+}
+
 function showCard(p) {
+  cardSizeMode = "";
   var site = hasSite(p), addr = [p.st, [p.pc, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   var src = p.src === "osm" ? 'Date: <a href="https://www.openstreetmap.org/' + esc(p.osm) + '">OpenStreetMap</a> · <a href="https://www.openstreetmap.org/edit?' + esc(p.osm.replace("/", "=")) + '">corectează</a>'
           : p.src === "catalog" ? "Din lista de magazine a aplicației (adresa geocodată cu OpenStreetMap)"
           : p.src === "site" ? "Adresa de pe pagina magazinului (poziție geocodată cu OpenStreetMap)"
           : "Adăugat de tine";
-  if (p.srcUrl) src += ' · <a href="' + esc(p.srcUrl) + '" title="' + esc(p.srcUrl) + '">' + (p.src === "osm" ? "adresă și program de pe pagina magazinului" : "pagina sursă") + "</a>";
-  var h = '<div class="head">' +
+  if (p.srcUrl) src += ' · <a href="' + esc(p.srcUrl) + '">' + (p.src === "osm" ? "adresă și program de pe pagina magazinului" : "pagina sursă") + "</a>";
+  var h = sheetBarHtml() +
+    (multiListOpen || selectedStoreOrder.length >= 2 ? '<div style="margin-bottom:6px"><button class="btn" onclick="backToMultiCard()" style="height:30px;font-size:12px">&#x2190; Înapoi la cele ' + selectedStoreOrder.length + ' magazine selectate</button></div>' : "") +
+    '<div class="head">' +
     '<span class="badge">' + shape(p.k, site ? "site" : "nosite") + (p.k === "a" ? "Anticariat" : "Librărie") + "</span>" +
     '<span class="badge ' + (site ? "site" : "nosite") + '">' + (site ? "are site" : "fără site") + "</span>" +
-    (p.store ? '<span class="badge" title="Se verifică în pagina Disponibilitate">în lista de magazine</span>' : "") +
-    '<button class="close ico" title="Închide (Esc)" onclick="closeCard()"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>' +
+    (p.store ? '<span class="badge">în lista de magazine</span>' : "") +
+    '<button class="close ico" title="Închide" onclick="closeCard()"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>' +
     "<h2>" + esc(p.n) + "</h2>" +
     '<div class="sub">' + esc(p.unnamed ? "Numele lipsește din OpenStreetMap" : (p.city || "")) + "</div>" +
+    availHtml(p) +
     row('<svg class="i" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>', addr ? esc(addr) + (p.approx ? '<div class="note">Poziție aproximativă: adresa nu are număr exact.</div>' : "") : '<span style="color:var(--muted)">Adresa lipsește; poziția e cea de pe hartă.</span>') +
     row('<svg class="i" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>', hoursHtml(p.h)) +
     row('<svg class="i" viewBox="0 0 24 24"><path d="M6.62 10.79a15.15 15.15 0 0 0 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1C10.61 21 3 13.39 3 4c0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>', p.ph ? p.ph.split(/\s*[;,]\s*/).map(function (x) { return '<a href="tel:' + esc(x.replace(/[^\d+]/g, "")) + '">' + esc(x) + "</a>"; }).join("<br>") : "") +
@@ -404,19 +930,209 @@ function showCard(p) {
     row('<svg class="i" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/></svg>', p.fb ? '<a href="' + esc(p.fb) + '">Facebook</a>' : "") +
     row('<svg class="i" viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>', p.em ? '<a href="mailto:' + esc(p.em) + '">' + esc(p.em) + "</a>" : "") +
     (p.note ? '<div class="note">' + esc(p.note) + "</div>" : "") +
-    availHtml(p) +
     '<div class="actions">' +
-    '<button class="btn primary" data-open="' + esc(gmapsUrl(p)) + '"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></span>Deschide în Google Maps</button>' +
+    '<button class="btn primary" data-open="' + esc(gmapsUrl(p)) + '"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></span>Google Maps</button>' +
     '<button class="btn" data-open="https://www.google.com/maps/dir/?api=1&amp;destination=' + p.lat.toFixed(6) + "," + p.lon.toFixed(6) + '"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M21.71 11.29l-9-9a1 1 0 0 0-1.41 0l-9 9a1 1 0 0 0 0 1.41l9 9a1 1 0 0 0 1.41 0l9-9a1 1 0 0 0 0-1.41zM14 14.5V12h-4v3H8v-4c0-.55.45-1 1-1h5V7.5l3.5 3.5-3.5 3.5z"/></svg></span>Traseu</button>' +
     (site ? '<button class="btn" data-open="' + esc(p.web) + '"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.6 15.6 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A8 8 0 0 1 5.08 16zm2.95-8H5.08a8 8 0 0 1 4.33-3.56A15.6 15.6 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z"/></svg></span>Site</button>' : "") +
-    (p.src === "user" ? '<button class="btn" onclick="send({type:\'edit\',id:\'' + p.id + '\'})"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></span>Editează</button>' +
-                        '<button class="btn danger" onclick="send({type:\'delete\',id:\'' + p.id + '\'})"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></span>Șterge</button>' : "") +
     "</div>" +
     '<div class="foot"><span>' + src + "</span></div>";
   var c = $("card");
+  c.classList.remove("multi", "exp", "mini");
   c.innerHTML = h;
-  c.classList.remove("show"); void c.offsetWidth; c.classList.add("show");
+  c.classList.remove("show");
+  void c.offsetWidth;
+  c.classList.add("show");
+  c.scrollTop = 0;
+  notifyOverlay();
 }
+
+function storeCardId(name) { return "ms-" + encodeURIComponent(name); }
+function focusMultiPin(id) {
+  var p = byId[id];
+  if (!p) return;
+  selected = id;
+  if (isMobile() && cardSizeMode === "exp") setCardMode("");
+  map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), padding: visiblePadding(true), duration: 600 });
+  if (multiListOpen) showMultiCard(true);
+  render();
+}
+function openSingleFromMulti(id) {
+  var p = byId[id];
+  if (!p) return;
+  selected = id;
+  multiListOpen = false;
+  showCard(p);
+  map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), padding: visiblePadding(true), duration: 600 });
+  render();
+}
+function backToMultiCard() {
+  selected = null;
+  showMultiCard(false);
+  var list = availPlaces().filter(inFocusSet);
+  if (list.length) fitAvail(list, true, true);
+  render();
+}
+function clearFocusSelection() {
+  selected = null;
+  focusedStore = null;
+  focusStores = null;
+  selectedStoreOrder = [];
+  multiListOpen = false;
+  expandedMultiStores = {};
+  if (avail) avail.priceMap = {};
+  var c = $("card");
+  c.classList.remove("show", "multi", "exp", "mini");
+  cardSizeMode = "";
+  notifyOverlay();
+  showAvail(false);
+  render();
+  send({ type: "availClearFocus" });
+}
+var SVG_PIN = '<svg class="i" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>';
+var SVG_CLK = '<svg class="i" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm.5 5H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>';
+var SVG_TEL = '<svg class="i" viewBox="0 0 24 24"><path d="M6.62 10.79a15.15 15.15 0 0 0 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1C10.61 21 3 13.39 3 4c0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
+var SVG_EXT = '<svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>';
+var SVG_WEB = '<svg class="i" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.93 6h-2.95a15.6 15.6 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.93 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A8 8 0 0 1 5.08 16zm2.95-8H5.08a8 8 0 0 1 4.33-3.56A15.6 15.6 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z"/></svg>';
+var expandedMultiStores = {};
+function mrow(icon, html) { return html ? '<div class="mrow"><span class="ico">' + icon + '</span><div class="mv">' + html + '</div></div>' : ""; }
+function originOf(u) { try { var m = String(u || "").match(/^https?:\/\/[^/]+/i); return m ? m[0] + "/" : ""; } catch (e) { return ""; } }
+function uniformHoursOf(pins) {
+  if (!pins || !pins.length) return "";
+  var first = String(pins[0].h || "").trim();
+  if (!first) return "";
+  var norm0 = first.replace(/\s+/g, " ").toLowerCase();
+  for (var i = 1; i < pins.length; i++) {
+    var cur = String(pins[i].h || "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!cur || cur !== norm0) return "";
+  }
+  return first;
+}
+function toggleExpandStore(idx) {
+  var nm = selectedStoreOrder[idx];
+  if (!nm) return;
+  expandedMultiStores[nm] = !expandedMultiStores[nm];
+  showMultiCard(true);
+}
+function branchMetaHtml(p, fallbackWeb, hideHours) {
+  var addr = [p.st, [p.pc, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  var web = p.web || fallbackWeb || "";
+  var out = "";
+  if (addr) out += mrow(SVG_PIN, esc(addr) + (p.approx ? '<div class="note">Poziție aproximativă: adresa nu are număr exact.</div>' : ""));
+  if (!hideHours && p.h) out += mrow(SVG_CLK, hoursHtml(p.h));
+  if (p.ph) out += mrow(SVG_TEL, p.ph.split(/\s*[;,]\s*/).slice(0, 2).map(function (x) { return '<a href="tel:' + esc(x.replace(/[^\d+]/g, "")) + '">' + esc(x) + "</a>"; }).join(", "));
+  if (web) out += mrow(SVG_WEB, '<a href="' + esc(web) + '">' + esc(shortUrl(web)) + "</a>");
+  if (p.fb) out += mrow(SVG_WEB, '<a href="' + esc(p.fb) + '">Facebook</a>');
+  if (p.em) out += mrow(SVG_WEB, '<a href="mailto:' + esc(p.em) + '">' + esc(p.em) + "</a>");
+  return out;
+}
+function showMultiCard(preserveMode) {
+  if (!avail || !selectedStoreOrder.length) return;
+  multiListOpen = true;
+  if (!preserveMode) cardSizeMode = "";
+  var names = selectedStoreOrder.slice();
+  var allPins = availPlaces();
+  var focusPins = allPins.filter(inFocusSet);
+  var selStore = selected && byId[selected] ? byId[selected].store : null;
+
+  var h = sheetBarHtml() +
+    '<div class="head">' +
+    '<span class="badge" style="color:var(--avail);border-color:color-mix(in srgb,var(--avail) 50%,var(--border))"><i class="dot avail"></i>' + names.length + ' selectate</span>' +
+    (focusPins.length ? '<button class="btn" style="height:26px;padding:0 8px;font-size:11px" onclick="fitAvail(availPlaces().filter(inFocusSet),true,true)">Cuprinde toate</button>' : "") +
+    '<button class="close ico" title="Închide lista" onclick="clearFocusSelection()"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>' +
+    '<h2>' + esc(avail.title) + '</h2>' +
+    '<div class="mcard-list">';
+
+  names.forEach(function (nm, nmIdx) {
+    var info = avail.stores[nm] || {};
+    var pins = allPins.filter(function (p) { return p.store === nm; });
+    var activeItem = selStore === nm;
+    var prLabel = info.price ? esc(info.price) : (info.stock === false ? "Stoc necunoscut" : "În stoc");
+    var catLabel = pins.length ? (pins[0].k === "a" ? "Anticariat" : "Librărie") : (info.cat || "Online");
+    var fallbackWeb = info.url ? originOf(info.url) : "";
+
+    h += '<div class="mitem' + (activeItem ? " on" : "") + '" id="' + storeCardId(nm) + '">';
+    h += '<div class="mitem-head"><div><b>' + esc(nm) + '</b> <span class="badge" style="margin-left:4px">' + esc(catLabel) + '</span></div>' +
+         '<span class="mitem-price">' + prLabel + '</span></div>';
+    if (info.title) {
+      h += '<div class="mitem-book">' + esc(info.title) +
+           (info.kind ? ' <span style="color:var(--muted)">· ' + esc(info.kind) + '</span>' : "") +
+           (info.hits > 1 ? ' <span style="color:var(--muted)">(+' + (info.hits - 1) + ')</span>' : "") + '</div>';
+    }
+    if (pins.length === 1) {
+      var p = pins[0];
+      var bMeta = branchMetaHtml(p, fallbackWeb, false);
+      if (bMeta || p.note) {
+        h += '<div class="mitem-meta">' + bMeta + (p.note ? '<div class="note">' + esc(p.note) + '</div>' : "") + '</div>';
+      }
+      h += '<div class="mitem-actions">' +
+           '<button class="btn primary" onclick="focusMultiPin(\'' + p.id + '\')"><span class="ico">' + SVG_PIN + '</span>Arată</button>' +
+           (info.url ? '<button class="btn" data-open="' + esc(info.url) + '"><span class="ico">' + SVG_EXT + '</span>Oferta</button>' : "") +
+           '<button class="btn" data-open="' + esc(gmapsUrl(p)) + '">Google Maps</button>' +
+           '<button class="btn" onclick="openSingleFromMulti(\'' + p.id + '\')">Fișă</button>' +
+           '</div>';
+    } else if (pins.length > 1) {
+      var commonH = uniformHoursOf(pins);
+      var selPin = selected ? pins.filter(function (x) { return x.id === selected; })[0] || null : null;
+      var commonWeb = fallbackWeb || (pins[0] && pins[0].web ? pins[0].web : "");
+      h += '<div class="mitem-meta">';
+      if (commonH) h += mrow(SVG_CLK, hoursHtml(commonH));
+      if (!selPin && commonWeb) h += mrow(SVG_WEB, '<a href="' + esc(commonWeb) + '">' + esc(shortUrl(commonWeb)) + "</a>");
+      h += mrow(SVG_PIN, pins.length + " sedii pe hartă (atinge un sediu):");
+      h += '</div>';
+
+      var isExp = !!expandedMultiStores[nm];
+      var shownPins = isExp ? pins : pins.slice(0, 12);
+      if (!isExp && selPin && shownPins.indexOf(selPin) < 0) shownPins = shownPins.concat([selPin]);
+      h += '<div class="mitem-locs">';
+      shownPins.forEach(function (p) {
+        var lbl = [p.city, p.st].filter(Boolean).join(" — ") || p.n;
+        h += '<button class="mloc' + (selected === p.id ? " on" : "") + '" onclick="focusMultiPin(\'' + p.id + '\')">' + esc(lbl) + '</button>';
+      });
+      if (pins.length > 12) {
+        h += '<button class="mloc" onclick="toggleExpandStore(' + nmIdx + ')">' + (isExp ? "Mai puține" : "+" + (pins.length - 12) + " sedii") + "</button>";
+      }
+      h += '</div>';
+
+      if (selPin) {
+        var detMeta = branchMetaHtml(selPin, commonWeb, !!commonH);
+        h += '<div class="mloc-detail">';
+        if (selPin.n && fold(selPin.n) !== fold(nm)) {
+          h += '<div class="mloc-detail-head">' + esc(selPin.n) + (selPin.city ? ' <span style="color:var(--muted);font-weight:400">· ' + esc(selPin.city) + '</span>' : '') + '</div>';
+        }
+        if (detMeta || selPin.note) {
+          h += '<div class="mitem-meta">' + detMeta + (selPin.note ? '<div class="note">' + esc(selPin.note) + '</div>' : "") + '</div>';
+        }
+        h += '<div class="mitem-actions">' +
+             (info.url ? '<button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">' + SVG_EXT + '</span>Oferta</button>' : "") +
+             '<button class="btn" data-open="' + esc(gmapsUrl(selPin)) + '">Google Maps</button>' +
+             '<button class="btn" onclick="openSingleFromMulti(\'' + selPin.id + '\')">Fișă</button>' +
+             '</div>';
+        h += '</div>';
+      } else if (info.url) {
+        h += '<div class="mitem-actions"><button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">' + SVG_EXT + '</span>Deschide oferta pe site</button></div>';
+      }
+    } else {
+      h += '<div class="mitem-meta">' + mrow(SVG_WEB, "Magazin doar online (fără sediu fizic pe hartă)" + (info.city ? " · " + esc(info.city) : "")) +
+           (fallbackWeb ? mrow(SVG_WEB, '<a href="' + esc(fallbackWeb) + '">' + esc(shortUrl(fallbackWeb)) + "</a>") : "") + '</div>';
+      if (info.url) {
+        h += '<div class="mitem-actions"><button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">' + SVG_EXT + '</span>Deschide oferta pe site</button></div>';
+      }
+    }
+    h += '</div>';
+  });
+  h += '</div>';
+
+  var c = $("card");
+  var prevScroll = c.classList.contains("multi") ? c.scrollTop : 0;
+  c.classList.add("multi");
+  setCardMode(preserveMode ? cardSizeMode : "");
+  c.innerHTML = h;
+  if (!c.classList.contains("show")) { void c.offsetWidth; c.classList.add("show"); }
+  else c.scrollTop = prevScroll;
+  setCardMode(cardSizeMode);
+  notifyOverlay();
+}
+
 function availHtml(p) {
   var a = availOf(p);
   if (!a) return "";
@@ -440,31 +1156,102 @@ function showAvail(fit) {
   $("availbar").classList.add("show");
   if (fit && list.length) fitAvail(list);
 }
-function fitAvail(list) {
+function boundsOf(list) {
+  var minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+  list.forEach(function (p) {
+    if (p.lon < minLon) minLon = p.lon;
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lon > maxLon) maxLon = p.lon;
+    if (p.lat > maxLat) maxLat = p.lat;
+  });
+  return [[minLon, minLat], [maxLon, maxLat]];
+}
+function fitAvail(list, keepFocus, keepCardOpen) {
   list = list || availPlaces();
   if (!list.length) return;
-  closeCard();
-  if (list.length === 1) { select(list[0].id, true); return; }
-  map.flyToBounds(L.latLngBounds(list.map(function (p) { return [p.lat, p.lon]; })), { padding: [80, 80], maxZoom: 15, duration: 0.8 });
+  if (!keepFocus) { focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; }
+  if (!keepCardOpen) closeCard(keepFocus);
+  if (list.length === 1 && !multiListOpen) { select(list[0].id, true); return; }
+  map.fitBounds(boundsOf(list), { padding: visiblePadding(keepCardOpen), maxZoom: 14, duration: 750 });
 }
-$("availFit").onclick = function () { fitAvail(); };
-$("availOff").onclick = function () { avail = null; showAvail(false); render(); if (selected) showCard(byId[selected]); send({ type: "availOff" }); };
-function closeCard() { $("card").classList.remove("show"); if (selected) { selected = null; render(); } }
+$("availFit").onclick = function () { focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; fitAvail(null, false); render(); };
+$("availOff").onclick = function () { avail = null; focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; showAvail(false); render(); if (selected) showCard(byId[selected]); send({ type: "availOff" }); };
+
+function closeCard(keepFocus) {
+  var c = $("card");
+  c.classList.remove("show", "multi", "exp", "mini");
+  cardSizeMode = "";
+  var changed = false;
+  if (selected) { selected = null; changed = true; }
+  if (!keepFocus && (focusedStore || hasFocusSet() || multiListOpen)) {
+    focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false;
+    if (avail) avail.priceMap = {};
+    send({ type: "availClearFocus" });
+    changed = true;
+  }
+  notifyOverlay();
+  if (changed) render();
+}
+
+function ensurePinVisible(p) {
+  var pad = visiblePadding(true);
+  var pt = map.project([p.lon, p.lat]);
+  var W = window.innerWidth, H = window.innerHeight;
+  if (pt.y < pad.top + 18 || pt.y > H - pad.bottom - 18 || pt.x < pad.left + 16 || pt.x > W - pad.right - 16) {
+    map.easeTo({ center: [p.lon, p.lat], padding: pad, duration: 350 });
+  }
+}
+
 function select(id, fly) {
   var p = byId[id];
   if (!p) return;
   selected = id;
-  showCard(p);
-  if (fly) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.7 });
-  else render();
+  if (multiListOpen && inFocusSet(p)) {
+    showMultiCard(true);
+    var el = $(storeCardId(p.store));
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } else {
+    multiListOpen = false;
+    showCard(p);
+  }
+  if (fly) {
+    map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 15), padding: visiblePadding(true), duration: 650 });
+  } else {
+    ensurePinVisible(p);
+  }
+  render();
 }
+
+// gest rapid de glisare pe card (mobil)
+(function () {
+  var card = $("card"), sy = 0, st = 0;
+  card.addEventListener("touchstart", function (e) {
+    if (!isMobile() || !e.touches || !e.touches.length) return;
+    sy = e.touches[0].clientY;
+    st = card.scrollTop;
+  }, { passive: true });
+  card.addEventListener("touchend", function (e) {
+    if (!isMobile() || !e.changedTouches || !e.changedTouches.length) return;
+    var dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dy) < 42 || st > 4) return;
+    var isM = card.classList.contains("multi");
+    if (dy < -42) {
+      if (cardSizeMode === "mini") setCardMode("");
+      else if (cardSizeMode === "") setCardMode("exp");
+    } else if (dy > 42) {
+      if (cardSizeMode === "exp") setCardMode("");
+      else if (cardSizeMode === "" && isM) setCardMode("mini");
+      else if (cardSizeMode === "") closeCard();
+    }
+  }, { passive: true });
+})();
 
 // ------------------------------------------------------------- căutare
 var hits = [], hi = -1;
 function search() {
   var q = fold($("q").value.trim()), box = $("results");
   $("qx").style.display = q ? "block" : "none";
-  if (!q) { box.style.display = "none"; hits = []; return; }
+  if (!q) { box.style.display = "none"; hits = []; notifyOverlay(); return; }
   var words = q.split(/\s+/);
   var t = towns.filter(function (x) { return fold(x.n).indexOf(q) === 0 || fold(x.n).indexOf(" " + q) >= 0 || fold(x.n).indexOf("-" + q) >= 0; })
                .sort(function (a, b) { return b.p - a.p; }).slice(0, 4).map(function (x) { return { town: x }; });
@@ -479,6 +1266,7 @@ function search() {
 function drawHits() {
   var box = $("results");
   box.style.display = "block";
+  notifyOverlay();
   if (!hits.length) { box.innerHTML = '<div class="empty">Nimic găsit. Încearcă alt oraș sau alt nume.</div>'; return; }
   box.innerHTML = hits.map(function (h, i) {
     if (h.town) {
@@ -495,7 +1283,8 @@ function pick(i) {
   var h = hits[i];
   if (!h) return;
   $("results").style.display = "none";
-  if (h.town) { closeCard(); map.flyTo([h.town.lat, h.town.lon], h.town.c ? 13 : 14, { duration: 0.8 }); }
+  notifyOverlay();
+  if (h.town) { closeCard(); map.flyTo({ center: [h.town.lon, h.town.lat], zoom: h.town.c ? 12 : 13, padding: visiblePadding(false), duration: 750 }); }
   else select(h.place.id, true);
   $("q").blur();
 }
@@ -508,9 +1297,14 @@ $("q").addEventListener("keydown", function (e) {
 });
 $("qx").onclick = function () { $("q").value = ""; search(); $("q").focus(); };
 $("results").addEventListener("mousedown", function (e) { var r = e.target.closest(".res"); if (r) { e.preventDefault(); pick(+r.getAttribute("data-i")); } });
-document.addEventListener("mousedown", function (e) { if (!e.target.closest("#panel")) $("results").style.display = "none"; if (!e.target.closest("#ctx")) $("ctx").style.display = "none"; });
+$("results").addEventListener("touchstart", function (e) { var r = e.target.closest(".res"); if (r) { e.preventDefault(); pick(+r.getAttribute("data-i")); } }, { passive: false });
+document.addEventListener("mousedown", function (e) {
+  if (!e.target.closest("#panel")) { $("results").style.display = "none"; }
+  if (!e.target.closest("#ctx")) { $("ctx").style.display = "none"; }
+  notifyOverlay();
+});
 
-// ------------------------------------------------------------- filtre, butoane
+// ------------------------------------------------------------- filtre, butoane, interacțiune hartă
 Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (c) {
   c.onclick = function () {
     var f = c.getAttribute("data-f");
@@ -521,42 +1315,90 @@ Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (c) {
 });
 function syncChips() { Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (c) { c.classList.toggle("on", !!filt[c.getAttribute("data-f")]); }); }
 function sendFilters() { send({ type: "filters", a: filt.a, l: filt.l, site: filt.site }); }
-$("zin").onclick = function () { map.zoomIn(1); };
-$("zout").onclick = function () { map.zoomOut(1); };
-$("home").onclick = function () { closeCard(); map.flyToBounds(RO, { duration: 0.8 }); };
-// harta privită de departe (toată țara sau o regiune) → Google Maps pe București; apropiată de un oraș → acel oraș
+$("zin").onclick = function () { map.zoomIn({ duration: 250 }); };
+$("zout").onclick = function () { map.zoomOut({ duration: 250 }); };
+$("home").onclick = function () { closeCard(); map.fitBounds(RO_ML, { padding: visiblePadding(false), duration: 700 }); };
 function gmapsArea(term) {
-  var c = map.getCenter(), z = Math.round(Math.max(13, Math.min(17, map.getZoom())));
-  if (map.getZoom() < 10) { c = { lat: 44.4355, lng: 26.1025 }; z = 13; }
+  var c = map.getCenter(), z = Math.round(Math.max(13, Math.min(17, map.getZoom() + 1)));
+  if (map.getZoom() < 9) { c = { lat: 44.4355, lng: 26.1025 }; z = 13; }
   return "https://www.google.com/maps/search/" + encodeURIComponent(term) + "/@" + c.lat.toFixed(5) + "," + c.lng.toFixed(5) + "," + z + "z";
 }
 $("gm").onclick = function () { send({ type: "open", url: gmapsArea("anticariat") }); };
 
-// meniul de clic-dreapta
 var ctxAt = null;
-map.on("contextmenu", function (e) {
-  ctxAt = e.latlng;
+function openContextAt(pt, lngLat) {
+  ctxAt = { lat: lngLat.lat, lng: lngLat.lng };
   var m = $("ctx");
   m.innerHTML =
     '<button data-a="ga"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></span>Caută anticariate aici pe Google Maps</button>' +
     '<button data-a="gl"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></span>Caută librării aici pe Google Maps</button>' +
     '<button data-a="copy"><span class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg></span>Copiază coordonatele</button>';
   m.style.display = "block";
-  var W = window.innerWidth, H = window.innerHeight, x = e.containerPoint.x, y = e.containerPoint.y;
-  m.style.left = Math.min(x, W - m.offsetWidth - 8) + "px";
-  m.style.top = Math.min(y, H - m.offsetHeight - 8) + "px";
-});
+  var W = window.innerWidth, H = window.innerHeight;
+  m.style.left = Math.min(Math.max(8, pt.x), W - m.offsetWidth - 8) + "px";
+  m.style.top = Math.min(Math.max(8, pt.y), H - m.offsetHeight - 8) + "px";
+  notifyOverlay();
+}
+
+map.on("contextmenu", function (e) { openContextAt(e.point, e.lngLat); });
+(function () {
+  var canvas = map.getCanvas();
+  var timer = null, sx = 0, sy = 0;
+  function cancel() { if (timer) { clearTimeout(timer); timer = null; } }
+  canvas.addEventListener("touchstart", function (e) {
+    cancel();
+    if (!e.touches || e.touches.length !== 1) return;
+    var r = canvas.getBoundingClientRect();
+    sx = e.touches[0].clientX - r.left;
+    sy = e.touches[0].clientY - r.top;
+    timer = setTimeout(function () {
+      timer = null;
+      openContextAt({ x: sx, y: sy }, map.unproject([sx, sy]));
+    }, 550);
+  }, { passive: true });
+  canvas.addEventListener("touchmove", function (e) {
+    if (!timer || !e.touches || !e.touches.length) return;
+    var r = canvas.getBoundingClientRect();
+    var dx = (e.touches[0].clientX - r.left) - sx, dy = (e.touches[0].clientY - r.top) - sy;
+    if (dx * dx + dy * dy > 64) cancel();
+  }, { passive: true });
+  canvas.addEventListener("touchend", cancel, { passive: true });
+  canvas.addEventListener("touchcancel", cancel, { passive: true });
+})();
+
 $("ctx").addEventListener("click", function (e) {
   var b = e.target.closest("button"); if (!b || !ctxAt) return;
   var a = b.getAttribute("data-a"), ll = ctxAt.lat.toFixed(6) + "," + ctxAt.lng.toFixed(6);
   $("ctx").style.display = "none";
-  if (a === "add") send({ type: "add", lat: ctxAt.lat, lon: ctxAt.lng });
-  else if (a === "ga" || a === "gl") {
-    var z = Math.round(Math.max(13, Math.min(17, map.getZoom())));
+  notifyOverlay();
+  if (a === "ga" || a === "gl") {
+    var z = Math.round(Math.max(13, Math.min(17, map.getZoom() + 1)));
     send({ type: "open", url: "https://www.google.com/maps/search/" + (a === "ga" ? "anticariat" : "librărie") + "/@" + ll + "," + z + "z" });
+  } else if (a === "copy") {
+    send({ type: "copy", text: ll });
+    toast("Coordonatele au fost copiate: " + ll);
   }
-  else if (a === "copy") { send({ type: "copy", text: ll }); toast("Coordonatele au fost copiate: " + ll); }
 });
+
+map.on("click", function (e) {
+  var wasMenu = $("ctx").style.display === "block" || $("results").style.display === "block";
+  $("ctx").style.display = "none";
+  $("results").style.display = "none";
+  var layers = ["price-tags", "pins-sel", "pins-avail", "pins-normal", "pins-dim", "clusters"].filter(function (l) { return !!map.getLayer(l); });
+  var box = [[e.point.x - 16, e.point.y - 16], [e.point.x + 16, e.point.y + 16]];
+  var feats = layers.length ? map.queryRenderedFeatures(box, { layers: layers }) : [];
+  if (feats.length) {
+    var p = feats[0].properties || {};
+    if (p.kind === "pin" && p.id) { select(p.id, false); return; }
+    if (p.kind === "cluster" && p.gkey && clusterGroupsByKey[p.gkey]) {
+      var g = clusterGroupsByKey[p.gkey];
+      map.fitBounds(boundsOf(g), { padding: visiblePadding(false), maxZoom: Math.max(map.getZoom() + 2, 13.5), duration: 550 });
+      return;
+    }
+  }
+  if (wasMenu) notifyOverlay();
+});
+
 function toast(t, ms) { var el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = "none"; }, ms || 2600); }
 $("busyStop").addEventListener("click", function () { send({ type: "cancelRefresh" }); });
 $("mapdlGo").onclick = function () { send({ type: "mapDownload" }); };
@@ -565,22 +1407,35 @@ $("mapdlLater").onclick = function () {
   else { $("mapdl").classList.remove("show"); send({ type: "mapLater" }); }
 };
 
-// linkurile și butoanele „data-open” se deschid în browserul implicit
 document.addEventListener("click", function (e) {
   var o = e.target.closest("[data-open]");
   if (o) { e.preventDefault(); send({ type: "open", url: o.getAttribute("data-open") }); return; }
   var a = e.target.closest("a[href]");
   if (a && /^(https?:|mailto:|tel:)/i.test(a.getAttribute("href"))) { e.preventDefault(); send({ type: "open", url: a.getAttribute("href") }); }
 });
-document.addEventListener("keydown", function (e) { if (e.key === "Escape") { $("ctx").style.display = "none"; closeCard(); } });
+
+window.__handleBack = function () {
+  if ($("ctx").style.display === "block") { $("ctx").style.display = "none"; notifyOverlay(); return true; }
+  if ($("results").style.display === "block") { $("results").style.display = "none"; $("q").blur(); notifyOverlay(); return true; }
+  if ($("card").classList.contains("show")) {
+    if (!multiListOpen && selectedStoreOrder.length >= 2) { backToMultiCard(); return true; }
+    closeCard();
+    return true;
+  }
+  notifyOverlay();
+  return false;
+};
+document.addEventListener("keydown", function (e) { if (e.key === "Escape") window.__handleBack(); });
 
 var viewTimer = null;
 map.on("moveend zoomend", function () {
   render();
   clearTimeout(viewTimer);
-  viewTimer = setTimeout(function () { var c = map.getCenter(); send({ type: "view", lat: c.lat, lon: c.lng, zoom: map.getZoom() }); }, 600);
+  viewTimer = setTimeout(function () {
+    var c = map.getCenter();
+    send({ type: "view", lat: c.lat, lon: c.lng, zoom: Math.round(map.getZoom() + 1) });
+  }, 600);
 });
-map.on("click", function () { $("ctx").style.display = "none"; });
 
 // ------------------------------------------------------------- mesajele aplicației
 function applyTheme(m) {
@@ -592,15 +1447,23 @@ function applyTheme(m) {
   r.setProperty("--shadow", m.dark ? "0 6px 24px rgba(0,0,0,.45)" : "0 4px 18px rgba(30,40,60,.16)");
   var was = dark; dark = !!m.dark;
   document.body.classList.toggle("dark", dark);
-  if (was !== dark || !tiles) setTiles();
+  if (rawVectorStyle) {
+    if (was !== dark) applyVectorStyle();
+    else if (styleReady) { resetDynamicSprites(); syncOverlayData(); }
+  } else if (styleReady) {
+    if (map.getLayer("bg")) map.setPaintProperty("bg", "background-color", cssVar("--bg", "#0a0e1a"));
+    resetDynamicSprites();
+    render();
+  }
 }
+
 function onMessage(m) {
   if (!m || !m.type) return;
   if (m.type === "theme") applyTheme(m);
   else if (m.type === "data") {
     places = m.places || []; towns = m.towns || []; byId = {};
     places.forEach(function (p) { byId[p.id] = p; });
-    if (selected && !byId[selected]) { selected = null; $("card").classList.remove("show"); }
+    if (selected && !byId[selected]) { selected = null; $("card").classList.remove("show"); notifyOverlay(); }
     else if (selected) showCard(byId[selected]);
     $("src").innerHTML = "Date: OpenStreetMap" + (m.osmDate ? " · " + esc(m.osmDate) : "");
     render();
@@ -608,30 +1471,64 @@ function onMessage(m) {
     if ($("q").value.trim() && document.activeElement === $("q")) search();
   }
   else if (m.type === "view") {
-    if (m.zoom) map.setView([m.lat, m.lon], m.zoom, { animate: false });
+    if (m.zoom) map.jumpTo({ center: [m.lon, m.lat], zoom: Math.max(4.5, m.zoom - 1) });
   }
   else if (m.type === "filters") { filt.a = m.a !== false; filt.l = m.l !== false; filt.site = !!m.site; syncChips(); render(); }
   else if (m.type === "focus") { if (byId[m.id]) select(m.id, true); }
   else if (m.type === "busy") { $("busyText").textContent = m.text || ""; $("busy").classList.toggle("show", !!m.text); }
   else if (m.type === "toast") toast(m.text || "", m.ms || 6000);
   else if (m.type === "search") { $("q").value = m.text || ""; $("q").focus(); search(); }
+  else if (m.type === "availOff") {
+    avail = null; focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false;
+    $("card").classList.remove("show", "multi", "exp", "mini"); cardSizeMode = ""; notifyOverlay();
+    showAvail(false); render();
+  }
   else if (m.type === "avail") {
-    // {title, stores: {nume magazin: {title, price, url, stock}}, focus: nume magazin (opțional)}
-    avail = m.stores && Object.keys(m.stores).length ? { title: m.title || "", stores: m.stores } : null;
-    render();
-    showAvail(!m.focus);
-    if (avail && m.focus) {
-      var mine = availPlaces().filter(function (p) { return p.store === m.focus; });
-      if (mine.length) fitAvail(mine); else toast("„" + m.focus + "” nu are adrese pe hartă.", 6000);
+    var pmap = {}, plist = [];
+    (m.priceStores || []).forEach(function (s) {
+      if (s && (!m.stores || m.stores[s])) { pmap[s] = 1; if (plist.indexOf(s) < 0) plist.push(s); }
+    });
+    avail = m.stores && Object.keys(m.stores).length ? { title: m.title || "", stores: m.stores, priceMap: pmap } : null;
+    focusedStore = m.focus || null;
+    selectedStoreOrder = plist.slice();
+    expandedMultiStores = {};
+    if (plist.length) {
+      focusStores = {};
+      plist.forEach(function (s) { focusStores[s] = 1; });
+    } else if (m.focus) {
+      focusStores = {};
+      focusStores[m.focus] = 1;
+    } else {
+      focusStores = null;
     }
-    if (selected && byId[selected]) showCard(byId[selected]);
+    if (m.focus || plist.length) selected = null;
+    multiListOpen = false;
+    render();
+    var focusList = avail && hasFocusSet() ? availPlaces().filter(inFocusSet) : [];
+    showAvail(!m.focus && plist.length === 0);
+    if (avail && plist.length >= 2) {
+      showMultiCard(false);
+      if (focusList.length) fitAvail(focusList, true, true);
+    } else if (avail && (m.focus || plist.length === 1)) {
+      var targetStore = m.focus || plist[0];
+      var mine = availPlaces().filter(function (p) { return p.store === targetStore; });
+      if (mine.length) fitAvail(mine, true, false);
+      else {
+        focusedStore = null; focusStores = null; selectedStoreOrder = [];
+        toast("„" + targetStore + "” nu are adrese pe hartă.", 6000);
+        render();
+      }
+    }
+    if (selected && byId[selected] && !multiListOpen) showCard(byId[selected]);
   }
   else if (m.type === "vector") { if (m.base) useVector(m.base, m.ver || ""); }
-  else if (m.type === "vectorOff") { if (vector) { map.removeLayer(vector); vector = null; } vectorBase = null; useVector.ver = null; setTiles(); }
+  else if (m.type === "vectorOff") {
+    rawVectorStyle = null; vectorBase = null; vectorVer = ""; styleReady = false;
+    map.setStyle(blankStyle());
+  }
   else if (m.type === "mapdl") {
-    // starea hărții detaliate: {state: "offer" | "progress" | "error", text, size, pct}
     var box = $("mapdl");
-    if (m.state === "hide" || vector) { box.classList.remove("show"); return; }
+    if (m.state === "hide" || vectorBase) { box.classList.remove("show"); return; }
     box.classList.add("show");
     $("mapdlTitle").textContent = m.title || "Harta detaliată nu e descărcată";
     $("mapdlText").textContent = m.text || "";

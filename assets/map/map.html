@@ -14,16 +14,23 @@
   --shadow: 0 6px 24px rgba(0,0,0,.35);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px var(--font), "Segoe UI", sans-serif; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px var(--font), "Segoe UI", sans-serif; color-scheme: light; }
+body.dark { color-scheme: dark; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; margin: 8px 0; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--soft) 72%, transparent); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
 button { font: inherit; color: inherit; }
 .ico { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
 #map { position: absolute; inset: 0; background: var(--bg); }
 .leaflet-container { background: var(--bg); font: inherit; outline: none; }
 .leaflet-tile-pane { transition: filter .3s; filter: grayscale(.85) contrast(.92) brightness(1.04); }
 body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(.8) brightness(.78) contrast(.92); }
-/* harta vectorială (MapLibre, desenată din harta descărcată); în tema întunecată, aceleași culori inversate */
-.leaflet-gl-layer { transition: filter .3s; }
-body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35) brightness(.82) contrast(.9); }
+/* harta vectorială (MapLibre, desenată din harta descărcată): elimină filtrul dublu de pe tile-pane */
+body.vector .leaflet-tile-pane { filter: none; }
+.leaflet-gl-layer { transition: filter .3s; filter: grayscale(.82) contrast(.96) brightness(1.02); }
+body.dark .leaflet-gl-layer { filter: grayscale(.76) brightness(.53) contrast(1.28); }
 .leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 80%, transparent) !important; color: var(--muted); font-size: 11px; border-radius: 6px 0 0 0; }
 .leaflet-control-attribution a { color: var(--soft); }
 
@@ -98,16 +105,33 @@ body.dark .leaflet-gl-layer { filter: invert(1) hue-rotate(180deg) grayscale(.35
 .cl.big { width: 44px; height: 44px; }
 .cl.big span { width: 33px; height: 33px; font-size: 13px; }
 /* cartea căutată la Disponibilitate: verde unde e în stoc, restul estompat */
+.pin-wrap { position: relative; display: grid; place-items: center; }
 .pin.avail { background: var(--avail); }
 .pinb.avail .p { fill: var(--avail); }
 .pin.avail, .pinb.avail { animation: glow 1.8s ease-in-out infinite; }
+.pin.avail.avail-faded, .pinb.avail.avail-faded { opacity: .34; animation: none; filter: saturate(.75); }
+.price-tag { position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); background: color-mix(in srgb, var(--surface) 95%, transparent); color: var(--text); border: 1.5px solid var(--avail); border-radius: 10px; padding: 1px 7px; font-weight: 600; font-size: 11px; line-height: 1.35; white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,.45); pointer-events: auto; letter-spacing: .1px; }
+.price-tag .pt-n { color: var(--text); font-weight: 600; }
+.price-tag .pt-sep { color: var(--muted); }
+.price-tag b { color: color-mix(in srgb, var(--avail) 82%, var(--text)); font-weight: 700; }
+.pin-wrap.faded .price-tag { opacity: .38; filter: saturate(.75); }
 @keyframes glow { 50% { filter: drop-shadow(0 0 6px var(--avail)); } }
 .dim { opacity: .38; }
+.dim-deep { opacity: .20; }
 .cl.av span { box-shadow: 0 0 0 3px var(--avail); }
 .dot.avail { background: var(--avail); }
 #availbar { position: absolute; top: 12px; left: 364px; right: 62px; z-index: 1001; padding: 8px 8px 8px 14px; display: none; align-items: center; gap: 10px; max-width: 640px; margin: 0 auto; }
 body:has(#card.show) #availbar { right: 434px; }
-@media (max-width: 760px) { #availbar, body:has(#card.show) #availbar { left: 12px; right: 62px; top: auto; bottom: 26px; } }
+body:has(#card.show.multi) #availbar { right: 466px; }
+@media (max-width: 1180px) {
+  body:has(#card.show) #availbar { flex-wrap: wrap; row-gap: 6px; }
+  body:has(#card.show) #availbar .t { flex-basis: calc(100% - 24px); }
+  body:has(#card.show) #availbar .btn:first-of-type { margin-left: 22px; }
+}
+@media (max-width: 1020px) {
+  body:has(#card.show) #availbar, body:has(#card.show.multi) #availbar { left: 12px; right: auto; width: 340px; max-width: calc(100% - 24px); top: 174px; z-index: 999; margin: 0; }
+}
+@media (max-width: 760px) { #availbar, body:has(#card.show) #availbar, body:has(#card.show.multi) #availbar { left: 12px; right: 62px; width: auto; top: auto; bottom: 26px; z-index: 1001; } }
 #availbar.show { display: flex; }
 #availbar .t { flex: 1; min-width: 0; }
 #availbar .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -133,7 +157,30 @@ body:has(#card.show) #availbar { right: 434px; }
 
 /* cardul */
 #card { position: absolute; top: 12px; right: 62px; z-index: 1001; width: 360px; max-height: calc(100% - 24px); overflow: auto; padding: 16px 16px 12px; display: none; }
+#card.multi { width: 392px; }
 #card.show { display: block; animation: in .14s ease-out; }
+.mcard-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mitem { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface2); transition: border-color .14s, background .14s; }
+.mitem:hover { background: var(--hover); border-color: color-mix(in srgb, var(--avail) 55%, var(--border)); }
+.mitem.on { border-color: var(--avail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--avail) 45%, transparent); }
+.mitem-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: space-between; }
+.mitem-price { color: color-mix(in srgb, var(--avail) 82%, var(--text)); font-weight: 700; font-size: 12.5px; background: color-mix(in srgb, var(--avail) 14%, transparent); border: 1px solid color-mix(in srgb, var(--avail) 45%, var(--border)); border-radius: 8px; padding: 1px 8px; }
+.mitem-book { margin-top: 5px; font-size: 12.5px; color: var(--text); font-weight: 500; }
+.mitem-meta { margin-top: 6px; font-size: 12px; color: var(--soft); display: grid; gap: 4px; }
+.mitem-meta a { color: var(--site); text-decoration: none; }
+.mitem-meta a:hover { text-decoration: underline; }
+.mrow { display: flex; gap: 8px; align-items: flex-start; }
+.mrow .ico { color: var(--muted); width: 15px; flex: none; padding-top: 2px; text-align: center; font-size: 12.5px; }
+.mrow .mv { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mrow .mv b { color: var(--text); font-weight: 600; }
+.mitem-locs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.mloc { font-size: 11px; padding: 3px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--soft); cursor: pointer; }
+.mloc:hover, .mloc.on { border-color: var(--avail); color: var(--text); background: color-mix(in srgb, var(--avail) 12%, var(--surface)); }
+.mloc-detail { margin-top: 8px; padding: 9px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--avail) 45%, var(--border)); background: color-mix(in srgb, var(--surface) 75%, var(--surface2)); }
+.mloc-detail-head { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.mloc-detail .note { margin-top: 4px; font-size: 11.5px; }
+.mitem-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mitem-actions .btn { height: 28px; padding: 0 10px; font-size: 12px; }
 @keyframes in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
 .badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 11px; font-weight: 600; background: var(--surface2); color: var(--soft); border: 1px solid var(--border); }
@@ -263,10 +310,11 @@ function useVector(base, ver) {
     if (tiles) { map.removeLayer(tiles); tiles = null; }
     if (vector) map.removeLayer(vector);
     vector = gl.addTo(map);
+    document.body.classList.add("vector");
     if (!useVector.attr) { useVector.attr = true; map.attributionControl.addAttribution(OSM_ATTR); }
     vector.getMaplibreMap().on("error", function (e) { if (window.console) console.log("harta:", e && e.error && e.error.message); });
     $("mapdl").classList.remove("show");
-  }).catch(function (e) { vectorBase = null; toast("Harta detaliată nu s-a putut deschide: " + e.message, 8000); setTiles(); });
+  }).catch(function (e) { document.body.classList.remove("vector"); vectorBase = null; toast("Harta detaliată nu s-a putut deschide: " + e.message, 8000); setTiles(); });
 }
 map.fitBounds(RO);
 setTiles();
@@ -282,12 +330,40 @@ function shape(k, cls) { return k === "a" ? '<i class="shape a ' + cls + '"></i>
 
 // cartea verificată la Disponibilitate: magazinele (numele din listă) în care e în stoc → rezultatul lor
 var avail = null;
+var focusedStore = null;
+var focusStores = null;
+var selectedStoreOrder = [];
+var multiListOpen = false;
+var expandedMultiStores = {};
 function availOf(p) { return avail && p.store ? avail.stores[p.store] || null : null; }
-function pinState(p) { return availOf(p) ? " avail" : avail ? " dim" : ""; }
-function pinHtml(p, small) {
-  if (p.k !== "a")
-    return '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>";
-  return '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + pinState(p) + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
+function hasFocusSet() { return !!(focusStores && Object.keys(focusStores).length > 0); }
+function inFocusSet(p) { return !!(hasFocusSet() && p.store && focusStores[p.store]); }
+function hasPriceBadge(p) { return !!(avail && avail.priceMap && p.store && avail.priceMap[p.store] && availOf(p)); }
+function shortStoreLabel(s) { s = String(s || ""); return s.length > 22 ? s.slice(0, 21) + "…" : s; }
+function isForegroundAvail(p) {
+  if (!availOf(p)) return false;
+  if (hasFocusSet()) return inFocusSet(p);
+  if (selected) return p.id === selected;
+  if (focusedStore) return p.store === focusedStore;
+  return true;
+}
+function pinState(p) {
+  if (!avail) return "";
+  if (availOf(p)) return isForegroundAvail(p) ? " avail" : " avail avail-faded";
+  return (selected || focusedStore || hasFocusSet()) ? " dim-deep" : " dim";
+}
+function pinHtml(p, small, sz) {
+  var st = pinState(p);
+  var inner = p.k !== "a"
+    ? '<div class="pinb ' + (hasSite(p) ? "site" : "nosite") + st + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"><svg viewBox="0 0 20 16">' + BOOK + "</svg></div>"
+    : '<div class="pin ' + p.k + " " + (hasSite(p) ? "site" : "nosite") + st + (selected === p.id ? " sel" : "") + (small ? " small" : "") + '"></div>';
+  if (!hasPriceBadge(p)) return inner;
+  var a = availOf(p);
+  var nm = esc(shortStoreLabel(p.store || p.n));
+  var pr = a && a.price ? esc(a.price) : "";
+  var tagInner = pr ? ('<span class="pt-n">' + nm + '</span><span class="pt-sep"> · </span><b>' + pr + '</b>') : ('<span class="pt-n">' + nm + '</span>');
+  var fadedCls = isForegroundAvail(p) ? "" : " faded";
+  return '<div class="pin-wrap' + fadedCls + '" style="width:' + sz[0] + 'px;height:' + sz[1] + 'px">' + inner + '<span class="price-tag">' + tagInner + "</span></div>";
 }
 
 function render() {
@@ -301,7 +377,7 @@ function render() {
   list.forEach(function (p) {
     if (!b.contains([p.lat, p.lon])) return;
     inView++;
-    if (!cluster || p.id === selected || (avail && z >= 11 && availOf(p))) { singles.push(p); return; }
+    if (!cluster || p.id === selected || hasPriceBadge(p) || inFocusSet(p) || (focusedStore && p.store === focusedStore) || (avail && z >= 11 && availOf(p))) { singles.push(p); return; }
     var pt = map.project([p.lat, p.lon], z), key = Math.floor(pt.x / cell) + ":" + Math.floor(pt.y / cell);
     (groups[key] = groups[key] || []).push(p);
   });
@@ -313,8 +389,9 @@ function render() {
     lat /= g.length; lon /= g.length;
     var pct = Math.round(site * 100 / g.length), big = g.length >= 20;
     var ring = "conic-gradient(var(--site) 0 " + pct + "%, var(--nosite) " + pct + "% 100%)";
+    var dimCluster = (avail && (!av || selected || focusedStore || hasFocusSet())) ? " dim" : "";
     var m = L.marker([lat, lon], {
-      icon: L.divIcon({ className: "", html: '<div class="cl' + (big ? " big" : "") + (av ? " av" : avail ? " dim" : "") + '" style="background:' + ring + '"><span>' + g.length + "</span></div>",
+      icon: L.divIcon({ className: "", html: '<div class="cl' + (big ? " big" : "") + (av && !selected && !focusedStore ? " av" : "") + dimCluster + '" style="background:' + ring + '"><span>' + g.length + "</span></div>",
         iconSize: big ? [44, 44] : [36, 36], iconAnchor: big ? [22, 22] : [18, 18] }),
       keyboard: false
     });
@@ -331,8 +408,8 @@ function render() {
     var s = small ? 11 : 14, sel = p.id === selected;
     var sz = p.k === "a" ? [s, s] : small ? [17, 14] : [22, 18];
     var m = L.marker([p.lat, p.lon], {
-      icon: L.divIcon({ className: "", html: pinHtml(p, small), iconSize: sz, iconAnchor: [sz[0] / 2, sz[1] / 2] }),
-      keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1000 : availOf(p) ? 500 : 0
+      icon: L.divIcon({ className: "", html: pinHtml(p, small, sz), iconSize: sz, iconAnchor: [sz[0] / 2, sz[1] / 2] }),
+      keyboard: false, riseOnHover: true, zIndexOffset: sel ? 1500 : hasPriceBadge(p) ? 900 : availOf(p) ? (isForegroundAvail(p) ? 600 : 250) : 0
     });
     m.bindTooltip(esc(p.n) + (p.city ? ' <span style="color:var(--muted)">· ' + esc(p.city) + "</span>" : ""), { direction: "top", offset: [0, -8], className: "tip" });
     m.on("click", function () { select(p.id, false); });
@@ -369,7 +446,8 @@ function showCard(p) {
           : p.src === "site" ? "Adresa de pe pagina magazinului (poziție geocodată cu OpenStreetMap)"
           : "Adăugat de tine";
   if (p.srcUrl) src += ' · <a href="' + esc(p.srcUrl) + '" title="' + esc(p.srcUrl) + '">' + (p.src === "osm" ? "adresă și program de pe pagina magazinului" : "pagina sursă") + "</a>";
-  var h = '<div class="head">' +
+  var h = (multiListOpen || selectedStoreOrder.length >= 2 ? '<div style="margin-bottom:8px"><button class="btn" onclick="backToMultiCard()" style="height:26px;font-size:12px">&#x2190; Înapoi la cele ' + selectedStoreOrder.length + ' magazine selectate</button></div>' : "") +
+    '<div class="head">' +
     '<span class="badge">' + shape(p.k, site ? "site" : "nosite") + (p.k === "a" ? "Anticariat" : "Librărie") + "</span>" +
     '<span class="badge ' + (site ? "site" : "nosite") + '">' + (site ? "are site" : "fără site") + "</span>" +
     (p.store ? '<span class="badge" title="Se verifică în pagina Disponibilitate">în lista de magazine</span>' : "") +
@@ -393,8 +471,183 @@ function showCard(p) {
     "</div>" +
     '<div class="foot"><span>' + src + "</span></div>";
   var c = $("card");
+  c.classList.remove("multi");
   c.innerHTML = h;
   c.classList.remove("show"); void c.offsetWidth; c.classList.add("show");
+}
+function storeCardId(name) { return "ms-" + encodeURIComponent(name); }
+function focusMultiPin(id) {
+  var p = byId[id];
+  if (!p) return;
+  selected = id;
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.6 });
+  if (multiListOpen) showMultiCard();
+  render();
+}
+function openSingleFromMulti(id) {
+  var p = byId[id];
+  if (!p) return;
+  selected = id;
+  multiListOpen = false;
+  showCard(p);
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.6 });
+  render();
+}
+function backToMultiCard() {
+  selected = null;
+  showMultiCard();
+  var list = availPlaces().filter(inFocusSet);
+  if (list.length) fitAvail(list, true, true);
+  render();
+}
+function clearFocusSelection() {
+  selected = null;
+  focusedStore = null;
+  focusStores = null;
+  selectedStoreOrder = [];
+  multiListOpen = false;
+  expandedMultiStores = {};
+  if (avail) avail.priceMap = {};
+  var c = $("card");
+  c.classList.remove("show", "multi");
+  showAvail(false);
+  render();
+  send({ type: "availClearFocus" });
+}
+function mrow(icon, html) { return html ? '<div class="mrow"><span class="ico">' + icon + '</span><div class="mv">' + html + '</div></div>' : ""; }
+function originOf(u) { try { var m = String(u || "").match(/^https?:\/\/[^/]+/i); return m ? m[0] + "/" : ""; } catch (e) { return ""; } }
+function uniformHoursOf(pins) {
+  if (!pins || !pins.length) return "";
+  var first = String(pins[0].h || "").trim();
+  if (!first) return "";
+  var norm0 = first.replace(/\s+/g, " ").toLowerCase();
+  for (var i = 1; i < pins.length; i++) {
+    var cur = String(pins[i].h || "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!cur || cur !== norm0) return "";
+  }
+  return first;
+}
+function toggleExpandStore(idx) {
+  var nm = selectedStoreOrder[idx];
+  if (!nm) return;
+  expandedMultiStores[nm] = !expandedMultiStores[nm];
+  showMultiCard();
+}
+function branchMetaHtml(p, fallbackWeb, hideHours) {
+  var addr = [p.st, [p.pc, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  var web = p.web || fallbackWeb || "";
+  var out = "";
+  if (addr) out += mrow("&#xE707;", esc(addr) + (p.approx ? '<div class="note">Poziție aproximativă: adresa nu are număr exact.</div>' : ""));
+  if (!hideHours && p.h) out += mrow("&#xE823;", hoursHtml(p.h));
+  if (p.ph) out += mrow("&#xE717;", p.ph.split(/\s*[;,]\s*/).slice(0, 2).map(function (x) { return '<a href="tel:' + esc(x.replace(/[^\d+]/g, "")) + '">' + esc(x) + "</a>"; }).join(", "));
+  if (web) out += mrow("&#xE774;", '<a href="' + esc(web) + '">' + esc(shortUrl(web)) + "</a>");
+  if (p.fb) out += mrow("&#xE8BD;", '<a href="' + esc(p.fb) + '">Facebook</a>');
+  if (p.em) out += mrow("&#xE715;", '<a href="mailto:' + esc(p.em) + '">' + esc(p.em) + "</a>");
+  return out;
+}
+function showMultiCard() {
+  if (!avail || !selectedStoreOrder.length) return;
+  multiListOpen = true;
+  var names = selectedStoreOrder.slice();
+  var allPins = availPlaces();
+  var focusPins = allPins.filter(inFocusSet);
+  var selStore = selected && byId[selected] ? byId[selected].store : null;
+
+  var h = '<div class="head">' +
+    '<span class="badge" style="color:var(--avail);border-color:color-mix(in srgb,var(--avail) 50%,var(--border))"><i class="dot avail"></i>' + names.length + ' magazine selectate</span>' +
+    (focusPins.length ? '<button class="btn" style="height:24px;padding:0 8px;font-size:11px" onclick="fitAvail(availPlaces().filter(inFocusSet),true,true)">Cuprinde toate</button>' : "") +
+    '<button class="close ico" title="Deselectează și revino la toate magazinele disponibile (Esc)" onclick="clearFocusSelection()">&#xE711;</button></div>' +
+    '<h2>' + esc(avail.title) + '</h2>' +
+    '<div class="sub">Doar magazinele selectate sunt în prim-plan; închide lista pentru a le reafișa pe toate.</div>' +
+    '<div class="mcard-list">';
+
+  names.forEach(function (nm, nmIdx) {
+    var info = avail.stores[nm] || {};
+    var pins = allPins.filter(function (p) { return p.store === nm; });
+    var activeItem = selStore === nm;
+    var prLabel = info.price ? esc(info.price) : (info.stock === false ? "Stoc necunoscut" : "În stoc");
+    var catLabel = pins.length ? (pins[0].k === "a" ? "Anticariat" : "Librărie") : (info.cat || "Online");
+    var fallbackWeb = info.url ? originOf(info.url) : "";
+
+    h += '<div class="mitem' + (activeItem ? " on" : "") + '" id="' + storeCardId(nm) + '">';
+    h += '<div class="mitem-head"><div><b>' + esc(nm) + '</b> <span class="badge" style="margin-left:4px">' + esc(catLabel) + '</span></div>' +
+         '<span class="mitem-price">' + prLabel + '</span></div>';
+    if (info.title) {
+      h += '<div class="mitem-book">' + esc(info.title) +
+           (info.kind ? ' <span style="color:var(--muted)">· ' + esc(info.kind) + '</span>' : "") +
+           (info.hits > 1 ? ' <span style="color:var(--muted)">(+' + (info.hits - 1) + ')</span>' : "") + '</div>';
+    }
+    if (pins.length === 1) {
+      var p = pins[0];
+      var bMeta = branchMetaHtml(p, fallbackWeb, false);
+      if (bMeta || p.note) {
+        h += '<div class="mitem-meta">' + bMeta + (p.note ? '<div class="note">' + esc(p.note) + '</div>' : "") + '</div>';
+      }
+      h += '<div class="mitem-actions">' +
+           '<button class="btn primary" onclick="focusMultiPin(\'' + p.id + '\')"><span class="ico">&#xE707;</span>Arată pe hartă</button>' +
+           (info.url ? '<button class="btn" data-open="' + esc(info.url) + '"><span class="ico">&#xE8A7;</span>Oferta</button>' : "") +
+           '<button class="btn" data-open="' + esc(gmapsUrl(p)) + '">Google Maps</button>' +
+           '<button class="btn" onclick="openSingleFromMulti(\'' + p.id + '\')">Fișă</button>' +
+           '</div>';
+    } else if (pins.length > 1) {
+      var commonH = uniformHoursOf(pins);
+      var selPin = selected ? pins.filter(function (x) { return x.id === selected; })[0] || null : null;
+      var commonWeb = fallbackWeb || (pins[0] && pins[0].web ? pins[0].web : "");
+      h += '<div class="mitem-meta">';
+      if (commonH) h += mrow("&#xE823;", hoursHtml(commonH));
+      if (!selPin && commonWeb) h += mrow("&#xE774;", '<a href="' + esc(commonWeb) + '">' + esc(shortUrl(commonWeb)) + "</a>");
+      h += mrow("&#xE707;", pins.length + " sedii pe hartă (clic pe un sediu pentru detalii și focalizare):");
+      h += '</div>';
+
+      var isExp = !!expandedMultiStores[nm];
+      var shownPins = isExp ? pins : pins.slice(0, 12);
+      if (!isExp && selPin && shownPins.indexOf(selPin) < 0) shownPins = shownPins.concat([selPin]);
+      h += '<div class="mitem-locs">';
+      shownPins.forEach(function (p) {
+        var lbl = [p.city, p.st].filter(Boolean).join(" — ") || p.n;
+        h += '<button class="mloc' + (selected === p.id ? " on" : "") + '" onclick="focusMultiPin(\'' + p.id + '\')">' + esc(lbl) + '</button>';
+      });
+      if (pins.length > 12) {
+        h += '<button class="mloc" onclick="toggleExpandStore(' + nmIdx + ')">' + (isExp ? "Mai puține" : "+" + (pins.length - 12) + " sedii") + "</button>";
+      }
+      h += '</div>';
+
+      if (selPin) {
+        var detMeta = branchMetaHtml(selPin, commonWeb, !!commonH);
+        h += '<div class="mloc-detail">';
+        if (selPin.n && fold(selPin.n) !== fold(nm)) {
+          h += '<div class="mloc-detail-head">' + esc(selPin.n) + (selPin.city ? ' <span style="color:var(--muted);font-weight:400">· ' + esc(selPin.city) + '</span>' : '') + '</div>';
+        }
+        if (detMeta || selPin.note) {
+          h += '<div class="mitem-meta">' + detMeta + (selPin.note ? '<div class="note">' + esc(selPin.note) + '</div>' : "") + '</div>';
+        }
+        h += '<div class="mitem-actions">' +
+             (info.url ? '<button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">&#xE8A7;</span>Oferta</button>' : "") +
+             '<button class="btn" data-open="' + esc(gmapsUrl(selPin)) + '">Google Maps</button>' +
+             '<button class="btn" data-open="https://www.google.com/maps/dir/?api=1&amp;destination=' + selPin.lat.toFixed(6) + ',' + selPin.lon.toFixed(6) + '">Traseu</button>' +
+             '<button class="btn" onclick="openSingleFromMulti(\'' + selPin.id + '\')">Fișă</button>' +
+             '</div>';
+        h += '</div>';
+      } else if (info.url) {
+        h += '<div class="mitem-actions"><button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">&#xE8A7;</span>Deschide oferta pe site</button></div>';
+      }
+    } else {
+      h += '<div class="mitem-meta">' + mrow("&#xE774;", "Magazin doar online (fără sediu fizic pe hartă)" + (info.city ? " · " + esc(info.city) : "")) +
+           (fallbackWeb ? mrow("&#xE774;", '<a href="' + esc(fallbackWeb) + '">' + esc(shortUrl(fallbackWeb)) + "</a>") : "") + '</div>';
+      if (info.url) {
+        h += '<div class="mitem-actions"><button class="btn primary" data-open="' + esc(info.url) + '"><span class="ico">&#xE8A7;</span>Deschide oferta pe site</button></div>';
+      }
+    }
+    h += '</div>';
+  });
+  h += '</div>';
+
+  var c = $("card");
+  var prevScroll = c.classList.contains("multi") ? c.scrollTop : 0;
+  c.classList.add("multi");
+  c.innerHTML = h;
+  if (!c.classList.contains("show")) { void c.offsetWidth; c.classList.add("show"); }
+  else c.scrollTop = prevScroll;
 }
 function availHtml(p) {
   var a = availOf(p);
@@ -419,23 +672,42 @@ function showAvail(fit) {
   $("availbar").classList.add("show");
   if (fit && list.length) fitAvail(list);
 }
-function fitAvail(list) {
+function fitAvail(list, keepFocus, keepCardOpen) {
   list = list || availPlaces();
   if (!list.length) return;
-  closeCard();
-  if (list.length === 1) { select(list[0].id, true); return; }
+  if (!keepFocus) { focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; }
+  if (!keepCardOpen) closeCard(keepFocus);
+  if (list.length === 1 && !multiListOpen) { select(list[0].id, true); return; }
   map.flyToBounds(L.latLngBounds(list.map(function (p) { return [p.lat, p.lon]; })), { padding: [80, 80], maxZoom: 15, duration: 0.8 });
 }
-$("availFit").onclick = function () { fitAvail(); };
-$("availOff").onclick = function () { avail = null; showAvail(false); render(); if (selected) showCard(byId[selected]); send({ type: "availOff" }); };
-function closeCard() { $("card").classList.remove("show"); if (selected) { selected = null; render(); } }
+$("availFit").onclick = function () { focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; fitAvail(null, false); render(); };
+$("availOff").onclick = function () { avail = null; focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false; showAvail(false); render(); if (selected) showCard(byId[selected]); send({ type: "availOff" }); };
+function closeCard(keepFocus) {
+  $("card").classList.remove("show", "multi");
+  var changed = false;
+  if (selected) { selected = null; changed = true; }
+  if (!keepFocus && (focusedStore || hasFocusSet() || multiListOpen)) {
+    focusedStore = null; focusStores = null; selectedStoreOrder = []; multiListOpen = false;
+    if (avail) avail.priceMap = {};
+    send({ type: "availClearFocus" });
+    changed = true;
+  }
+  if (changed) render();
+}
 function select(id, fly) {
   var p = byId[id];
   if (!p) return;
   selected = id;
-  showCard(p);
+  if (multiListOpen && inFocusSet(p)) {
+    showMultiCard();
+    var el = $(storeCardId(p.store));
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  } else {
+    multiListOpen = false;
+    showCard(p);
+  }
   if (fly) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.7 });
-  else render();
+  render();
 }
 
 // ------------------------------------------------------------- căutare
@@ -596,18 +868,46 @@ function onMessage(m) {
   else if (m.type === "toast") toast(m.text || "", m.ms || 6000);
   else if (m.type === "search") { $("q").value = m.text || ""; $("q").focus(); search(); }
   else if (m.type === "avail") {
-    // {title, stores: {nume magazin: {title, price, url, stock}}, focus: nume magazin (opțional)}
-    avail = m.stores && Object.keys(m.stores).length ? { title: m.title || "", stores: m.stores } : null;
-    render();
-    showAvail(!m.focus);
-    if (avail && m.focus) {
-      var mine = availPlaces().filter(function (p) { return p.store === m.focus; });
-      if (mine.length) fitAvail(mine); else toast("„" + m.focus + "” nu are adrese pe hartă.", 6000);
+    // {title, stores: {nume magazin: {title, price, url, stock, ...}}, focus: nume magazin (opțional), priceStores: [nume...]}
+    var pmap = {}, plist = [];
+    (m.priceStores || []).forEach(function (s) {
+      if (s && (!m.stores || m.stores[s])) { pmap[s] = 1; if (plist.indexOf(s) < 0) plist.push(s); }
+    });
+    avail = m.stores && Object.keys(m.stores).length ? { title: m.title || "", stores: m.stores, priceMap: pmap } : null;
+    focusedStore = m.focus || null;
+    selectedStoreOrder = plist.slice();
+    expandedMultiStores = {};
+    if (plist.length) {
+      focusStores = {};
+      plist.forEach(function (s) { focusStores[s] = 1; });
+    } else if (m.focus) {
+      focusStores = {};
+      focusStores[m.focus] = 1;
+    } else {
+      focusStores = null;
     }
-    if (selected && byId[selected]) showCard(byId[selected]);
+    if (m.focus || plist.length) selected = null;
+    multiListOpen = false;
+    render();
+    var focusList = avail && hasFocusSet() ? availPlaces().filter(inFocusSet) : [];
+    showAvail(!m.focus && plist.length === 0);
+    if (avail && plist.length >= 2) {
+      showMultiCard();
+      if (focusList.length) fitAvail(focusList, true, true);
+    } else if (avail && (m.focus || plist.length === 1)) {
+      var targetStore = m.focus || plist[0];
+      var mine = availPlaces().filter(function (p) { return p.store === targetStore; });
+      if (mine.length) fitAvail(mine, true, false);
+      else {
+        focusedStore = null; focusStores = null; selectedStoreOrder = [];
+        toast("„" + targetStore + "” nu are adrese pe hartă.", 6000);
+        render();
+      }
+    }
+    if (selected && byId[selected] && !multiListOpen) showCard(byId[selected]);
   }
   else if (m.type === "vector") { if (m.base) useVector(m.base, m.ver || ""); }
-  else if (m.type === "vectorOff") { if (vector) { map.removeLayer(vector); vector = null; } vectorBase = null; useVector.ver = null; setTiles(); }
+  else if (m.type === "vectorOff") { document.body.classList.remove("vector"); if (vector) { map.removeLayer(vector); vector = null; } vectorBase = null; useVector.ver = null; setTiles(); }
   else if (m.type === "mapdl") {
     // starea hărții detaliate: {state: "offer" | "progress" | "error", text, size, pct}
     var box = $("mapdl");

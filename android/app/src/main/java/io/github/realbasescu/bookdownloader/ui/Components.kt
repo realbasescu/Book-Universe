@@ -130,8 +130,8 @@ fun BusyBar(busy: Boolean) {
 
 /** Linia de stare și, la cerere, sursele care n-au răspuns. */
 @Composable
-fun StatusLine(status: String, errors: List<String>) {
-    if (status.isEmpty() && errors.isEmpty()) return
+fun StatusLine(status: String, errors: List<String>, link: String? = null, onLink: (() -> Unit)? = null) {
+    if (status.isEmpty() && errors.isEmpty() && link.isNullOrBlank()) return
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.then(if (errors.isNotEmpty()) Modifier.clickable { open = !open } else Modifier)) {
@@ -142,6 +142,14 @@ fun StatusLine(status: String, errors: List<String>) {
                 Text("${errors.size}", style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.warning)
                 Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = LocalExtra.current.muted, modifier = Modifier.size(18.dp))
             }
+        }
+        if (!link.isNullOrBlank() && onLink != null) {
+            Text(
+                link,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { onLink() }.padding(top = 2.dp),
+            )
         }
         AnimatedVisibility(open) {
             Column(Modifier.padding(top = 4.dp)) {

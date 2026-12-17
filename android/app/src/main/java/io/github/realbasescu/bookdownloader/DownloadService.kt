@@ -48,11 +48,22 @@ class DownloadService : Service() {
             acquire(60 * 60 * 1000L)
         }
         scope.launch {
+            var lastNotifyMs = 0L
+            var lastActive = -1
+            var lastState: DState? = null
             combine(DownloadManager.activeCount, DownloadManager.tick) { a, _ -> a }.collect { active ->
                 if (active == 0) { stopSelfNow(); return@collect }
-                wake?.acquire(60 * 60 * 1000L)
-                if (Permissions.canNotify(this@DownloadService)) {
-                    try { NotificationManagerCompat.from(this@DownloadService).notify(Notifications.ID_PROGRESS, build()) } catch (_: SecurityException) { }
+                if (wake?.isHeld != true) wake?.acquire(60 * 60 * 1000L)
+                val items = DownloadManager.items.value.filter { it.active }
+                val curState = (items.firstOrNull { it.state == DState.DOWNLOADING } ?: items.firstOrNull())?.state
+                val nowMs = System.currentTimeMillis()
+                if (active != lastActive || curState != lastState || nowMs - lastNotifyMs >= 1000L) {
+                    lastActive = active
+                    lastState = curState
+                    lastNotifyMs = nowMs
+                    if (Permissions.canNotify(this@DownloadService)) {
+                        try { NotificationManagerCompat.from(this@DownloadService).notify(Notifications.ID_PROGRESS, build()) } catch (_: SecurityException) { }
+                    }
                 }
             }
         }
