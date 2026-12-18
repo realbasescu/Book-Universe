@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -1149,9 +1150,39 @@ namespace BookDownloader
                     if (running && cts != null) cts.Cancel();
                 };
 
+                // anunț: Windows nu are dicționarul unei limbi (detectarea merge, dar repară mai puțin)
+                var dictBanner = BuildDictionaryNotice(f);
+                Action<IEnumerable<string>> showDictNotice = langs =>
+                {
+                    var off = new HashSet<string>((settings.DictNoticeOff ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+                    var list = langs.Where(l => !off.Contains(l)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (list.Count == 0 || f.IsDisposed) return;
+                    dictBanner.Tag = list;
+                    dictBanner.Controls[0].Text = "Windows nu are dicționarul pentru: " + string.Join(", ", list.Select(MetadataDetector.SpellLexicon.LanguageName)) +
+                        ". Detectarea merge și așa, dar repară mult mai bine titlurile scanate (cuvinte rupte, diacritice, litere greșite) dacă adaugi " +
+                        (list.Count == 1 ? "limba" : "limbile") + " în Windows: Setări → Oră și limbă → Limbă și regiune → Adăugați o limbă. " +
+                        "Nu trebuie să schimbi limba Windows-ului; după instalare, pornește din nou detecția.";
+                    if (!dictBanner.Visible)
+                    {
+                        dictBanner.Visible = true;
+                        f.ClientSize = new Size(f.ClientSize.Width, f.ClientSize.Height + dictBanner.Height + S(10));
+                    }
+                };
+                f.Shown += (s, ev) =>
+                {
+                    try
+                    {
+                        if (MetadataDetector.SpellLexicon.ApiWorks() && !MetadataDetector.SpellLexicon.Available("ro"))
+                            showDictNotice(new[] { "ro" });
+                    }
+                    catch { }
+                };
+
                 btnStart.Click += async (s, ev) =>
                 {
                     if (running) return;
+                    MetadataDetector.SpellLexicon.Refresh();
+                    MetadataDetector.SpellLexicon.TakeMissingLanguages();
                     List<LibraryEntry> targets;
                     if (cmbScope.SelectedIndex == 0) targets = selectedEntries.ToList();
                     else if (cmbScope.SelectedIndex == 1) targets = incompleteEntries.ToList();
@@ -1288,6 +1319,7 @@ namespace BookDownloader
                     finally
                     {
                         running = false;
+                        try { showDictNotice(MetadataDetector.SpellLexicon.TakeMissingLanguages()); } catch { }
                         RebuildLibraryList();
                         SetStatus("Detecție metadate: " + enriched + " actualizate, " + renamed + " redenumite.", errors > 0 ? Tone.Warning : Tone.Success);
                         if (!f.IsDisposed)
@@ -1306,6 +1338,7 @@ namespace BookDownloader
                 };
 
                 Stack(f,
+                    dictBanner,
                     FieldCaption("Lucrări de analizat"), cmbScope, Gap(DockStyle.Top, 10),
                     chkOcr, chkOnline, chkRename, Gap(DockStyle.Top, 12),
                     progPanel, Gap(DockStyle.Top, 8),
@@ -1314,6 +1347,47 @@ namespace BookDownloader
 
                 f.ShowDialog(this);
             }
+        }
+
+        /// <summary>Panoul care recomandă instalarea dicționarului unei limbi în Windows (ascuns până e nevoie).</summary>
+        Panel BuildDictionaryNotice(Form owner)
+        {
+            var accent = Theme.Ink(0xFBBF24);
+            var panel = new Panel { Dock = DockStyle.Top, Height = S(150), Visible = false, BackColor = Theme.Mix(Theme.Surface, accent, 0.10f), Padding = new Padding(S(14), S(10), S(12), S(8)) };
+            panel.Paint += (s, e) =>
+            {
+                using (var b = new SolidBrush(accent)) e.Graphics.FillRectangle(b, 0, 0, S(4), panel.Height);
+            };
+            var lbl = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Text, Font = Theme.Small, UseMnemonic = false, BackColor = panel.BackColor };
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(38), FlowDirection = FlowDirection.LeftToRight, BackColor = panel.BackColor, WrapContents = false };
+            var bOpen = new NeonButton("Deschide setările de limbă", GOpen, ButtonKind.Secondary) { Margin = new Padding(0, 0, S(8), 0) };
+            var bOff = new NeonButton("Nu mai arăta", null, ButtonKind.Ghost) { Margin = new Padding(0) };
+            bOpen.Click += (s, e) =>
+            {
+                try { Process.Start("ms-settings:regionlanguage"); }
+                catch { try { Process.Start("control.exe", "/name Microsoft.Language"); } catch { } }
+            };
+            bOff.Click += (s, e) =>
+            {
+                var langs = panel.Tag as List<string>;
+                if (langs != null)
+                {
+                    var off = new HashSet<string>((settings.DictNoticeOff ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+                    foreach (var l in langs) off.Add(l);
+                    settings.DictNoticeOff = string.Join(",", off);
+                    settings.Save();
+                }
+                if (panel.Visible)
+                {
+                    panel.Visible = false;
+                    owner.ClientSize = new Size(owner.ClientSize.Width, owner.ClientSize.Height - panel.Height - S(10));
+                }
+            };
+            row.Controls.Add(bOpen);
+            row.Controls.Add(bOff);
+            panel.Controls.Add(lbl);
+            panel.Controls.Add(row);
+            return panel;
         }
 
         void ExportLibraryToXlsx()

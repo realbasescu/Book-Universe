@@ -129,6 +129,7 @@ namespace MetadataDetector
 
             // 6b. Vocabularul local pentru corectura OCR: dicționarul Windows (ro/en) + cuvintele din paginile citite
             var repairCtx = RepairContext.FromText(allDocText, DetectLanguageCode(allDocText, doc.Embedded, null));
+            SpellLexicon.NoteDocumentLanguage(repairCtx.Lang);
             if (cip != null)
             {
                 cip.Title = RepairTitleSafe(cip.Title, repairCtx, res.Trace);
@@ -2168,6 +2169,20 @@ namespace MetadataDetector
             return t;
         }
 
+        // cuvinte frecvente (fără diacritice, cum le lasă TextUtil.Fold), alese să nu se confunde între limbi
+        static readonly Dictionary<string, string> OtherLanguageWords = new Dictionary<string, string>
+        {
+            { "it", @"\b(?:della|delle|degli|nella|nelle|sono|questo|questa|anche|perche|essere|editore|capitolo|introduzione)\b" },
+            { "es", @"\b(?:los|las|por|para|esta|pero|como|sobre|tambien|desde|editorial|capitulo|introduccion)\b" },
+            { "pt", @"\b(?:nao|uma|pelo|pela|sao|tambem|isso|editora|capitulo|introducao|voce|entre os)\b" },
+            { "nl", @"\b(?:het|een|zijn|niet|voor|wordt|ook|uitgeverij|hoofdstuk|inleiding|deze|naar)\b" },
+            { "pl", @"\b(?:sie|jest|oraz|przez|ktore|wydawnictwo|rozdzial|wstep|tylko|takze|jako)\b" },
+            { "hu", @"\b(?:egy|hogy|nem|kiado|fejezet|bevezetes|vagy|csak|mint|ezt)\b" },
+            { "cs", @"\b(?:jsou|neni|nebo|take|ktery|ktera|nakladatelstvi|kapitola|uvod|jako|jeho)\b" },
+            { "sv", @"\b(?:och|att|som|inte|med|eller|kapitel|forlag|inledning|det ar)\b" },
+            { "tr", @"\b(?:bir|ve|ile|icin|olarak|gibi|daha|yayinlari|bolum|giris)\b" },
+        };
+
         static string DetectLanguageCode(string text, List<EmbeddedMeta> embedded, OnlineBookHit onlineHit)
         {
             string f = TextUtil.Fold(text ?? "");
@@ -2184,8 +2199,40 @@ namespace MetadataDetector
                 int enTotal = enScore * 2;
                 if (roTotal >= 6 && roTotal >= enTotal) return "ro";
                 if (enScore >= 3 && enTotal >= roTotal && enScore >= frScore && enScore >= deScore) return "en";
-                if (frScore >= 3 && frScore > enScore) return "fr";
+                if (frScore >= 3 && frScore > enScore && frScore >= deScore) return "fr";
                 if (deScore >= 3 && deScore > enScore) return "de";
+                // alte limbi cu dicționar în Windows: cuvintele cele mai frecvente ale fiecăreia
+                string bestLang = null; int bestScore = 0;
+                foreach (var kv in OtherLanguageWords)
+                {
+                    int sc = Regex.Matches(f, kv.Value).Count;
+                    if (sc > bestScore) { bestScore = sc; bestLang = kv.Key; }
+                }
+                if (bestLang != null && bestScore >= 4 && bestScore > enScore && bestScore > frScore && bestScore > deScore) return bestLang;
+            }
+            // scrieri nelatine: greacă, chirilică
+            string raw = text ?? "";
+            if (raw.Length >= 40)
+            {
+                int greek = 0, cyr = 0, latin = 0, uk = 0, bg = 0;
+                foreach (char c in raw)
+                {
+                    if (c >= '\u0370' && c <= '\u03FF' || c >= '\u1F00' && c <= '\u1FFF') greek++;
+                    else if (c >= '\u0400' && c <= '\u04FF')
+                    {
+                        cyr++;
+                        if ("іїєґІЇЄҐ".IndexOf(c) >= 0) uk++;
+                        if (c == 'ъ' || c == 'Ъ') bg++;
+                    }
+                    else if (c < 0x250 && char.IsLetter(c)) latin++;
+                }
+                if (greek >= 30 && greek > latin) return "el";
+                if (cyr >= 30 && cyr > latin)
+                {
+                    if (uk * 50 >= cyr) return "uk";
+                    if (bg * 60 >= cyr && raw.IndexOf('ы') < 0) return "bg";
+                    return "ru";
+                }
             }
 
             string rawLang = FirstNonEmpty(
@@ -2196,7 +2243,11 @@ namespace MetadataDetector
             if (lf.StartsWith("eng") || lf == "en" || lf.StartsWith("en-") || lf.Contains("english")) return "en";
             if (lf.StartsWith("fre") || lf.StartsWith("fra") || lf == "fr" || lf.StartsWith("fr-")) return "fr";
             if (lf.StartsWith("ger") || lf.StartsWith("deu") || lf == "de" || lf.StartsWith("de-")) return "de";
+            if (lf.StartsWith("ita") || lf == "it" || lf.StartsWith("it-")) return "it";
+            if (lf.StartsWith("spa") || lf == "es" || lf.StartsWith("es-")) return "es";
+            if (lf.StartsWith("por") || lf == "pt" || lf.StartsWith("pt-")) return "pt";
             if (lf.StartsWith("lat") || lf == "la") return "la";
+            if (rawLang.Length > 2 && rawLang.Length <= 5 && rawLang[2] == '-') return rawLang.Substring(0, 2).ToLowerInvariant();
             return rawLang.Length >= 2 && rawLang.Length <= 5 ? rawLang.ToLowerInvariant() : "";
         }
     }

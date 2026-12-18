@@ -74,7 +74,7 @@ namespace MetadataDetector
                 if (threadCheckers.TryGetValue(tag, out sc)) return sc;
                 if (threadFactory == null) threadFactory = (ISpellCheckerFactory)new SpellCheckerFactoryClass();
                 sc = threadFactory.IsSupported(tag) != 0 ? threadFactory.CreateSpellChecker(tag) : null;
-                threadCheckers[tag] = sc;
+                if (sc != null) threadCheckers[tag] = sc;   // un dicționar lipsă se poate instala între timp
                 return sc;
             }
             catch
@@ -84,18 +84,92 @@ namespace MetadataDetector
             }
         }
 
+        // dicționarele Windows posibile pentru fiecare limbă (prima instalată câștigă: „fr-FR”, altfel „fr-CA” ...)
+        static readonly Dictionary<string, string[]> TagCandidates = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ro", new[] { "ro-RO", "ro-MD" } }, { "en", new[] { "en-US", "en-GB", "en-AU", "en-CA", "en-IN" } },
+            { "fr", new[] { "fr-FR", "fr-CA", "fr-BE", "fr-CH" } }, { "de", new[] { "de-DE", "de-AT", "de-CH" } },
+            { "it", new[] { "it-IT", "it-CH" } }, { "es", new[] { "es-ES", "es-MX", "es-US" } }, { "pt", new[] { "pt-PT", "pt-BR" } },
+            { "nl", new[] { "nl-NL", "nl-BE" } }, { "pl", new[] { "pl-PL" } }, { "hu", new[] { "hu-HU" } }, { "cs", new[] { "cs-CZ" } },
+            { "sk", new[] { "sk-SK" } }, { "sv", new[] { "sv-SE" } }, { "da", new[] { "da-DK" } }, { "nb", new[] { "nb-NO" } },
+            { "fi", new[] { "fi-FI" } }, { "el", new[] { "el-GR" } }, { "ru", new[] { "ru-RU" } }, { "uk", new[] { "uk-UA" } },
+            { "bg", new[] { "bg-BG" } }, { "hr", new[] { "hr-HR" } }, { "sl", new[] { "sl-SI" } }, { "sr", new[] { "sr-Latn-RS", "sr-Cyrl-RS" } },
+            { "tr", new[] { "tr-TR" } }, { "ca", new[] { "ca-ES" } }, { "lt", new[] { "lt-LT" } }, { "lv", new[] { "lv-LV" } }, { "et", new[] { "et-EE" } },
+        };
+
+        static readonly Dictionary<string, string> LangNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ro", "română" }, { "en", "engleză" }, { "fr", "franceză" }, { "de", "germană" }, { "it", "italiană" }, { "es", "spaniolă" },
+            { "pt", "portugheză" }, { "nl", "neerlandeză" }, { "pl", "poloneză" }, { "hu", "maghiară" }, { "cs", "cehă" }, { "sk", "slovacă" },
+            { "sv", "suedeză" }, { "da", "daneză" }, { "nb", "norvegiană" }, { "fi", "finlandeză" }, { "el", "greacă" }, { "ru", "rusă" },
+            { "uk", "ucraineană" }, { "bg", "bulgară" }, { "hr", "croată" }, { "sl", "slovenă" }, { "sr", "sârbă" }, { "tr", "turcă" },
+            { "ca", "catalană" }, { "lt", "lituaniană" }, { "lv", "letonă" }, { "et", "estonă" },
+        };
+
+        static readonly Dictionary<string, string> resolvedTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Eticheta dicționarului instalat pentru limbă (null = nu există dicționar în Windows pentru ea).</summary>
         static string Tag(string lang)
         {
-            switch ((lang ?? "").ToLowerInvariant())
+            if (string.IsNullOrEmpty(lang)) return null;
+            string[] cands;
+            if (!TagCandidates.TryGetValue(lang, out cands)) return null;
+            lock (resolvedTags)
             {
-                case "ro": return "ro-RO";
-                case "en": return "en-US";
-                case "fr": return "fr-FR";
-                case "de": return "de-DE";
-                case "it": return "it-IT";
-                case "es": return "es-ES";
-                default: return null;
+                string t;
+                if (resolvedTags.TryGetValue(lang, out t)) return t;
             }
+            string found = null;
+            foreach (var c in cands) if (Checker(c) != null) { found = c; break; }
+            lock (resolvedTags) resolvedTags[lang] = found;
+            return found;
+        }
+
+        /// <summary>Limba are dicționar Windows posibil (deci merită să-l recomandăm, dacă lipsește).</summary>
+        public static bool KnownLanguage(string lang) { return !string.IsNullOrEmpty(lang) && TagCandidates.ContainsKey(lang); }
+
+        public static string LanguageName(string lang)
+        {
+            string n;
+            return lang != null && LangNames.TryGetValue(lang, out n) ? n : (lang ?? "");
+        }
+
+        static readonly HashSet<string> missingSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Notează limba unei lucrări analizate; dacă Windows nu are dicționar pentru ea, o reține pentru anunț.</summary>
+        public static void NoteDocumentLanguage(string lang)
+        {
+            if (!KnownLanguage(lang) || apiBroken) return;
+            try { if (Available(lang)) return; } catch { return; }
+            if (apiBroken) return;   // API indisponibil (Windows 7): nu are sens să recomandăm limbi
+            lock (missingSeen) missingSeen.Add(lang.ToLowerInvariant());
+        }
+
+        /// <summary>Limbile fără dicționar întâlnite de la ultimul apel (și le golește).</summary>
+        public static List<string> TakeMissingLanguages()
+        {
+            lock (missingSeen)
+            {
+                var l = missingSeen.ToList();
+                missingSeen.Clear();
+                return l;
+            }
+        }
+
+        /// <summary>Uită ce dicționare lipseau (utilizatorul poate adăuga o limbă în Windows fără să repornească aplicația).</summary>
+        public static void Refresh()
+        {
+            lock (resolvedTags)
+            {
+                foreach (var k in resolvedTags.Where(kv => kv.Value == null).Select(kv => kv.Key).ToList()) resolvedTags.Remove(k);
+            }
+        }
+
+        /// <summary>API-ul de dicționare al Windows funcționează (Windows 8 sau mai nou).</summary>
+        public static bool ApiWorks()
+        {
+            Checker("en-US");
+            return !apiBroken;
         }
 
         public static bool Available(string lang)
@@ -213,20 +287,29 @@ namespace MetadataDetector
             "a", "al", "ale", "ai", "o", "e", "i", "și", "si", "sau", "în", "in", "la", "cu", "de", "din", "pe", "pt", "un", "că", "ca",
             "lui", "lor", "ei", "nu", "se", "să", "sa", "spre", "sub", "prin", "fără", "fara", "dintre", "între", "intre", "despre", "pentru",
             "the", "of", "and", "to", "in", "on", "at", "by", "for", "an", "as", "or", "is", "it", "be", "we", "us", "my", "no", "so", "up",
-            "from", "with", "into", "upon", "its", "his", "her", "our", "their", "this", "that", "der", "die", "das", "und", "le", "la", "les", "et", "du", "des"
+            "from", "with", "into", "upon", "its", "his", "her", "our", "their", "this", "that", "der", "die", "das", "und", "le", "la", "les", "et", "du", "des",
+            // franceză, germană, italiană, spaniolă, portugheză
+            "au", "aux", "sur", "pour", "avec", "dans", "par", "une", "sans", "entre", "chez", "vers", "est", "qui", "que", "ou",
+            "den", "dem", "des", "mit", "von", "für", "zur", "zum", "im", "ein", "eine", "einer", "über", "auf", "bei", "aus", "nach", "oder",
+            "di", "del", "della", "dei", "delle", "degli", "dello", "il", "per", "con", "nel", "nella", "sul", "alla", "agli", "ed",
+            "el", "los", "las", "por", "para", "una", "en", "y", "lo", "al", "sobre",
+            "do", "da", "dos", "das", "em", "uma", "os", "as", "na", "no", "pelo", "pela", "com"
         };
 
         // cuvinte scurte care se lipesc des de vecini la OCR („paradoxesof”, „Introductionto”)
         static readonly HashSet<string> GlueWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "of", "to", "and", "the", "in", "on", "for", "with", "from", "de", "la", "și", "si", "în", "cu", "din", "pe", "al", "ale", "lui", "mai"
+            "of", "to", "and", "the", "in", "on", "for", "with", "from", "de", "la", "și", "si", "în", "cu", "din", "pe", "al", "ale", "lui", "mai",
+            "du", "des", "les", "et", "le", "sur", "pour", "und", "der", "von", "zur", "zum", "mit", "di", "del", "della", "il", "per", "el", "del", "los", "las", "por", "para", "do", "da", "dos", "em"
         };
 
         // cuvinte cu care un titlu nu se termină niciodată (titlu tăiat dintr-o frază)
         static readonly HashSet<string> DanglingEndWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "a", "al", "ale", "ai", "lui", "și", "si", "sau", "în", "in", "la", "cu", "de", "din", "pe", "că", "care", "către", "catre", "fără", "pentru", "despre", "prin", "unei", "unui",
-            "the", "of", "and", "to", "for", "with", "from", "by", "an", "into", "that", "which", "der", "die", "das", "und", "et", "les", "des", "du"
+            "the", "of", "and", "to", "for", "with", "from", "by", "an", "into", "that", "which", "der", "die", "das", "und", "et", "les", "des", "du",
+            "le", "au", "aux", "sur", "pour", "avec", "dans", "par", "une", "den", "dem", "mit", "von", "für", "zur", "zum", "einer", "eine",
+            "di", "del", "della", "dei", "delle", "degli", "il", "per", "con", "nel", "nella", "y", "el", "los", "las", "por", "para", "dos", "uma", "em"
         };
 
         static readonly Regex RomanRx = new Regex(@"^(?=[IVXLCDM]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$", RegexOptions.IgnoreCase);
@@ -324,8 +407,11 @@ namespace MetadataDetector
             string l = ctx != null ? ctx.Lang : "";
             if (l == "ro") return new[] { "ro", "en" };
             if (l == "en") return new[] { "en", "ro" };
-            if (!string.IsNullOrEmpty(l) && SpellLexicon.Available(l)) return new[] { l, "en", "ro" };
-            return new[] { "ro", "en" };
+            if (string.IsNullOrEmpty(l)) return new[] { "ro", "en" };
+            // altă limbă: dicționarul ei (și engleza, pentru titlurile englezești din cărți străine);
+            // fără dicționarul ei nu „corectăm” cuvintele cu dicționare străine — rămâne doar vocabularul cărții
+            if (SpellLexicon.Available(l)) return new[] { l, "en" };
+            return new string[0];
         }
 
         static bool AnyDictionary(RepairContext ctx)
