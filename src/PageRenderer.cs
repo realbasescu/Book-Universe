@@ -217,10 +217,13 @@ return [d.readyState,d.documentElement.outerHTML.length,d.title||'',n,t.length].
 
         // HTML-ul paginii fără elementele invizibile (display:none, visibility:hidden): ce vede omul, nu variantele ascunse
         // ale cardurilor („Stoc epuizat” ascuns lângă „În stoc” vizibil). Scripturile și datele JSON-LD rămân.
-        const string VisibleHtmlJs = @"(function(){var b=document.body;if(b){var all=b.getElementsByTagName('*'),rm=[];
+        // Dacă pagina își ascunde tot conținutul până termină de încărcat (body ascuns, ecran de încărcare), rămâne
+        // aproape nimic: atunci întoarcem HTML-ul întreg, ca să nu raportăm greșit „site-ul nu afișează nimic”.
+        const string VisibleHtmlJs = @"(function(){var orig=document.documentElement.outerHTML,b=document.body,before=b?(b.textContent||'').length:0;if(b){var all=b.getElementsByTagName('*'),rm=[];
 for(var i=0;i<all.length;i++){var e=all[i],t=e.tagName;if(t==='SCRIPT'||t==='STYLE'||t==='TEMPLATE'||t==='NOSCRIPT')continue;
 var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')rm.push(e);}
 for(var j=0;j<rm.length;j++){var p=rm[j].parentNode;if(p&&p.contains(rm[j]))p.removeChild(rm[j]);}}
+var after=b?(b.textContent||'').replace(/\s+/g,' ').length:0;if(after<400&&before>1500)return orig;
 return document.documentElement.outerHTML;})()";
 
         static readonly System.Text.RegularExpressions.Regex ChallengeTitle = new System.Text.RegularExpressions.Regex(

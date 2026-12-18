@@ -98,6 +98,9 @@ namespace BookDownloader
         {
             if (string.IsNullOrWhiteSpace(authorRaw)) return "Autor necunoscut";
             string raw = Regex.Replace(authorRaw, @"\s+", " ").Trim();
+            // rolurile rămase din detectări mai vechi („Editor Mircea Flonta”) nu fac parte din nume
+            raw = Regex.Replace(raw, @"^(?:editor(?:s|i)?|ed\.|eds\.|edited by|îngrijit[ăa] de|traducere de|trad\.|translated by)\s+", "", RegexOptions.IgnoreCase).Trim();
+            if (raw.Length == 0) return "Autor necunoscut";
             if (raw.Contains(","))
             {
                 var parts = raw.Split(new[] { ',' }, 2).Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();

@@ -24,6 +24,7 @@ class App : Application() {
         super.onCreate()
         Settings.init(this)
         PageRenderer.init(this)
+        StoreEtiquette.init(filesDir)
         ProviderStats.init(filesDir)
         DownloadManager.init(this)
         Notifications.createChannels(this)

@@ -1595,7 +1595,7 @@ namespace BookDownloader
             var bManual = new NeonButton("Descarcă manual din browser", GOpen, ButtonKind.Secondary);
             bManual.Click += (s, e) => OpenSelectedManualBrowser();
             var bCancel = new NeonButton("Anulează", GCancel, ButtonKind.Danger);
-            bCancel.Click += (s, e) => { foreach (var d in SelectedDownloads()) d.Cts.Cancel(); };
+            bCancel.Click += (s, e) => { foreach (var d in SelectedDownloads()) if (d.Cts != null) d.Cts.Cancel(); };
             var bLog = new NeonButton("Jurnal", GLog, ButtonKind.Secondary);
             bLog.Click += (s, e) => ShowDownloadLog();
             var bClear = new NeonButton("Curăță eșuate/anulate", GClear, ButtonKind.Ghost);
@@ -1667,7 +1667,19 @@ namespace BookDownloader
                 dlCellTip.Show(tip, lvDownloads, new Point(tx, ty), 15000);
             };
             lvDownloads.MouseLeave += (s, e) => HideDownloadCellTip();
-            lvDownloads.MouseDown += (s, e) => HideDownloadCellTip();
+            lvDownloads.MouseDown += (s, e) =>
+            {
+                HideDownloadCellTip();
+                if (e.Button != MouseButtons.Left) return;
+                var hit = lvDownloads.GetItemAt(e.X, e.Y);
+                var hdr = hit != null ? hit.Tag as DlGroupHeader : null;
+                if (hdr != null) BeginInvoke((Action)(() => ToggleDownloadGroup(hdr)));
+            };
+            // anteturile de grup nu se selectează (nu sunt fișiere)
+            lvDownloads.ItemSelectionChanged += (s, e) =>
+            {
+                if (e.IsSelected && e.Item != null && e.Item.Tag is DlGroupHeader) e.Item.Selected = false;
+            };
             lvDownloads.MouseWheel += (s, e) => HideDownloadCellTip();
             lvDownloads.ContextMenuStrip = DarkMenu(
                 new object[] { "Deschide fișierul", (Action)OpenSelectedFile },
@@ -1679,7 +1691,10 @@ namespace BookDownloader
                 new object[] { "Descarcă manual din browser", (Action)OpenSelectedManualBrowser },
                 new object[] { "Jurnalul descărcării (linkuri încercate, viteze)", (Action)ShowDownloadLog },
                 null,
-                new object[] { "Anulează", (Action)(() => { foreach (var d in SelectedDownloads()) d.Cts.Cancel(); }) },
+                new object[] { "Restrânge toate grupurile", (Action)(() => SetAllDownloadGroups(true)) },
+                new object[] { "Extinde toate grupurile", (Action)(() => SetAllDownloadGroups(false)) },
+                null,
+                new object[] { "Anulează", (Action)(() => { foreach (var d in SelectedDownloads()) if (d.Cts != null) d.Cts.Cancel(); }) },
                 new object[] { "Șterge fișierul de pe disc…", (Action)DeleteSelectedLibraryFiles });
             downloadsEmpty = new Label
             {
@@ -1806,9 +1821,38 @@ namespace BookDownloader
 
         bool DrawDownloadCell(DrawListViewSubItemEventArgs e)
         {
+            var hdr = e.Item.Tag as DlGroupHeader;
+            if (hdr != null) { DrawDownloadGroupHeader(e, hdr); return true; }
             var d = e.Item.Tag as DownloadItem;
             if (d == null) return false;
             var g = e.Graphics;
+            FolderGroupVisual gv;
+            if (e.ColumnIndex == DlColTitle && dlFolderGroups.TryGetValue(e.Item, out gv))
+            {
+                // rândul unei lucrări din grup: linie de ghidaj în culoarea grupului + titlul indentat
+                int gx = e.Bounds.X + S(22);
+                using (var p = new Pen(Color.FromArgb(150, gv.GroupColor), S(2)))
+                    g.DrawLine(p, gx, e.Bounds.Top, gx, gv.IsLastInGroup ? e.Bounds.Top + e.Bounds.Height / 2 : e.Bounds.Bottom);
+                using (var p = new Pen(Color.FromArgb(150, gv.GroupColor), S(2)))
+                    g.DrawLine(p, gx, e.Bounds.Top + e.Bounds.Height / 2, gx + S(8), e.Bounds.Top + e.Bounds.Height / 2);
+                Color fg = e.Item.Selected ? Theme.Text : Theme.Text;
+                string title = e.SubItem != null ? e.SubItem.Text : "";
+                // titlul în alb, anul / paginile în gri
+                // „Opere VI (1989, 504 pag.)  [var. 53.8 MB]” → titlul + coada gri „(1989, 504 pag.) [var. 53.8 MB]”
+                string main = title, tail = "";
+                var mt = System.Text.RegularExpressions.Regex.Match(title, @"^(.+?)\s+(\((?:\d{4}|\d+ pag)[^()]*\)(?:\s*\[[^\[\]]*\])*)\s*$");
+                if (mt.Success) { main = mt.Groups[1].Value; tail = System.Text.RegularExpressions.Regex.Replace(mt.Groups[2].Value, @"\s+", " "); }
+                var tr = new Rectangle(gx + S(14), e.Bounds.Y, Math.Max(10, e.Bounds.Right - gx - S(18)), e.Bounds.Height);
+                var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                int mw = TextRenderer.MeasureText(g, main, Theme.UI, new Size(tr.Width, tr.Height), flags | TextFormatFlags.NoPadding).Width;
+                TextRenderer.DrawText(g, main, Theme.UI, tr, fg, flags);
+                if (tail.Length > 0 && mw + S(40) < tr.Width)
+                {
+                    var r2 = new Rectangle(tr.X + mw + S(2), tr.Y, tr.Width - mw - S(2), tr.Height);
+                    TextRenderer.DrawText(g, tail.Trim(), Theme.Small, r2, Theme.Muted, flags);
+                }
+                return true;
+            }
             if (e.ColumnIndex == DlColFormat)
             {
                 string fmt = e.SubItem.Text;
@@ -1837,14 +1881,13 @@ namespace BookDownloader
                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
                 return true;
             }
-            if (e.ColumnIndex == DlColFolder && dlHasFolderGroups && e.SubItem.Text != "—")
+            if (e.ColumnIndex == DlColFolder && e.SubItem != null && e.SubItem.Text != "—")
             {
                 FolderGroupVisual fgv;
-                if (dlFolderGroups.TryGetValue(e.Item, out fgv) && fgv.HasFolder)
+                if (dlFolderGroups.TryGetValue(e.Item, out fgv))
                 {
-                    Color fc = Theme.Mix(Theme.TextSoft, fgv.GroupColor, fgv.IsFirstInGroup ? 0.65f : 0.35f);
                     var r = new Rectangle(e.Bounds.X + S(10), e.Bounds.Y, e.Bounds.Width - S(14), e.Bounds.Height);
-                    TextRenderer.DrawText(g, e.SubItem.Text, fgv.IsFirstInGroup ? Theme.UIBold : Theme.UI, r, fc,
+                    TextRenderer.DrawText(g, e.SubItem.Text, Theme.Small, r, Theme.Muted,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                     return true;
                 }
@@ -1972,34 +2015,77 @@ namespace BookDownloader
 
         Color? DownloadRowBack(DrawListViewSubItemEventArgs e)
         {
-            if (!dlHasFolderGroups) return null;
+            var hdr = e.Item.Tag as DlGroupHeader;
+            if (hdr != null) return Theme.Mix(Theme.Surface2, hdr.Color, 0.10f);
             FolderGroupVisual v;
             if (!dlFolderGroups.TryGetValue(e.Item, out v)) return null;
-            float mix = v.GroupIndex % 2 == 0
-                ? (e.ItemIndex % 2 == 0 ? 0.085f : 0.06f)
-                : (e.ItemIndex % 2 == 0 ? 0.035f : 0.015f);
-            return Theme.Mix(Theme.Surface, v.GroupColor, mix);
+            return e.ItemIndex % 2 == 0 ? Theme.Surface : Theme.Mix(Theme.Surface, v.GroupColor, 0.025f);
         }
 
-        void DrawDownloadGroupChrome(DrawListViewSubItemEventArgs e)
+        void DrawDownloadGroupChrome(DrawListViewSubItemEventArgs e) { }
+
+        /// <summary>
+        /// Antetul unui grup: săgeată (restrânge / extinde), inițialele autorului într-un cerc colorat, numele cu litere mari
+        /// și numărul de lucrări. Se desenează în fiecare coloană cu aceleași coordonate ale rândului, ca să pară un singur bloc.
+        /// </summary>
+        void DrawDownloadGroupHeader(DrawListViewSubItemEventArgs e, DlGroupHeader hdr)
         {
-            if (!dlHasFolderGroups) return;
-            FolderGroupVisual v;
-            if (!dlFolderGroups.TryGetValue(e.Item, out v)) return;
-            if (v.IsFirstInGroup && e.ItemIndex > 0)
-            {
-                Color lineCol = v.HasFolder ? Color.FromArgb(145, v.GroupColor) : Theme.Border;
-                using (var pen = new Pen(lineCol, 1f))
-                    e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Top, e.Bounds.Right, e.Bounds.Top);
-            }
-            if (e.ColumnIndex == 0 && !e.Item.Selected && v.HasFolder)
-            {
-                int topPad = v.IsFirstInGroup ? S(3) : 0;
-                int botPad = v.IsLastInGroup ? S(3) : 0;
-                int h = Math.Max(4, e.Bounds.Height - topPad - botPad);
-                using (var b = new SolidBrush(Color.FromArgb(205, v.GroupColor)))
-                    e.Graphics.FillRectangle(b, e.Bounds.X + 1, e.Bounds.Y + topPad, S(3), h);
-            }
+            var g = e.Graphics;
+            var row = e.Item.Bounds;
+            var oldClip = g.Clip;
+            g.SetClip(e.Bounds);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Color col = hdr.Color;
+            int x = row.X + S(10);
+            int cy = row.Y + row.Height / 2;
+
+            // linie de separare deasupra și bara de accent la stânga
+            using (var p = new Pen(Color.FromArgb(90, col))) g.DrawLine(p, row.Left, row.Top, row.Right, row.Top);
+            using (var b = new SolidBrush(col)) g.FillRectangle(b, row.X, row.Y + S(3), S(3), row.Height - S(6));
+
+            // săgeata
+            TextRenderer.DrawText(g, hdr.Collapsed ? "▸" : "▾", Theme.UIBold, new Rectangle(x, row.Y, S(16), row.Height), Theme.Mix(Theme.Text, col, 0.5f),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            x += S(20);
+
+            // avatar cu inițiale (sau iconița de folder)
+            int av = S(22);
+            var ar = new RectangleF(x, cy - av / 2f, av, av);
+            using (var b = new SolidBrush(Color.FromArgb(60, col))) g.FillEllipse(b, ar);
+            using (var p = new Pen(Color.FromArgb(170, col), Theme.Sf(1.2f))) g.DrawEllipse(p, ar);
+            string ini = hdr.Mode == "folder" ? GFolder : GroupInitials(hdr.Title);
+            TextRenderer.DrawText(g, ini, hdr.Mode == "folder" ? Theme.IconsSmall : Theme.TinyBold, Rectangle.Round(ar), Theme.Mix(Theme.Text, col, 0.35f),
+                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            x += av + S(10);
+
+            // numele + numărul de lucrări
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            string name = hdr.Title;
+            int nw = TextRenderer.MeasureText(g, name, Theme.UIBold, Size.Empty, flags).Width;
+            int maxName = Math.Max(S(80), row.Right - x - S(220));
+            if (nw > maxName) nw = maxName;
+            TextRenderer.DrawText(g, name, Theme.UIBold, new Rectangle(x, row.Y, nw + S(2), row.Height), Theme.Text, flags | TextFormatFlags.EndEllipsis);
+            x += nw + S(12);
+            int arts = hdr.Count - hdr.Books;
+            string info = hdr.Count == 1 ? "1 lucrare" : hdr.Count + " lucrări";
+            if (hdr.Books > 0 && arts > 0) info += "  ·  " + hdr.Books + (hdr.Books == 1 ? " carte" : " cărți") + ", " + arts + (arts == 1 ? " articol" : " articole");
+            else if (arts > 0 && hdr.Books == 0) info += arts == 1 ? "  ·  articol" : "  ·  articole";
+            // pastilă cu numărul
+            int iw = TextRenderer.MeasureText(g, info, Theme.SmallBold, Size.Empty, flags).Width + S(16);
+            var pr = new RectangleF(x, cy - S(10), iw, S(20));
+            using (var path = Theme.Round(pr, S(10)))
+            using (var b = new SolidBrush(Color.FromArgb(34, col)))
+                g.FillPath(b, path);
+            TextRenderer.DrawText(g, info, Theme.SmallBold, Rectangle.Round(new RectangleF(pr.X + S(8), pr.Y, pr.Width - S(8), pr.Height)), Theme.Mix(Theme.TextSoft, col, 0.45f), flags);
+            g.Clip = oldClip;
+        }
+
+        static string GroupInitials(string name)
+        {
+            var parts = (name ?? "").Split(new[] { ' ', '-', '.' }, StringSplitOptions.RemoveEmptyEntries).Where(p => char.IsLetter(p[0])).ToList();
+            if (parts.Count == 0) return "?";
+            if (parts.Count == 1) return parts[0].Substring(0, Math.Min(2, parts[0].Length)).ToUpperInvariant();
+            return (parts[0].Substring(0, 1) + parts[parts.Count - 1].Substring(0, 1)).ToUpperInvariant();
         }
 
         void ShowDownloadLog()
@@ -2051,7 +2137,7 @@ namespace BookDownloader
 
         void UpdateDownloadsBadge()
         {
-            int active = lvDownloads.Items.Cast<ListViewItem>().Count(i => !((DownloadItem)i.Tag).Finished);
+            int active = lvDownloads.Items.Cast<ListViewItem>().Select(i => i.Tag as DownloadItem).Count(d => d != null && !d.Finished);
             navDownloads.Badge = active > 0 ? active.ToString() : null;
             navDownloads.Invalidate();
             bool any = lvDownloads.Items.Count > 0;
@@ -2093,7 +2179,7 @@ namespace BookDownloader
 
         List<DownloadItem> SelectedDownloads()
         {
-            return lvDownloads.SelectedItems.Cast<ListViewItem>().Select(i => (DownloadItem)i.Tag).ToList();
+            return lvDownloads.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as DownloadItem).Where(d => d != null).ToList();
         }
 
         void OpenSelectedFile()
@@ -2533,7 +2619,7 @@ namespace BookDownloader
         // ================================================================ actualizări
         bool HasActiveDownloads()
         {
-            return lvDownloads.Items.Cast<ListViewItem>().Any(i => !((DownloadItem)i.Tag).Finished);
+            return lvDownloads.Items.Cast<ListViewItem>().Select(i => i.Tag as DownloadItem).Any(d => d != null && !d.Finished);
         }
 
         void SetUpdateStatus(string text)
@@ -2639,7 +2725,7 @@ namespace BookDownloader
             libraryWatcher.Dispose();
             browserWatch.Dispose();
             if (dlCellTip != null) dlCellTip.Dispose();
-            foreach (ListViewItem i in lvDownloads.Items) ((DownloadItem)i.Tag).Cts.Cancel();
+            foreach (ListViewItem i in lvDownloads.Items) { var dd = i.Tag as DownloadItem; if (dd != null && dd.Cts != null) dd.Cts.Cancel(); }
             SaveWindowPlacement();
             settings.Save();
             base.OnFormClosing(e);

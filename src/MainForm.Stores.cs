@@ -156,7 +156,8 @@ namespace BookDownloader
                 storeCatalog = null;
                 InvalidateStoreCities();
                 UpdateStoreCount();
-                SetStatus(storeLoadError ?? "Lista de magazine a fost reîncărcată: " + Catalog().Count + " magazine.");
+                StoreEtiquette.ClearPauses();
+                SetStatus(storeLoadError ?? "Lista de magazine a fost reîncărcată: " + Catalog().Count + " magazine. Pauzele pentru site-urile care au cerut verificare au fost anulate.");
             };
             tools.Controls.AddRange(new Control[] { bGoogle, bBlocked, bEdit, bReload });
 

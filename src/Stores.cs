@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -548,6 +548,17 @@ namespace BookDownloader
                     Remember(store.Domain, template);
                 }
             }
+            // politețe față de site-uri: după o verificare anti-bot sau un server căzut nu mai trimitem cereri o vreme
+            string pause = StoreEtiquette.PauseReason(store.Domain);
+            if (pause != null)
+            {
+                var eff0 = new Store { Category = store.Category, Name = store.Name, SearchUrl = template, Kind = store.Kind };
+                res.SearchUrl = eff0.Build(query);
+                res.Status = StoreEtiquette.IsBlocked(store.Domain) ? StoreStatus.Blocked : StoreStatus.Error;
+                res.Message = pause;
+                res.Ms = sw.ElapsedMilliseconds;
+                return res;
+            }
             var eff = new Store { Category = store.Category, Name = store.Name, SearchUrl = template, Kind = store.Kind };
             res.SearchUrl = eff.Build(query);
             if (store.Kind == "shopify") res.SearchUrl = "https://" + store.Domain + "/search?q=" + Uri.EscapeDataString(query) + "&type=product";
@@ -560,7 +571,9 @@ namespace BookDownloader
             bool canRender = PageRenderer.Enabled && (store.Kind.Length == 0 || store.Kind == "browser");
             bool rendered = false;
             HttpResult r;
-            if (store.Kind == "browser")
+            // O singură verificare pe link: fără reîncercări după erori, fără redescoperirea formularului la 404.
+            // Dacă data trecută site-ul a avut nevoie de browserul intern, mergem direct acolo (o singură cerere).
+            if (store.Kind == "browser" || (canRender && StoreEtiquette.PrefersRender(store.Domain)))
             {
                 if (!canRender)
                 {
@@ -575,48 +588,36 @@ namespace BookDownloader
             else
             {
                 r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
-                if (r.Status == 404 && store.HasTemplate && !(r.Body != null && r.Body.Length < 600) && !SoftNotFound(r))
+                // 403 / verificare JavaScript (ex. Cloudflare): browserul intern o trece ca un om, o singură dată;
+                // 429 („prea multe cereri”) și erorile de rețea nu se repetă deloc
+                if (canRender && r.Error == null && Refused(r) && r.Status != 429)
                 {
-                    // adresa de căutare s-a schimbat: încercăm formularul de pe prima pagină
-                    string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
-                    if (t2 != null && t2 != template)
-                    {
-                        Remember(store.Domain, t2);
-                        eff.SearchUrl = t2;
-                        res.SearchUrl = fetchUrl = eff.Build(query);
-                        r = await Http.GetText(fetchUrl, ct, Timeout).ConfigureAwait(false);
-                    }
-                }
-                if (canRender && (r.Error != null || Refused(r)))
-                {
+                    StoreEtiquette.NoteRender(store.Domain);
                     var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
                     if (rr.Error == null) { r = rr; rendered = true; }
                 }
             }
 
-            bool rediscovered = false;
             while (true)
             {
                 res.Ms = sw.ElapsedMilliseconds;
-                if (r.Error != null) { res.Status = StoreStatus.Error; res.Message = r.Error; return res; }
-                if (rendered && r.Status == 404 && !rediscovered && !RenderedChallenge(r) && !SoftNotFound(r))
+                if (r.Error != null)
                 {
-                    // adresa de căutare nu mai există: caut formularul de pe prima pagină și încerc din nou
-                    rediscovered = true;
-                    string t2 = await Discover("https://" + store.Domain + "/", ct).ConfigureAwait(false);
-                    if (t2 != null && t2 != eff.SearchUrl)
-                    {
-                        eff.SearchUrl = t2;
-                        res.SearchUrl = fetchUrl = eff.Build(query);
-                        var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
-                        if (rr.Error == null && rr.Ok) { Remember(store.Domain, t2); r = rr; continue; }
-                    }
+                    StoreEtiquette.NoteDown(store.Domain);
+                    res.Status = StoreStatus.Error;
+                    res.Message = r.Error + " (nu reîncerc automat; poți deschide site-ul în browser)";
+                    return res;
+                }
+                if (r.Status == 404 && !SoftNotFound(r) && !(rendered ? RenderedChallenge(r) : Refused(r)))
+                {
+                    if (!store.HasTemplate) StoreEtiquette.ForgetTemplate(store.Domain, Forget);
                     res.Status = StoreStatus.Error;
                     res.Message = "adresa de căutare a magazinului nu mai există (404); deschide site-ul";
                     return res;
                 }
                 if (rendered ? RenderedChallenge(r) : Refused(r))
                 {
+                    StoreEtiquette.NoteBlocked(store.Domain, r.Status == 429 ? 24 : 12);
                     res.Status = StoreStatus.Blocked;
                     res.Message = rendered ? "site-ul cere verificarea „nu sunt robot”; deschide în browser"
                                 : r.Status == 429 ? "prea multe cereri (429); deschide în browser"
@@ -626,6 +627,7 @@ namespace BookDownloader
                 }
                 if (!r.Ok && !SoftNotFound(r))
                 {
+                    if (r.Status >= 500) StoreEtiquette.NoteDown(store.Domain);
                     res.Status = StoreStatus.Error;
                     res.Message = r.Status >= 500 ? "site-ul nu răspunde acum (HTTP " + r.Status + "); încearcă mai târziu" : "HTTP " + r.Status;
                     return res;
@@ -679,6 +681,8 @@ namespace BookDownloader
                     //  rezultatele sunt aduse ulterior prin JavaScript și „nu are” ar fi o concluzie greșită)
                     if (canRender && !rendered)
                     {
+                        // rezultatele vin prin JavaScript: de acum înainte site-ul se verifică direct în browserul intern
+                        StoreEtiquette.NoteRender(store.Domain);
                         var rr = await Render(fetchUrl, tokens, ct).ConfigureAwait(false);
                         if (rr.Error == null) { r = rr; rendered = true; continue; }
                     }
@@ -734,6 +738,15 @@ namespace BookDownloader
                 }
             }
             return sb.ToString();
+        }
+
+        static void Forget(string domain)
+        {
+            lock (discovered)
+            {
+                if (!discovered.Remove(domain)) return;
+                try { File.WriteAllLines(DiscoveredPath, discovered.Select(kv => kv.Key + "\t" + kv.Value), Encoding.UTF8); } catch { }
+            }
         }
 
         static Task<HttpResult> Render(string url, List<string> tokens, CancellationToken ct)
@@ -1536,6 +1549,96 @@ namespace BookDownloader
                 });
             }
             return hits;
+        }
+    }
+
+    /// <summary>
+    /// Bunele maniere față de magazine (ca aplicația să nu pară un robot și să nu fie blocată):
+    /// ține minte, pe domeniu, dacă site-ul trebuie citit direct în browserul intern (o singură cerere data viitoare),
+    /// dacă a cerut verificare anti-bot (pauză 12–24 h) sau nu a răspuns (pauză 30 min). Se păstrează între porniri.
+    /// </summary>
+    public static class StoreEtiquette
+    {
+        sealed class Info { public bool Render; public DateTime BlockedUntil; public DateTime DownUntil; }
+
+        static readonly Dictionary<string, Info> map = new Dictionary<string, Info>(StringComparer.OrdinalIgnoreCase);
+        static bool loaded;
+        static string FilePath { get { return Path.Combine(AppSettings.Dir, "stores-etiquette.tsv"); } }
+
+        static Info Get(string domain, bool create)
+        {
+            lock (map)
+            {
+                Load();
+                Info i;
+                if (!map.TryGetValue(domain ?? "", out i) && create) { i = new Info(); map[domain ?? ""] = i; }
+                return i;
+            }
+        }
+
+        static void Load()
+        {
+            if (loaded) return;
+            loaded = true;
+            try
+            {
+                if (!File.Exists(FilePath)) return;
+                foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                {
+                    var p = line.TrimStart('\uFEFF').Split('\t');
+                    if (p.Length < 4 || p[0].Length == 0) continue;
+                    long b, d;
+                    long.TryParse(p[2], out b);
+                    long.TryParse(p[3], out d);
+                    map[p[0]] = new Info
+                    {
+                        Render = p[1] == "1",
+                        BlockedUntil = b > 0 ? new DateTime(b, DateTimeKind.Utc) : DateTime.MinValue,
+                        DownUntil = d > 0 ? new DateTime(d, DateTimeKind.Utc) : DateTime.MinValue
+                    };
+                }
+            }
+            catch { }
+        }
+
+        static void Save()
+        {
+            lock (map)
+            {
+                try
+                {
+                    Directory.CreateDirectory(AppSettings.Dir);
+                    File.WriteAllLines(FilePath, map.Select(kv => kv.Key + "\t" + (kv.Value.Render ? "1" : "0") + "\t" + kv.Value.BlockedUntil.Ticks + "\t" + kv.Value.DownUntil.Ticks), new UTF8Encoding(false));
+                }
+                catch { }
+            }
+        }
+
+        public static bool PrefersRender(string domain) { var i = Get(domain, false); return i != null && i.Render; }
+        public static void NoteRender(string domain) { var i = Get(domain, true); if (!i.Render) { i.Render = true; Save(); } }
+        public static void NoteBlocked(string domain, int hours) { var i = Get(domain, true); i.BlockedUntil = DateTime.UtcNow.AddHours(hours); Save(); }
+        public static void NoteDown(string domain) { var i = Get(domain, true); i.DownUntil = DateTime.UtcNow.AddMinutes(30); Save(); }
+        public static bool IsBlocked(string domain) { var i = Get(domain, false); return i != null && i.BlockedUntil > DateTime.UtcNow; }
+        public static void ForgetTemplate(string domain, Action<string> forget) { if (forget != null) forget(domain); }
+
+        /// <summary>Motivul pentru care nu trimitem acum nicio cerere către site (null = putem verifica).</summary>
+        public static string PauseReason(string domain)
+        {
+            var i = Get(domain, false);
+            if (i == null) return null;
+            var now = DateTime.UtcNow;
+            if (i.BlockedUntil > now)
+                return "a cerut recent verificarea „nu sunt robot”: fără cereri automate până la " + i.BlockedUntil.ToLocalTime().ToString("dd.MM HH:mm") + "; deschide în browser";
+            if (i.DownUntil > now)
+                return "nu a răspuns recent: următoarea verificare după " + i.DownUntil.ToLocalTime().ToString("HH:mm") + "; poți deschide site-ul în browser";
+            return null;
+        }
+
+        /// <summary>Șterge pauzele (butonul „Reîncarcă” cu Shift, sau din Setări).</summary>
+        public static void ClearPauses()
+        {
+            lock (map) { Load(); foreach (var i in map.Values) { i.BlockedUntil = DateTime.MinValue; i.DownUntil = DateTime.MinValue; } }
+            Save();
         }
     }
 }

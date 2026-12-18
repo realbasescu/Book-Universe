@@ -961,6 +961,7 @@ namespace BookDownloader
         int draggingCol = -1;
         int dragStartWidth;
         bool fitting;
+        bool creatingHandle;   // în timpul OnHandleCreated rândurile nu sunt încă în controlul nativ (Items[i] poate fi null)
 
         public DarkListView()
         {
@@ -1052,10 +1053,15 @@ namespace BookDownloader
 
         protected override void OnHandleCreated(EventArgs e)
         {
-            base.OnHandleCreated(e);
+            creatingHandle = true;
+            try { base.OnHandleCreated(e); }
+            finally { creatingHandle = false; }
             var h = SendMessage(Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);   // LVM_GETHEADER
             if (h != IntPtr.Zero) { header = new HeaderPainter(this); header.AssignHandle(h); }
-            if (Visible && ClientSize.Width > 0) FitColumns(false);
+            metricsDirty = true;
+            // potrivirea coloanelor după ce controlul nativ a primit toate rândurile (nu în mijlocul creării)
+            try { BeginInvoke((Action)(() => { if (!IsDisposed && Visible && ClientSize.Width > 0) FitColumns(true); })); }
+            catch { }
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -1223,12 +1229,22 @@ namespace BookDownloader
         public void FitColumns(bool remeasure = false)
         {
             if (remeasure) metricsDirty = true;
-            if (!IsHandleCreated || !Visible || ClientSize.Width <= 0 || Columns.Count == 0 || draggingCol >= 0 || fitting) return;
+            if (creatingHandle || IsDisposed || !IsHandleCreated || !Visible || ClientSize.Width <= 0 || Columns.Count == 0 || draggingCol >= 0 || fitting) return;
             EnsureSpecCapacity();
-            if (metricsDirty || measuredItemCount != Items.Count) MeasureContentMetrics();
+            if (metricsDirty || measuredItemCount != Items.Count)
+            {
+                try { MeasureContentMetrics(); }
+                catch (Exception) { metricsDirty = true; return; }   // lista se reconstruiește chiar acum: reîncercăm la următoarea redimensionare
+            }
             int W = Math.Max(0, ClientSize.Width - 2);
             int[] widths = ComputeColumnWidths(W);
             ApplyColumnWidths(widths);
+        }
+
+        ListViewItem SafeItem(int idx)
+        {
+            if (idx < 0 || idx >= Items.Count) return null;
+            try { return Items[idx]; } catch { return null; }
         }
 
         void MeasureContentMetrics()
@@ -1279,7 +1295,8 @@ namespace BookDownloader
                         int maxW = Theme.S(sp.MaxWidth > 0 ? sp.MaxWidth : sp.BaseWidth);
                         for (int si = 0; si < sampleIdx.Count; si++)
                         {
-                            var it = Items[sampleIdx[si]];
+                            var it = SafeItem(sampleIdx[si]);
+                            if (it == null) continue;
                             string txt = MeasureCellText != null ? MeasureCellText(it, i)
                                 : (i < it.SubItems.Count ? it.SubItems[i].Text : "");
                             if (!string.IsNullOrEmpty(txt) && txt.Contains(" · "))
@@ -1297,7 +1314,8 @@ namespace BookDownloader
                     Font cellFont = i == 0 ? Theme.UIBold : Font;
                     for (int si = 0; si < sampleIdx.Count; si++)
                     {
-                        var it = Items[sampleIdx[si]];
+                        var it = SafeItem(sampleIdx[si]);
+                        if (it == null) continue;
                         string txt = MeasureCellText != null ? MeasureCellText(it, i)
                             : (i < it.SubItems.Count ? it.SubItems[i].Text : "");
                         if (string.IsNullOrEmpty(txt) || txt == "—") continue;
@@ -1668,9 +1686,12 @@ namespace BookDownloader
 
         void AutoFitSingleColumn(int col)
         {
-            if (IsDisposed || !IsHandleCreated || Columns.Count == 0 || col < 0 || col >= Columns.Count) return;
+            if (creatingHandle || IsDisposed || !IsHandleCreated || Columns.Count == 0 || col < 0 || col >= Columns.Count) return;
             EnsureSpecCapacity();
-            if (metricsDirty || measuredItemCount != Items.Count) MeasureContentMetrics();
+            if (metricsDirty || measuredItemCount != Items.Count)
+            {
+                try { MeasureContentMetrics(); } catch (Exception) { metricsDirty = true; return; }
+            }
             int n = Columns.Count;
             int fill = EffectiveFillColumn();
             if (col == fill)

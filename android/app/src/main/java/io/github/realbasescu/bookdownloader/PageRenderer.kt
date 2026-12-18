@@ -44,6 +44,41 @@ object PageRenderer {
 
     fun init(ctx: Context) { app = ctx.applicationContext }
 
+    /**
+     * Fereastra activității, în care WebView-urile se atașează în afara ecranului cât încarcă: un WebView neatașat e tratat de
+     * Chromium ca filă ascunsă (fără animații, temporizatoare încetinite) și multe magazine nu își mai afișează rezultatele.
+     */
+    private var host: java.lang.ref.WeakReference<android.view.ViewGroup>? = null
+
+    fun attachHost(v: android.view.ViewGroup) {
+        scope.launch { if (host?.get() !== v) { releaseHost(host?.get()); host = java.lang.ref.WeakReference(v) } }
+    }
+
+    /** La închiderea activității: WebView-urile se desprind de fereastra ei (paginile în curs continuă neatașate). */
+    fun detachHost(v: android.view.ViewGroup) {
+        scope.launch { if (host?.get() === v) { releaseHost(v); host = null } }
+    }
+
+    private fun releaseHost(old: android.view.ViewGroup?) {
+        if (old == null) return
+        for (w in current.keys + idle) if (w.parent === old) runCatching { old.removeView(w) }
+    }
+
+    private fun attach(wv: WebView) {
+        val h = host?.get() ?: return
+        if (wv.parent != null || !h.isAttachedToWindow) return
+        runCatching {
+            wv.translationX = -30_000f   // în afara ecranului, în spatele conținutului: nu se vede și nu primește atingeri
+            wv.isFocusable = false
+            wv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            h.addView(wv, 0, android.view.ViewGroup.LayoutParams(1080, 2200))
+        }
+    }
+
+    private fun detach(wv: WebView) {
+        runCatching { (wv.parent as? android.view.ViewGroup)?.removeView(wv) }
+    }
+
     fun releaseIdle() {
         scope.launch {
             cleanupJob?.cancel()
@@ -73,10 +108,13 @@ object PageRenderer {
 var f=t.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(),n=0;for(var i=0;i<h.length;i++)if(f.indexOf(h[i])>=0)n++;
 return [d.readyState,d.documentElement.outerHTML.length,d.title||'',n,t.length].join('\u0001');})("""
     // HTML-ul paginii fără elementele invizibile (display:none, visibility:hidden): ce vede omul. Scripturile și JSON-LD rămân.
-    private const val VISIBLE_HTML_JS = """(function(){var b=document.body;if(b){var all=b.getElementsByTagName('*'),rm=[];
+    // Dacă pagina își ține conținutul ascuns până termină (ecran de încărcare, animații de apariție), după filtru rămâne aproape
+    // nimic: atunci se întoarce HTML-ul întreg, ca să nu raportăm greșit „site-ul nu afișează nimic”.
+    private const val VISIBLE_HTML_JS = """(function(){var orig=document.documentElement.outerHTML,b=document.body,before=b?(b.textContent||'').length:0;if(b){var all=b.getElementsByTagName('*'),rm=[];
 for(var i=0;i<all.length;i++){var e=all[i],t=e.tagName;if(t==='SCRIPT'||t==='STYLE'||t==='TEMPLATE'||t==='NOSCRIPT')continue;
 var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')rm.push(e);}
 for(var j=0;j<rm.length;j++){var p=rm[j].parentNode;if(p&&p.contains(rm[j]))p.removeChild(rm[j]);}}
+var after=b?(b.textContent||'').replace(/\s+/g,' ').length:0;if(after<400&&before>1500)return orig;
 return document.documentElement.outerHTML;})()"""
     private val challengeTitle = Regex(
         "just a moment|un moment|attention required|checking your browser|verifying|verificare|pardon our interruption|please wait|one moment|bitte warten|ddos-guard|security check",
@@ -133,6 +171,7 @@ return document.documentElement.outerHTML;})()"""
 
     private suspend fun run(url: String, hints: List<String>, timeoutMs: Long): HttpResult {
         val wv = idle.removeFirstOrNull() ?: create()
+        attach(wv)
         // clientul WebView-ului (refolosit) raportează în pagina curentă
         val page = Page(wv)
         current[wv] = page
@@ -159,8 +198,9 @@ return document.documentElement.outerHTML;})()"""
                 val challenge = challengeTitle.containsMatchIn(p[2]) && textLen < 1500   // pagina de verificare, cu puțin text
                 if (lastLen < 0 || kotlin.math.abs(len - lastLen) > maxOf(200, lastLen / 100)) { lastLen = len; stableSince = t }
                 val quiet = t - stableSince
+                // o pagină aproape goală încă își aduce conținutul: o mai așteptăm (cel mult până la timp)
                 val ready = p[0] != "loading" && !challenge && t >= 1500 &&
-                    (if (matched > 0 && matched >= minOf(2, hints.size)) quiet >= 900 else quiet >= 2200)
+                    (if (matched > 0 && matched >= minOf(2, hints.size)) quiet >= 900 else quiet >= (if (textLen < 400) 5000 else 2200))
                 if (ready || timeUp) break
             }
             result = if (error != null) HttpResult(error = error) else {
@@ -170,6 +210,7 @@ return document.documentElement.outerHTML;})()"""
             }
         } finally {
             current.remove(wv)
+            detach(wv)
             if (dead) runCatching { wv.destroy() }
             else {
                 runCatching { wv.stopLoading(); wv.loadUrl("about:blank") }

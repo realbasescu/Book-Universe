@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -127,6 +127,16 @@ namespace MetadataDetector
                 }
             }
 
+            // 6b. Vocabularul local pentru corectura OCR: dicționarul Windows (ro/en) + cuvintele din paginile citite
+            var repairCtx = RepairContext.FromText(allDocText, DetectLanguageCode(allDocText, doc.Embedded, null));
+            if (cip != null)
+            {
+                cip.Title = RepairTitleSafe(cip.Title, repairCtx, res.Trace);
+                CleanAuthorList(cip.Authors, repairCtx);
+            }
+            if (!string.IsNullOrEmpty(fn.Title)) fn.Title = RepairTitleSafe(fn.Title, repairCtx, null);
+            CleanAuthorList(fn.Authors, repairCtx);
+
             // 7. Extragere candidați din layout-ul paginilor de titlu / copertă / articol
             var docWords = new HashSet<string>(TextUtil.ContentWords(allDocText), StringComparer.Ordinal);
             var fnWords = new HashSet<string>(TextUtil.ContentWords(Path.GetFileNameWithoutExtension(doc.FileName ?? "")), StringComparer.Ordinal);
@@ -148,6 +158,12 @@ namespace MetadataDetector
             int rhAuthorConf = 0;
             ExtractRunningHeaders(doc.Pages, out rhTitle, out rhTitleConf, out rhTitleSrc,
                 rhAuthors, out rhAuthorConf, out rhAuthorSrc, res.Trace);
+
+            // corectura OCR a candidaților înainte de verificarea online (căutarea găsește lucrarea după cuvinte reale)
+            layoutTitle = RepairTitleSafe(layoutTitle, repairCtx, res.Trace);
+            rhTitle = RepairTitleSafe(rhTitle, repairCtx, res.Trace);
+            CleanAuthorList(layoutAuthors, repairCtx);
+            CleanAuthorList(rhAuthors, repairCtx);
 
             // Verificare online pe bază de candidat (când lipsește ISBN/DOI și avem titlu + autor/doc)
             if (online != null && onlineHit == null)
@@ -206,7 +222,9 @@ namespace MetadataDetector
                     if (psbM.Success)
                         embCleanTitle = TextUtil.CollapseWs(psbM.Groups[3].Value) + " (" + psbM.Groups[1].Value.ToUpperInvariant() + ")";
                     int c = emb.Source == "EpubOpf" ? 90 : emb.Source == "PdfXmp" ? 86 : 78;
-                    titleSignals.Add(new Signal<string> { Value = embCleanTitle, Confidence = c, Source = emb.Source });
+                    embCleanTitle = RepairTitleSafe(embCleanTitle, repairCtx, null);
+                    if (IsGoodTitle(embCleanTitle))
+                        titleSignals.Add(new Signal<string> { Value = embCleanTitle, Confidence = c, Source = emb.Source });
                 }
             }
             if (IsGoodTitle(layoutTitle))
@@ -216,6 +234,7 @@ namespace MetadataDetector
             if (IsGoodTitle(fn.Title))
                 titleSignals.Add(new Signal<string> { Value = fn.Title, Confidence = fn.IsStructuredAnnas ? 84 : (fn.IsOpaqueSlug ? 52 : 70), Source = "Nume fișier" });
 
+            foreach (var ts in titleSignals) ts.Value = MetaTextRepair.SanitizeChars(ts.Value);
             var bestTitle = PickBestTitle(titleSignals, fn, onlineHit, cip, res.Trace);
             if (bestTitle != null)
             {
@@ -225,7 +244,11 @@ namespace MetadataDetector
             }
             else
             {
-                res.Title = TextUtil.CollapseWs(Path.GetFileNameWithoutExtension(doc.FileName ?? "Document"));
+                // nume de fișier fără sufixele puse de aplicație („ (2003, 4 pag.)”, „[Carte]”, „[Articol · …]”)
+                string fbName = Path.GetFileNameWithoutExtension(doc.FileName ?? "Document");
+                fbName = Regex.Replace(fbName, @"\s*\[(?:Carte|Articol)[^\]]*\]", "", RegexOptions.IgnoreCase);
+                fbName = Regex.Replace(fbName, @"(?:\s*\((?:\d{4},\s*)?\d+\s*pag\.\))+", "");
+                res.Title = MetaTextRepair.SanitizeChars(TextUtil.CollapseWs(fbName));
                 res.TitleConfidence = 30;
                 res.TitleSource = "Fallback nume fișier";
                 res.Warnings.Add("Titlul nu a putut fi confirmat din pagini.");
@@ -262,6 +285,8 @@ namespace MetadataDetector
             if (fn.Authors.Count > 0)
                 authorSignals.Add(new Signal<List<string>> { Value = fn.Authors, Confidence = fn.IsStructuredAnnas ? 84 : 74, Source = "Nume fișier" });
 
+            foreach (var asg in authorSignals) { asg.Value = new List<string>(asg.Value); CleanAuthorList(asg.Value, repairCtx); }
+            authorSignals.RemoveAll(a => a.Value.Count == 0);
             var bestAuth = PickBestAuthors(authorSignals, res.Title, res.Trace);
             if (bestAuth != null)
             {
@@ -277,6 +302,7 @@ namespace MetadataDetector
 
             // Curățăm titlul dacă cumva include numele autorului la început ("Platon - Phaidon" sau "Karl Popper ...")
             res.Title = StripRedundantAuthorFromTitle(res.Title, res.Authors);
+            res.Title = RepairTitleSafe(res.Title, repairCtx, res.Trace);
             if (!string.IsNullOrEmpty(res.Title) && char.IsLower(res.Title[0]))
                 res.Title = char.ToUpper(res.Title[0], CultureInfo.GetCultureInfo("ro-RO")) + res.Title.Substring(1);
 
@@ -331,6 +357,7 @@ namespace MetadataDetector
 
             // 12b. Câmpuri bibliografice extinse (editură, oraș, traducător, editor, ediție, volum, serie, limbă, an original, CDU, subiecte, subtitlu, tip)
             ExtractRichBookFields(doc, res, cip, fn, onlineHit, allDocText);
+            try { res.Publisher = MetaTextRepair.RepairPublisher(res.Publisher, repairCtx); } catch { res.Publisher = MetaTextRepair.SanitizeChars(res.Publisher ?? ""); }
 
             // 13. Scor global de încredere și nume propus
             int minCore = Math.Min(res.TitleConfidence, res.PageCountConfidence);
@@ -360,6 +387,35 @@ namespace MetadataDetector
             sw.Stop();
             res.ElapsedMs = doc.ElapsedMs + sw.ElapsedMilliseconds;
             return res;
+        }
+
+        /// <summary>Corectura OCR a unui titlu; nu aruncă niciodată (în caz de eroare rămâne titlul curățat de caractere-gunoi).</summary>
+        static string RepairTitleSafe(string title, RepairContext ctx, List<string> trace)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return title ?? "";
+            try { return MetaTextRepair.RepairTitle(title, ctx, trace); }
+            catch { return MetaTextRepair.SanitizeChars(title); }
+        }
+
+        /// <summary>Curăță și repară numele, apoi scoate ce nu e persoană (organizații, titluri, traducători, cuvinte de dicționar).</summary>
+        static void CleanAuthorList(List<string> authors, RepairContext ctx)
+        {
+            if (authors == null || authors.Count == 0) return;
+            var outList = new List<string>();
+            foreach (var a in authors)
+            {
+                string r;
+                try
+                {
+                    if (MetaTextRepair.LooksLikeNonPerson(a, HasFirstNameMatch)) continue;
+                    r = MetaTextRepair.RepairPersonName(a, ctx);
+                    if (r.Length < 2 || MetaTextRepair.LooksLikeNonPerson(r, HasFirstNameMatch)) continue;
+                }
+                catch { r = a; }
+                if (!outList.Any(x => string.Equals(TextUtil.Fold(x), TextUtil.Fold(r), StringComparison.Ordinal))) outList.Add(r);
+            }
+            authors.Clear();
+            authors.AddRange(outList);
         }
 
         static string FirstNonEmpty(params string[] vals)
@@ -1839,6 +1895,12 @@ namespace MetadataDetector
         {
             string c = CleanTitleString(t);
             if (c.Length < 3) return false;
+            if (MetaTextRepair.LooksLikeProse(c)) return false;
+            // foaia de gardă JSTOR / date de revistă, nu titlul lucrării („Source: The Philosophical Review, Vol. 71, No. 1 ...”)
+            if (Regex.IsMatch(c, @"^(?:Source|Author\(s\)|Reviewed works?\(s\)|Published by|Stable URL|Accessed|Your use of)\s*:", RegexOptions.IgnoreCase)) return false;
+            if (Regex.IsMatch(c, @"\bVol(?:ume)?\.?\s*\d+\s*,\s*(?:No|Nr|Issue)\.?\s*\d+", RegexOptions.IgnoreCase)) return false;
+            // bucată dintr-o listă de lucrări („(1970), Life of the Mind (operă postumă, 1978)”)
+            if (Regex.IsMatch(c, @"^\(\s*\d{4}\s*\)|\boper[ăa] postum[ăa]\b", RegexOptions.IgnoreCase)) return false;
             // Respingem zgomot OCR grafic, URL-uri/căi, erori tipografice și cuvinte fără vocale ("MRmnnoonM dt st...", "TJâF", "ct c cd")
             if (Regex.IsMatch(c, @"[=\[\]{}|<>~\\\*]|(?:file:///|C:/|C:\\|paginare\b|\.indd\b)", RegexOptions.IgnoreCase)) return false;
             if (Regex.IsMatch(c, @"^[!:;*]|[0-9][A-ZĂÂÎȘȚ][a-z]|^\d+\.[A-ZĂÂÎȘȚ]")) return false;

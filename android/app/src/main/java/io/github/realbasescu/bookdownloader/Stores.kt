@@ -379,11 +379,20 @@ object StoreSearch {
             "shopify" -> "https://${store.domain}/search?q=${Http.enc(query)}&type=product"
             else -> fetchUrl
         }
+        // politețe față de site-uri: după o verificare anti-bot sau un server căzut nu mai trimitem cereri o vreme
+        StoreEtiquette.pauseReason(store.domain)?.let { why ->
+            res.status = if (StoreEtiquette.isBlocked(store.domain)) StoreStatus.BLOCKED else StoreStatus.ERROR
+            res.message = why
+            res.ms = System.currentTimeMillis() - t0
+            return res
+        }
         // paginile HTML (nu API-urile JSON) se pot încărca și în browserul intern, când cererea simplă nu ajunge (ca pe Windows)
         val canRender = PageRenderer.enabled && (store.kind.isEmpty() || store.kind == "browser")
         var rendered = false
         var r: HttpResult
-        if (store.kind == "browser") {
+        // O singură verificare pe link: fără reîncercări după erori, fără redescoperirea formularului la 404.
+        // Dacă data trecută site-ul a avut nevoie de browserul intern, mergem direct acolo (o singură cerere).
+        if (store.kind == "browser" || (canRender && StoreEtiquette.prefersRender(store.domain))) {
             if (!canRender) {
                 res.status = StoreStatus.BROWSER_ONLY
                 res.message = "se verifică doar în browser"
@@ -394,43 +403,31 @@ object StoreSearch {
             rendered = true
         } else {
             r = Http.getText(fetchUrl, TIMEOUT)
-            if (r.status == 404 && store.hasTemplate && r.body.length >= 600 && !softNotFound(r)) {
-                // adresa de căutare s-a schimbat: încerc formularul de pe prima pagină
-                val t2 = discover("https://${store.domain}/")
-                if (t2 != null && t2 != template) {
-                    discovered[store.domain] = t2
-                    template = t2
-                    fetchUrl = store.build(query, t2)
-                    res.searchUrl = fetchUrl
-                    r = Http.getText(fetchUrl, TIMEOUT)
-                }
-            }
-            if (canRender && (r.error != null || refused(r))) {
+            // 403 / verificare JavaScript: browserul intern o trece ca un om, o singură dată;
+            // 429 („prea multe cereri”) și erorile de rețea nu se repetă deloc
+            if (canRender && r.error == null && refused(r) && r.status != 429) {
+                StoreEtiquette.noteRender(store.domain)
                 val rr = render(fetchUrl, tokens)
                 if (rr.error == null) { r = rr; rendered = true }
             }
         }
 
-        var rediscovered = false
         while (true) {
             res.ms = System.currentTimeMillis() - t0
-            if (r.error != null) { res.status = StoreStatus.ERROR; res.message = r.error; return res }
-            if (rendered && r.status == 404 && !rediscovered && !renderedChallenge(r) && !softNotFound(r)) {
-                // adresa de căutare nu mai există: caut formularul de pe prima pagină și încerc din nou
-                rediscovered = true
-                val t2 = discover("https://${store.domain}/")
-                if (t2 != null && t2 != template) {
-                    template = t2
-                    fetchUrl = store.build(query, t2)
-                    res.searchUrl = fetchUrl
-                    val rr = render(fetchUrl, tokens)
-                    if (rr.error == null && rr.ok) { discovered[store.domain] = t2; r = rr; continue }
-                }
+            if (r.error != null) {
+                StoreEtiquette.noteDown(store.domain)
+                res.status = StoreStatus.ERROR
+                res.message = r.error + " (nu reîncerc automat; poți deschide site-ul în browser)"
+                return res
+            }
+            if (r.status == 404 && !softNotFound(r) && !(if (rendered) renderedChallenge(r) else refused(r))) {
+                if (!store.hasTemplate) discovered.remove(store.domain)
                 res.status = StoreStatus.ERROR
                 res.message = "adresa de căutare a magazinului nu mai există (404); deschide site-ul"
                 return res
             }
             if (if (rendered) renderedChallenge(r) else refused(r)) {
+                StoreEtiquette.noteBlocked(store.domain, if (r.status == 429) 24 else 12)
                 res.status = StoreStatus.BLOCKED
                 res.message = when {
                     rendered -> "site-ul cere verificarea „nu sunt robot”; deschide în browser"
@@ -441,6 +438,7 @@ object StoreSearch {
                 return res
             }
             if (!r.ok && !softNotFound(r)) {
+                if (r.status >= 500) StoreEtiquette.noteDown(store.domain)
                 res.status = StoreStatus.ERROR
                 res.message = if (r.status >= 500) "site-ul nu răspunde acum (HTTP ${r.status}); încearcă mai târziu" else "HTTP ${r.status}"
                 return res
@@ -483,6 +481,8 @@ object StoreSearch {
                     // (o pagină de rezultate randată pe server repetă de obicei termenii căutați; dacă nu apar deloc,
                     //  rezultatele sunt aduse ulterior prin JavaScript și „nu are” ar fi o concluzie greșită)
                     if (canRender && !rendered) {
+                        // rezultatele vin prin JavaScript: de acum înainte site-ul se verifică direct în browserul intern
+                        StoreEtiquette.noteRender(store.domain)
                         val rr = render(fetchUrl, tokens)
                         if (rr.error == null) { r = rr; rendered = true; continue }
                     }

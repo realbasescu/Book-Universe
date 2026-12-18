@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -21,7 +22,10 @@ namespace BookDownloader
 
         // Controale biblioteca personală (pagina Descărcări)
         InputBox txtLibSearch;
-        DarkCombo cmbLibFilter, cmbLibDateFilter, cmbLibSort;
+        DarkCombo cmbLibFilter, cmbLibDateFilter, cmbLibSort, cmbLibSearchMode, cmbLibTheme, cmbLibGroup;
+        bool syncingThemes;
+        static readonly string[] GroupKeys = new[] { "author", "folder", "none" };
+        static readonly string[] GroupLabels = new[] { "Pe autori", "Pe foldere", "Fără grupare" };
         NeonButton btnLibOrg, btnLibRevert, btnLibScan, btnScanPc, btnLibDetect, btnLibExportXlsx;
         Label lblLibSummary;
         int libSortCol = -1;
@@ -50,6 +54,21 @@ namespace BookDownloader
             txtLibSearch.Box.TextChanged += (s, e) => RebuildLibraryList();
             EscClears(txtLibSearch, () => { txtLibSearch.Text = ""; RebuildLibraryList(); });
 
+            // modul căutării: după titlu/autor sau tematic (subiecte, CDU, titlu, serie, prin tezaurul de teme)
+            cmbLibSearchMode = Combo(new[] { "Titlu și autor", "Tematic" }, 136);
+            cmbLibSearchMode.Height = S(36);
+            cmbLibSearchMode.SelectedIndexChanged += (s, e) =>
+            {
+                Theme.Cue(txtLibSearch.Box, cmbLibSearchMode.SelectedIndex == 1
+                    ? "Caută după temă (ex.: etică, conștiință, timp, teologie, roman…)"
+                    : "Caută în bibliotecă (titlu, autor, revistă, format…)");
+                txtLibSearch.Box.Invalidate();
+                RebuildLibraryList();
+            };
+            var modeWrap = new Panel { Dock = DockStyle.Left, Width = cmbLibSearchMode.Width, Height = S(36), BackColor = Theme.Surface };
+            cmbLibSearchMode.Dock = DockStyle.Fill;
+            modeWrap.Controls.Add(cmbLibSearchMode);
+
             cmbLibFilter = Combo(new[] { "Toate lucrările", "Doar cărți", "Doar articole", "Descărcate în browser", "Adăugate manual", "Convertite" }, 182);
             cmbLibFilter.Height = S(36);
             cmbLibFilter.SelectedIndexChanged += (s, e) => RebuildLibraryList();
@@ -66,7 +85,7 @@ namespace BookDownloader
 
             btnLibScan = new NeonButton("Scanează folderul", GRefresh, ButtonKind.Secondary) { Dock = DockStyle.Right, Height = S(34) };
             btnLibScan.Click += (s, e) => ScanLibraryNow(true);
-            Stack(row1, btnLibScan, Gap(DockStyle.Right, 8), dateWrap, Gap(DockStyle.Right, 8), filterWrap, Gap(DockStyle.Right, 10), txtLibSearch);
+            Stack(row1, modeWrap, Gap(DockStyle.Left, 8), btnLibScan, Gap(DockStyle.Right, 8), dateWrap, Gap(DockStyle.Right, 8), filterWrap, Gap(DockStyle.Right, 10), txtLibSearch);
 
             var row2 = new FlowLayoutPanel
             {
@@ -92,6 +111,30 @@ namespace BookDownloader
                     RebuildLibraryList();
                 }
             };
+
+            var lblGroup = Caption("Grupare");
+            lblGroup.Margin = new Padding(0, S(8), S(6), S(4));
+            cmbLibGroup = Combo(GroupLabels, 128);
+            cmbLibGroup.Height = S(32);
+            cmbLibGroup.Margin = new Padding(0, 0, S(12), S(4));
+            int grpIdx = Array.IndexOf(GroupKeys, settings.LibraryGroup);
+            cmbLibGroup.SelectedIndex = grpIdx >= 0 ? grpIdx : 0;
+            cmbLibGroup.SelectedIndexChanged += (s, e) =>
+            {
+                int i = cmbLibGroup.SelectedIndex;
+                if (i < 0 || i >= GroupKeys.Length) return;
+                settings.LibraryGroup = GroupKeys[i];
+                settings.Save();
+                RebuildLibraryList();
+            };
+
+            var lblTheme = Caption("Temă");
+            lblTheme.Margin = new Padding(0, S(8), S(6), S(4));
+            cmbLibTheme = Combo(new[] { "Toate temele" }.Concat(LibraryThemes.All.Select(t => t.Name)), 250);
+            cmbLibTheme.Height = S(32);
+            cmbLibTheme.Margin = new Padding(0, 0, S(12), S(4));
+            cmbLibTheme.SelectedIndex = 0;
+            cmbLibTheme.SelectedIndexChanged += (s, e) => { if (!syncingThemes) RebuildLibraryList(); };
 
             var lblOrg = Caption("Organizare");
             lblOrg.Margin = new Padding(0, S(8), S(8), S(4));
@@ -139,7 +182,10 @@ namespace BookDownloader
                 AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Theme.Surface,
                 UseMnemonic = false, Margin = new Padding(S(4), S(8), 0, S(4))
             };
-            row2.Controls.AddRange(new Control[] { lblSort, cmbLibSort, lblOrg, btnLibOrg, btnLibRevert, btnScanPc, btnLibDetect, btnLibExportXlsx, lblLibSummary });
+            closeTips.SetToolTip(cmbLibGroup, "Grupează lucrările sub un antet cu numele autorului (sau al folderului). Clic pe antet pentru a restrânge sau extinde grupul.");
+            closeTips.SetToolTip(cmbLibTheme, "Arată doar lucrările dintr-o temă (după subiectele detectate, CDU, titlu și serie). Între paranteze: câte lucrări are tema.");
+            closeTips.SetToolTip(cmbLibSearchMode, "„Tematic”: caută după subiect, nu doar după cuvintele din titlu (ex.: „etică” găsește și „utilitarism”, „morală”, „ethics”).");
+            row2.Controls.AddRange(new Control[] { lblSort, cmbLibSort, lblGroup, cmbLibGroup, lblTheme, cmbLibTheme, lblOrg, btnLibOrg, btnLibRevert, btnScanPc, btnLibDetect, btnLibExportXlsx, lblLibSummary });
 
             Stack(card, row1, row2);
             AutoHeight(card);
@@ -567,7 +613,13 @@ namespace BookDownloader
 
             // 2. lucrările din biblioteca personală
             var entries = LibraryStore.Snapshot();
-            string q = txtLibSearch != null ? Relevance.Fold(txtLibSearch.Text.Trim()) : "";
+            string rawQ = txtLibSearch != null ? txtLibSearch.Text.Trim() : "";
+            string q = Relevance.Fold(rawQ);
+            bool thematic = cmbLibSearchMode != null && cmbLibSearchMode.SelectedIndex == 1;
+            int themeSel = cmbLibTheme != null ? cmbLibTheme.SelectedIndex - 1 : -1;
+            var theme = themeSel >= 0 && themeSel < LibraryThemes.All.Length ? LibraryThemes.All[themeSel] : null;
+            var themeScores = new Dictionary<string, int>();
+            UpdateThemeCounts(entries);
             int filt = cmbLibFilter != null ? cmbLibFilter.SelectedIndex : 0;
             int dateFilt = cmbLibDateFilter != null ? cmbLibDateFilter.SelectedIndex : 0;
             DateTime nowLoc = DateTime.Now;
@@ -589,6 +641,15 @@ namespace BookDownloader
                     if (dateFilt == 2 && loc < nowLoc.AddDays(-7)) return false;
                     if (dateFilt == 3 && loc < nowLoc.AddDays(-30)) return false;
                     if (dateFilt == 4 && loc.Year != todayStart.Year) return false;
+                }
+                if (theme != null && LibraryThemes.ScoreTheme(LibraryThemes.Haystack(e), theme) == 0) return false;
+                if (q.Length > 0 && thematic)
+                {
+                    string matched;
+                    int sc = LibraryThemes.ScoreQuery(e, rawQ, out matched);
+                    if (sc == 0) return false;
+                    themeScores[e.Id ?? ""] = sc;
+                    return true;
                 }
                 if (q.Length > 0)
                 {
@@ -631,6 +692,10 @@ namespace BookDownloader
                     filtered = filtered.OrderByDescending(e => EntryAddedUtc(e, settings.DownloadFolder)).ThenBy(e => Relevance.Fold(e.DisplayName)).ToList();
             }
 
+            // căutarea tematică: cele mai potrivite lucrări primele (sortarea de mai sus rămâne la egalitate)
+            if (thematic && q.Length > 0 && libSortCol < 0)
+                filtered = filtered.OrderByDescending(e => { int v; return themeScores.TryGetValue(e.Id ?? "", out v) ? v : 0; }).ToList();
+
             var sessionByEntry = sessionQueue
                 .Where(d => d.State == DownloadState.Done && !string.IsNullOrEmpty(d.LibraryEntryId))
                 .GroupBy(d => d.LibraryEntryId)
@@ -654,17 +719,61 @@ namespace BookDownloader
             }
 
             HideDownloadCellTip();
+            string groupMode = CurrentGroupMode();
+            dlFolderGroups.Clear();
+            dlHasFolderGroups = false;
             lvDownloads.BeginUpdate();
             lvDownloads.Items.Clear();
-            foreach (var d in activeRows.Concat(libRows))
+            Action<DownloadItem, bool> addRow = (d, omitAuthor) =>
             {
-                var lvi = MakeDownloadListViewItem(d);
+                var lvi = MakeDownloadListViewItem(d, omitAuthor);
                 d.Tag = lvi;
                 lvDownloads.Items.Add(lvi);
                 string selKey = !string.IsNullOrEmpty(d.LibraryEntryId) ? "e:" + d.LibraryEntryId : "k:" + d.Key;
                 if (prevSel.Contains(selKey)) lvi.Selected = true;
+            };
+            foreach (var d in activeRows) addRow(d, false);
+            if (groupMode == null)
+            {
+                foreach (var d in libRows) addRow(d, false);
             }
-            RebuildDownloadFolderVisuals();
+            else
+            {
+                // grupuri în ordinea în care apare primul lor rând (sortarea aleasă se păstrează și în interior)
+                var order = new List<string>();
+                var groups = new Dictionary<string, List<DownloadItem>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in libRows)
+                {
+                    string key = GroupKeyOf(d, groupMode);
+                    List<DownloadItem> lst;
+                    if (!groups.TryGetValue(key, out lst)) { lst = new List<DownloadItem>(); groups[key] = lst; order.Add(key); }
+                    lst.Add(d);
+                }
+                dlHasFolderGroups = true;
+                foreach (var key in order)
+                {
+                    var members = groups[key];
+                    var hdr = new DlGroupHeader
+                    {
+                        Key = key,
+                        Title = GroupTitleOf(key, groupMode),
+                        Count = members.Count,
+                        Books = members.Count(m => m.Meta != null ? !m.Meta.IsArticle : m.IsBook),
+                        Color = GroupColorFor(key),
+                        Collapsed = dlCollapsedGroups.Contains(groupMode + "|" + key),
+                        Mode = groupMode
+                    };
+                    var hlvi = new ListViewItem(new[] { "", "", "", "", "", "", "" }) { Tag = hdr };
+                    lvDownloads.Items.Add(hlvi);
+                    if (hdr.Collapsed) continue;
+                    for (int i = 0; i < members.Count; i++)
+                    {
+                        addRow(members[i], groupMode == "author");
+                        var it = lvDownloads.Items[lvDownloads.Items.Count - 1];
+                        dlFolderGroups[it] = new FolderGroupVisual { GroupColor = hdr.Color, IsLastInGroup = i == members.Count - 1, HasFolder = true };
+                    }
+                }
+            }
             lvDownloads.EndUpdate();
             lvDownloads.FitColumn();
             UpdateDownloadsBadge();
@@ -672,74 +781,128 @@ namespace BookDownloader
             if (lblLibSummary != null)
             {
                 int books = filtered.Count(e => !e.IsArticle), arts = filtered.Count(e => e.IsArticle);
-                lblLibSummary.Text = filtered.Count != entries.Count
+                string summary = filtered.Count != entries.Count
                     ? filtered.Count + " din " + entries.Count + " lucrări (" + books + " cărți, " + arts + " articole)"
                     : entries.Count + " lucrări (" + books + " cărți, " + arts + " articole)";
+                if (groupMode == "author")
+                    summary += "  ·  " + filtered.Select(e => e.AuthorSortKey).Distinct(StringComparer.OrdinalIgnoreCase).Count() + " autori";
+                lblLibSummary.Text = summary;
             }
         }
 
         sealed class FolderGroupVisual
         {
-            public int GroupIndex;
-            public bool IsFirstInGroup;
             public bool IsLastInGroup;
             public bool HasFolder;
             public Color GroupColor;
         }
 
-        readonly Dictionary<ListViewItem, FolderGroupVisual> dlFolderGroups = new Dictionary<ListViewItem, FolderGroupVisual>();
-        bool dlHasFolderGroups;
-
-        void RebuildDownloadFolderVisuals()
+        /// <summary>Rândul-antet al unui grup din Descărcări (autor sau folder).</summary>
+        sealed class DlGroupHeader
         {
-            dlFolderGroups.Clear();
-            dlHasFolderGroups = false;
-            if (lvDownloads == null || lvDownloads.Items.Count == 0) return;
-            bool groupedByFolder = (libSortCol < 0 && (settings.LibrarySort ?? "date_desc") == "org") || libSortCol == DlColFolder;
-            if (!groupedByFolder) return;
-
-            var palette = new[]
-            {
-                Theme.Ink(0x22D3EE),
-                Theme.Ink(0xFBBF24),
-                Theme.Ink(0x34D399),
-                Theme.Ink(0xA78BFA),
-                Theme.Ink(0x60A5FA),
-                Theme.Ink(0xF472B6),
-            };
-
-            string prevKey = null;
-            int grpIdx = -1;
-            int distinctFolders = 0;
-            var visuals = new List<FolderGroupVisual>(lvDownloads.Items.Count);
-            foreach (ListViewItem it in lvDownloads.Items)
-            {
-                string fk = it.SubItems.Count > DlColFolder ? (it.SubItems[DlColFolder].Text ?? "—") : "—";
-                bool hasF = fk.Length > 0 && fk != "—";
-                if (hasF) distinctFolders++;
-                bool first = grpIdx < 0 || !string.Equals(fk, prevKey, StringComparison.OrdinalIgnoreCase);
-                if (first)
-                {
-                    grpIdx++;
-                    if (visuals.Count > 0) visuals[visuals.Count - 1].IsLastInGroup = true;
-                }
-                var v = new FolderGroupVisual
-                {
-                    GroupIndex = grpIdx,
-                    IsFirstInGroup = first,
-                    IsLastInGroup = false,
-                    HasFolder = hasF,
-                    GroupColor = palette[grpIdx % palette.Length],
-                };
-                visuals.Add(v);
-                dlFolderGroups[it] = v;
-                prevKey = fk;
-            }
-            if (visuals.Count > 0) visuals[visuals.Count - 1].IsLastInGroup = true;
-            dlHasFolderGroups = distinctFolders > 0 && grpIdx >= 1;
+            public string Key, Title, Mode;
+            public int Count, Books;
+            public Color Color;
+            public bool Collapsed;
         }
 
-        ListViewItem MakeDownloadListViewItem(DownloadItem d)
+        readonly Dictionary<ListViewItem, FolderGroupVisual> dlFolderGroups = new Dictionary<ListViewItem, FolderGroupVisual>();
+        readonly HashSet<string> dlCollapsedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool dlHasFolderGroups;
+
+        /// <summary>Gruparea activă: „author”, „folder” sau null (listă simplă).</summary>
+        string CurrentGroupMode()
+        {
+            string g = settings.LibraryGroup ?? "author";
+            if (g == "none") return null;
+            if (g == "folder")
+            {
+                // fără organizare pe foldere, toate fișierele sunt în același loc: grupăm pe autori
+                bool anyFolder = LibraryStore.Snapshot().Any(e => LibraryStore.SafeDirName(e.CurrentRelPath).Length > 0);
+                return anyFolder ? "folder" : "author";
+            }
+            return "author";
+        }
+
+        static string GroupKeyOf(DownloadItem d, string mode)
+        {
+            if (d.Meta == null) return mode == "author" ? "Autor necunoscut" : "";
+            if (mode == "folder") return LibraryStore.SafeDirName(d.Meta.CurrentRelPath);
+            string k = d.Meta.AuthorSortKey;
+            return string.IsNullOrWhiteSpace(k) ? "Autor necunoscut" : k;
+        }
+
+        static string GroupTitleOf(string key, string mode)
+        {
+            if (mode == "folder") return key.Length == 0 ? "Folderul principal" : key.Replace("\\", "  ›  ");
+            // „Seth, Anil” → „Anil Seth”, mai ușor de recunoscut dintr-o privire
+            var m = Regex.Match(key ?? "", @"^([^,]+),\s*(.+)$");
+            return m.Success ? m.Groups[2].Value.Trim() + " " + m.Groups[1].Value.Trim() : (key ?? "");
+        }
+
+        static Color GroupColorFor(string key)
+        {
+            var palette = new[]
+            {
+                Theme.Ink(0x22D3EE), Theme.Ink(0xFBBF24), Theme.Ink(0x34D399), Theme.Ink(0xA78BFA),
+                Theme.Ink(0x60A5FA), Theme.Ink(0xF472B6), Theme.Ink(0xFB923C), Theme.Ink(0x4ADE80),
+            };
+            // culoare stabilă pentru același autor (nu se schimbă la filtrare / sortare)
+            int h = 17;
+            foreach (char c in Relevance.Fold(key ?? "")) h = unchecked(h * 31 + c);
+            return palette[(h & 0x7fffffff) % palette.Length];
+        }
+
+        void ToggleDownloadGroup(DlGroupHeader hdr)
+        {
+            string k = hdr.Mode + "|" + hdr.Key;
+            if (!dlCollapsedGroups.Remove(k)) dlCollapsedGroups.Add(k);
+            int top = lvDownloads.TopItem != null ? lvDownloads.TopItem.Index : 0;
+            RebuildLibraryList();
+            try { if (top > 0 && top < lvDownloads.Items.Count) lvDownloads.TopItem = lvDownloads.Items[top]; } catch { }
+        }
+
+        void SetAllDownloadGroups(bool collapsed)
+        {
+            string mode = CurrentGroupMode();
+            if (mode == null) return;
+            dlCollapsedGroups.Clear();
+            if (collapsed)
+                foreach (ListViewItem it in lvDownloads.Items)
+                {
+                    var h = it.Tag as DlGroupHeader;
+                    if (h != null) dlCollapsedGroups.Add(h.Mode + "|" + h.Key);
+                }
+            RebuildLibraryList();
+        }
+
+        /// <summary>Numărul de lucrări pe fiecare temă, afișat în lista „Temă”.</summary>
+        void UpdateThemeCounts(List<LibraryEntry> entries)
+        {
+            if (cmbLibTheme == null) return;
+            var hays = entries.Select(LibraryThemes.Haystack).ToList();
+            syncingThemes = true;
+            try
+            {
+                cmbLibTheme.BeginUpdate();
+                for (int i = 0; i < LibraryThemes.All.Length && i + 1 < cmbLibTheme.Items.Count; i++)
+                {
+                    var t = LibraryThemes.All[i];
+                    int n = hays.Count(h => LibraryThemes.ScoreTheme(h, t) > 0);
+                    string label = t.Name + " (" + n + ")";
+                    if (!string.Equals(cmbLibTheme.Items[i + 1] as string, label, StringComparison.Ordinal)) cmbLibTheme.Items[i + 1] = label;
+                }
+                cmbLibTheme.EndUpdate();
+            }
+            finally { syncingThemes = false; }
+        }
+
+        // păstrat pentru apelurile existente (rândurile noi din sesiune): gruparea se reface în RebuildLibraryList
+        void RebuildDownloadFolderVisuals() { }
+
+        ListViewItem MakeDownloadListViewItem(DownloadItem d) { return MakeDownloadListViewItem(d, false); }
+
+        ListViewItem MakeDownloadListViewItem(DownloadItem d, bool omitAuthor)
         {
             string title;
             if (d.Meta != null)
@@ -752,7 +915,7 @@ namespace BookDownloader
                 string auth = !string.IsNullOrWhiteSpace(d.Meta.AuthorSortKey) && d.Meta.AuthorSortKey != "Autor necunoscut"
                     ? "  ·  " + d.Meta.AuthorSortKey
                     : (d.Meta.Authors != null && d.Meta.Authors.Count > 0 ? "  ·  " + d.Meta.Authors[0] : "");
-                title = d.Meta.DisplayName + yr + ed + auth;
+                title = d.Meta.DisplayName + yr + ed + (omitAuthor ? "" : auth);
             }
             else
             {

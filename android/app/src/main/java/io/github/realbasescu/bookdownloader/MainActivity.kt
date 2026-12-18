@@ -65,6 +65,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LibraryStore.scanAllFolders()
+        (window.decorView as? android.view.ViewGroup)?.let { PageRenderer.attachHost(it) }
+    }
+
+    override fun onDestroy() {
+        (window.decorView as? android.view.ViewGroup)?.let { PageRenderer.detachHost(it) }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
