@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -64,9 +65,67 @@ namespace MetadataDetector
         [ThreadStatic] static Dictionary<string, ISpellChecker> threadCheckers;
         [ThreadStatic] static ISpellCheckerFactory threadFactory;
 
+        /// <summary>Folderul cu dicționarele de rezervă descărcate (câte un subfolder pe limbă: „fr\\fr.aff” + „fr.dic”); null = fără.</summary>
+        public static string ExtraDictionaryDir = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_DICTS");
+
+        // doar pentru teste: BOOKDOWNLOADER_NO_WINSPELL=1 face ca Windows să pară fără dicționare (se folosesc cele de rezervă)
+        static readonly bool windowsOff = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_NO_WINSPELL") == "1";
+
+        static readonly Dictionary<string, HunspellLite> hunspell = new Dictionary<string, HunspellLite>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Dicționarul de rezervă al limbii (Hunspell, descărcat la cerere), sau null.</summary>
+        static HunspellLite Hun(string lang)
+        {
+            if (string.IsNullOrEmpty(lang) || string.IsNullOrEmpty(ExtraDictionaryDir)) return null;
+            lock (hunspell)
+            {
+                HunspellLite h;
+                if (hunspell.TryGetValue(lang, out h)) return h;
+                h = null;
+                try
+                {
+                    string dir = Path.Combine(ExtraDictionaryDir, lang.ToLowerInvariant());
+                    if (Directory.Exists(dir))
+                    {
+                        var aff = Directory.GetFiles(dir, "*.aff").FirstOrDefault();
+                        if (aff != null && File.Exists(Path.ChangeExtension(aff, ".dic")))
+                            h = HunspellLite.Load(aff, Path.ChangeExtension(aff, ".dic"));
+                    }
+                }
+                catch { h = null; }
+                hunspell[lang] = h;
+                return h;
+            }
+        }
+
+        /// <summary>Uită dicționarul de rezervă încărcat (după descărcare sau ștergere).</summary>
+        public static void ForgetExtra(string lang)
+        {
+            lock (hunspell)
+            {
+                if (lang == null) hunspell.Clear(); else hunspell.Remove(lang);
+            }
+            lock (sync) { correctCache.Clear(); suggestCache.Clear(); }
+        }
+
+        /// <summary>Windows are dicționarul limbii (Setări → Limbă: „Tastare de bază”).</summary>
+        public static bool WindowsHas(string lang)
+        {
+            return Checker(Tag(lang)) != null;
+        }
+
+        /// <summary>Există dicționarul de rezervă descărcat pentru limbă.</summary>
+        public static bool ExtraHas(string lang)
+        {
+            return Hun(lang) != null;
+        }
+
+        /// <summary>Codurile limbilor cunoscute (ro, en, fr ...), în ordinea listei.</summary>
+        public static IEnumerable<string> Languages { get { return TagCandidates.Keys; } }
+
         static ISpellChecker Checker(string tag)
         {
-            if (apiBroken || string.IsNullOrEmpty(tag)) return null;
+            if (apiBroken || windowsOff || string.IsNullOrEmpty(tag)) return null;
             try
             {
                 if (threadCheckers == null) threadCheckers = new Dictionary<string, ISpellChecker>(StringComparer.OrdinalIgnoreCase);
@@ -125,6 +184,13 @@ namespace MetadataDetector
             return found;
         }
 
+        /// <summary>Eticheta Windows recomandată pentru limbă („fr” → „fr-FR”), sau null.</summary>
+        public static string PreferredTag(string lang)
+        {
+            string[] c;
+            return lang != null && TagCandidates.TryGetValue(lang, out c) ? c[0] : null;
+        }
+
         /// <summary>Limba are dicționar Windows posibil (deci merită să-l recomandăm, dacă lipsește).</summary>
         public static bool KnownLanguage(string lang) { return !string.IsNullOrEmpty(lang) && TagCandidates.ContainsKey(lang); }
 
@@ -163,6 +229,10 @@ namespace MetadataDetector
             {
                 foreach (var k in resolvedTags.Where(kv => kv.Value == null).Select(kv => kv.Key).ToList()) resolvedTags.Remove(k);
             }
+            lock (hunspell)
+            {
+                foreach (var k in hunspell.Where(kv => kv.Value == null).Select(kv => kv.Key).ToList()) hunspell.Remove(k);
+            }
         }
 
         /// <summary>API-ul de dicționare al Windows funcționează (Windows 8 sau mai nou).</summary>
@@ -174,7 +244,7 @@ namespace MetadataDetector
 
         public static bool Available(string lang)
         {
-            return Checker(Tag(lang)) != null;
+            return Checker(Tag(lang)) != null || Hun(lang) != null;
         }
 
         /// <summary>null = nu există dicționar pentru limbă; altfel dacă cuvântul e scris corect.</summary>
@@ -182,7 +252,8 @@ namespace MetadataDetector
         {
             if (string.IsNullOrEmpty(word)) return null;
             var sc = Checker(Tag(lang));
-            if (sc == null) return null;
+            HunspellLite hs = sc == null ? Hun(lang) : null;
+            if (sc == null && hs == null) return null;
             string key = lang + "|" + word;
             lock (sync)
             {
@@ -192,8 +263,12 @@ namespace MetadataDetector
             bool ok;
             try
             {
-                ISpellingError err;
-                ok = sc.Check(word).Next(out err) != 0;
+                if (hs != null) { lock (hs) ok = hs.Check(word); }
+                else
+                {
+                    ISpellingError err;
+                    ok = sc.Check(word).Next(out err) != 0;
+                }
             }
             catch { return null; }
             lock (sync) { if (correctCache.Count > 50000) correctCache.Clear(); correctCache[key] = ok; }
@@ -205,7 +280,8 @@ namespace MetadataDetector
             var res = new List<string>();
             if (string.IsNullOrEmpty(word)) return res;
             var sc = Checker(Tag(lang));
-            if (sc == null) return res;
+            HunspellLite hs = sc == null ? Hun(lang) : null;
+            if (sc == null && hs == null) return res;
             string key = lang + "|" + word;
             lock (sync)
             {
@@ -214,11 +290,15 @@ namespace MetadataDetector
             }
             try
             {
+                if (hs != null) { lock (hs) res.AddRange(hs.Suggest(word, 8)); }
+                else
+                {
                 var en = sc.Suggest(word);
                 var buf = new string[1];
                 int n;
                 while (res.Count < 8 && en.Next(1, buf, out n) == 0 && n == 1)
                     if (!string.IsNullOrEmpty(buf[0])) res.Add(buf[0]);
+                }
             }
             catch { }
             lock (sync) { if (suggestCache.Count > 20000) suggestCache.Clear(); suggestCache[key] = res; }

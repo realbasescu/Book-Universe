@@ -2183,7 +2183,7 @@ namespace MetadataDetector
             { "tr", @"\b(?:bir|ve|ile|icin|olarak|gibi|daha|yayinlari|bolum|giris)\b" },
         };
 
-        static string DetectLanguageCode(string text, List<EmbeddedMeta> embedded, OnlineBookHit onlineHit)
+        internal static string DetectLanguageCode(string text, List<EmbeddedMeta> embedded, OnlineBookHit onlineHit)
         {
             string f = TextUtil.Fold(text ?? "");
             if (f.Length >= 40)

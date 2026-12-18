@@ -63,6 +63,17 @@ Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai
 
 Fișierele găsite pe site-uri necunoscute (căutarea avansată, linkuri cu acces liber) sunt acceptate doar dacă primii octeți arată că sunt PDF, EPUB, DjVu, MOBI, FB2 sau text; programele și scripturile sunt respinse oricum ar fi numite. Fișierul primit e scanat cu Microsoft Defender (o amenințare îl șterge și trece la altă sursă) și e marcat ca venit de pe internet, ca Windows să-l trateze cu aceeași prudență ca pe orice descărcare din browser.
 
+### Limbile pentru detectarea datelor cărților
+
+Detectarea datelor (titlu, autor, editură) citește primele pagini; la PDF-urile scanate folosește OCR, iar cuvintele citite greșit („Pr supo iile”) le repară cu dicționarul limbii. Ambele merg cel mai bine când **limba cărții e instalată în Windows**: Setări → Limbi pentru detectarea datelor cărților arată, pentru fiecare limbă, dacă Windows are dicționarul și OCR-ul ei. Butonul „Instalează în Windows (recomandat)” adaugă doar componentele gratuite Microsoft „Tastare de bază” (dicționarul) și „Recunoaștere optică a caracterelor” (OCR), din Windows Update, cu permisiunea de administrator cerută de Windows; limba de afișare nu se schimbă. Fără drepturi de administrator, limba se poate adăuga și din Setări → Oră și limbă → Limbă și regiune.
+
+Dacă nu se poate, aplicația oferă, doar la cerere, **rezerve** libere, descărcate din sursele oficiale și verificate după amprentă (SHA-256 / SHA-1):
+
+- **dicționare Hunspell** pentru 26 de limbi, din proiectul [LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries): fișierele sunt copiate nemodificate, cu README-urile, licențele (GPL, LGPL, MPL, BSD sau CC BY, după limbă) și sursa, în release-ul [`dictionare-2026-12-19`](https://github.com/realbasescu/Book-Universe/releases/tag/dictionare-2026-12-19); aplicația le citește cu un cititor Hunspell propriu (`src/HunspellLite.cs`), pentru că Windows nu folosește dicționare Hunspell externe;
+- **[Tesseract OCR](https://github.com/tesseract-ocr/tesseract)** 5.5.3 (licență Apache 2.0), instalatorul oficial pentru Windows, instalat doar pentru utilizatorul curent în `%LOCALAPPDATA%\BookDownloader\limbi\tesseract` (are dezinstalare proprie), cu fișierele de limbă [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (Apache 2.0). Se folosește doar pentru limbile fără OCR în Windows (de exemplu ucraineană, bulgară, croată, catalană, baltice).
+
+Rezervele se pot șterge oricând din aceeași fereastră.
+
 ### Avertizarea Windows la prima instalare
 
 Installerul nu e semnat digital, așa că la prima rulare Windows SmartScreen poate afișa „Windows a protejat computerul”: apasă „Mai multe informații” → „Rulează oricum”. Actualizările făcute din aplicație nu mai afișează avertizarea.
@@ -163,6 +174,9 @@ Scriptul compilează, urcă codul pe GitHub și creează release-ul `vX.Y.Z` cu 
 | `src/Theme.cs` | Temele (inclusiv cea personalizată) și controalele desenate manual. |
 | `src/AppIcon.cs` | Iconița aplicației, desenată în cod: varianta închisă la culoare (exe, installer, bara de activități) și sigla în culorile temei. `tools/make-icon.ps1` regenerează `assets/app.ico` și imaginea installerului. |
 | `src/Controls.cs` | Controale noi: selectorul de mod și lista derulantă cu bife. |
+| `src/LanguagePacks.cs`, `src/MainForm.Languages.cs` | Limbile pentru detectare: instalarea limbilor în Windows (dicționar + OCR) și rezervele descărcate la cerere (dicționare LibreOffice, Tesseract OCR), verificate după amprentă. |
+| `src/HunspellLite.cs` | Cititor minimal de dicționare Hunspell (.aff + .dic): verificare și sugestii, folosit când Windows nu are dicționarul limbii. |
+| `src/MetaTesseract.cs` | OCR-ul de rezervă cu Tesseract pentru detectarea datelor (paginile PDF randate de Windows, rândurile din ieșirea TSV). |
 | `src/Ocr.cs` | Recunoașterea textului din PDF-urile scanate cu OCR-ul din Windows (în procese PowerShell paralele), refacerea paragrafelor și scrierea DOCX-ului. |
 | `src/LandingPdf.cs` | PDF-ul de pe pagina unui articol: metadatele `citation_pdf_url`, linkurile de depozit (DSpace, OJS), API-ul DSpace 7 și pagina randată de browserul intern. |
 | `src/Relevance.cs` | Relevanța și gruparea rezultatelor (aceeași ca `Relevance.kt` pe Android): potrivirea titlului și a autorului (prenume și inițiale), aceeași carte din mai multe surse pe un rând, recunoașterea previzualizărilor. |

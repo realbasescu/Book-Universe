@@ -37,6 +37,7 @@ try {
   function Get-Eng([string]$tag) {
     if (-not $tag) { $tag = 'default' }
     if ($engines.ContainsKey($tag)) { return $engines[$tag] }
+    if ($env:BOOKDOWNLOADER_NO_WINOCR -eq '1') { return $null }
     $e = $null
     if ($tag -ne 'default') {
       try { $e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($tag)) } catch {}
@@ -85,7 +86,45 @@ try {
     $parts = $line.Split('|', 4)
     $cmd = $parts[0]
     try {
-      if ($cmd -eq 'COUNT' -and $parts.Length -ge 2) {
+      if ($cmd -eq 'LANGS') {
+        if ($env:BOOKDOWNLOADER_NO_WINOCR -eq '1') { 'LANGS ' } else {
+        'LANGS ' + ((@([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages) | ForEach-Object { $_.LanguageTag }) -join ',') }
+      }
+      elseif ($cmd -eq 'RENDER' -and $parts.Length -ge 4) {
+        $idxCsv = $parts[1]
+        $outDir = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2]))
+        $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[3]))
+        $doc = Open-Doc $path
+        $pc = [int]$doc.PageCount
+        'PAGECOUNT ' + $pc
+        foreach ($tok in $idxCsv.Split(',')) {
+          $i = 0
+          if (-not [int]::TryParse($tok.Trim(), [ref]$i) -or $i -lt 0 -or $i -ge $pc) { continue }
+          $page = $null; $ms = $null; $fs = $null
+          try {
+            $page = $doc.GetPage([uint32]$i)
+            $sz = $page.Size
+            $isWide = $sz.Width -gt ($sz.Height * 1.22)
+            $opt = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+            $opt.DestinationWidth = [uint32]$(if ($isWide) { 2400 } else { 1800 })
+            $ms = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+            AwaitA ($page.RenderToStreamAsync($ms, $opt))
+            $ms.Seek(0)
+            $png = Join-Path $outDir ('p' + $i + '.png')
+            $fs = [System.IO.File]::Create($png)
+            [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($ms).CopyTo($fs)
+            $fs.Close(); $fs = $null
+            'IMG ' + $i + ' ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($png))
+          } catch {
+            'PAGEERR ' + $i + ' ' + $_.Exception.Message
+          } finally {
+            if ($fs) { try { $fs.Dispose() } catch {} }
+            if ($ms) { try { $ms.Dispose() } catch {} }
+            if ($page) { try { $page.Dispose() } catch {} }
+          }
+        }
+      }
+      elseif ($cmd -eq 'COUNT' -and $parts.Length -ge 2) {
         $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
         $doc = Open-Doc $path
         'PAGECOUNT ' + [int]$doc.PageCount
@@ -357,6 +396,154 @@ try {
             return rawPages;
         }
 
+        List<string> recognizerLangs;
+
+        /// <summary>Limbile pentru care Windows are recunoaștere OCR instalată („ro-RO”, „en-US” ...); listă goală dacă nu se poate afla.</summary>
+        public List<string> RecognizerLanguages()
+        {
+            lock (gate)
+            {
+                if (recognizerLangs != null) return recognizerLangs;
+                var res = new List<string>();
+                try
+                {
+                    EnsureStarted();
+                    if (dead || proc == null || proc.HasExited) return res;
+                    proc.StandardInput.WriteLine("LANGS");
+                    proc.StandardInput.Flush();
+                    while (true)
+                    {
+                        string l = ReadLineWithTimeout(12000);
+                        if (l == null) { RestartWorker(); return res; }
+                        if (l == "ENDJOB") break;
+                        if (l.StartsWith("LANGS", StringComparison.Ordinal))
+                            res.AddRange(l.Substring(5).Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries));
+                        else if (l.StartsWith("FATAL ", StringComparison.Ordinal)) { dead = true; return res; }
+                    }
+                }
+                catch { return res; }
+                recognizerLangs = res;
+                return res;
+            }
+        }
+
+        /// <summary>Uită limbile OCR aflate (după instalarea unei limbi în Windows) și repornește procesul, care le-a reținut.</summary>
+        public void ForgetLanguages()
+        {
+            lock (gate)
+            {
+                recognizerLangs = null;
+                KillProc();
+            }
+        }
+
+        /// <summary>Windows are OCR pentru limbă („fr” → există „fr-FR” sau „fr-CA” ...).</summary>
+        public bool HasRecognizer(string lang)
+        {
+            if (string.IsNullOrEmpty(lang)) return false;
+            foreach (var t in RecognizerLanguages())
+                if (t.Equals(lang, StringComparison.OrdinalIgnoreCase) || t.StartsWith(lang + "-", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>Recunoașterea OCR a Windows pentru limbă: eticheta completă („fr-FR”), sau null.</summary>
+        public string RecognizerTag(string lang)
+        {
+            if (string.IsNullOrEmpty(lang)) return null;
+            foreach (var t in RecognizerLanguages())
+                if (t.Equals(lang, StringComparison.OrdinalIgnoreCase) || t.StartsWith(lang + "-", StringComparison.OrdinalIgnoreCase)) return t;
+            return null;
+        }
+
+        /// <summary>Paginile PDF ca imagini PNG (pentru Tesseract): indice → fișier.</summary>
+        public Dictionary<int, string> RenderPdfPages(string pdfPath, IList<int> pageIndices, string outDir, out int exactPageCount, out string error)
+        {
+            exactPageCount = 0;
+            error = "";
+            var res = new Dictionary<int, string>();
+            if (pageIndices == null || pageIndices.Count == 0) return res;
+            lock (gate)
+            {
+                try
+                {
+                    if (jobsHandled > 0 && (jobsHandled % 35) == 0) RestartWorker();
+                    jobsHandled++;
+                    EnsureStarted();
+                    if (dead || proc == null || proc.HasExited) { error = "Worker indisponibil"; return res; }
+                    string csv = string.Join(",", pageIndices.Distinct().Select(i => i.ToString(CultureInfo.InvariantCulture)));
+                    proc.StandardInput.WriteLine("RENDER|" + csv + "|" + Convert.ToBase64String(Encoding.UTF8.GetBytes(outDir)) + "|" + Convert.ToBase64String(Encoding.UTF8.GetBytes(pdfPath)));
+                    proc.StandardInput.Flush();
+                    int timeout = Math.Max(20000, pageIndices.Count * 10000);
+                    while (true)
+                    {
+                        string l = ReadLineWithTimeout(timeout);
+                        if (l == null) { error = "Timeout WinRT RENDER"; RestartWorker(); break; }
+                        if (l == "ENDJOB") break;
+                        if (l.StartsWith("PAGECOUNT ", StringComparison.Ordinal))
+                        {
+                            int n;
+                            if (int.TryParse(l.Substring(10).Trim(), out n)) exactPageCount = n;
+                        }
+                        else if (l.StartsWith("IMG ", StringComparison.Ordinal))
+                        {
+                            var p = l.Substring(4).Split(' ');
+                            int idx;
+                            if (p.Length >= 2 && int.TryParse(p[0], out idx))
+                                res[idx] = Encoding.UTF8.GetString(Convert.FromBase64String(p[1]));
+                        }
+                        else if (l.StartsWith("ERR ", StringComparison.Ordinal)) error = l.Substring(4);
+                        else if (l.StartsWith("FATAL ", StringComparison.Ordinal)) { error = l.Substring(6); dead = true; break; }
+                    }
+                }
+                catch (Exception ex) { error = ex.Message; }
+            }
+            return res;
+        }
+
+        /// <summary>OCR cu Tesseract (rezerva, pentru limbile fără OCR în Windows): aceleași pagini ca OcrPdfPages.</summary>
+        public List<PageSample> TesseractPdfPages(string pdfPath, IList<int> pageIndices, string tessLangs, out int exactPageCount, out string error)
+        {
+            var pages = new List<PageSample>();
+            exactPageCount = 0;
+            error = "";
+            string dir = Path.Combine(Path.GetTempPath(), "MetadataDetector-Worker", "tess-" + Process.GetCurrentProcess().Id + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var imgs = RenderPdfPages(pdfPath, pageIndices, dir, out exactPageCount, out error);
+                foreach (var kv in imgs.OrderBy(k => k.Key))
+                {
+                    string err;
+                    var page = TesseractOcr.Recognize(kv.Value, tessLangs, kv.Key, out err);
+                    if (page == null) { if (!string.IsNullOrEmpty(err)) error = err; continue; }
+                    if (page.PageWidth > page.PageHeight * 1.22 && page.Lines.Count > 0) SplitTwoUpSpread(page, pages);
+                    else pages.Add(page);
+                }
+            }
+            catch (Exception ex) { error = ex.Message; }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+            return pages;
+        }
+
+        /// <summary>Un rând OCR, cu aceleași măsuri ca rândurile din OCR-ul Windows.</summary>
+        internal static TextLine MakeOcrLine(PageSample cur, int x, int y, int w, int h, string rawTxt)
+        {
+            string txt = TextUtil.CollapseWs(rawTxt ?? "");
+            if (txt.Length == 0) return null;
+            double mid = x + w / 2.0;
+            bool centered = w < cur.PageWidth * 0.72 && Math.Abs(mid - cur.PageWidth / 2.0) < cur.PageWidth * 0.16;
+            return new TextLine
+            {
+                Text = txt, X = x, Y = y, Width = w, Height = Math.Max(6, h),
+                PageWidth = cur.PageWidth, PageHeight = cur.PageHeight,
+                YRatio = (double)y / cur.PageHeight, XCenterRatio = mid / cur.PageWidth,
+                Centered = centered, Heading = centered && txt.Length <= 90, FromOcr = true
+            };
+        }
+
         static void SplitTwoUpSpread(PageSample wide, List<PageSample> dest)
         {
             double halfW = wide.PageWidth / 2.0;
@@ -583,6 +770,22 @@ try {
                 }
                 if (!string.IsNullOrEmpty(err)) doc.Diagnostics.Add("WinRT OCR: " + err);
 
+                // Windows fără nicio limbă OCR: rezerva Tesseract (dacă a fost descărcată)
+                if (ocrPages.Count == 0 && (err ?? "").IndexOf("NO_OCR_ENGINE", StringComparison.Ordinal) >= 0)
+                {
+                    string tl = TesseractOcr.LangArg("ro", "en") ?? TesseractOcr.LangArg(TesseractOcr.InstalledLanguages().ToArray());
+                    if (tl != null)
+                    {
+                        int wpcT;
+                        string errT;
+                        ocrPages = worker.TesseractPdfPages(path, ocrIndices, tl, out wpcT, out errT);
+                        usedLang = "tesseract:" + tl;
+                        doc.Diagnostics.Add("Windows nu are OCR: am folosit Tesseract (" + tl + ")" + (errT.Length > 0 ? " — " + errT : ""));
+                        if (wpcT > 0 && doc.ExactPageCount == 0) { doc.ExactPageCount = wpcT; doc.PageCountSource = "WinRT.PdfDocument"; doc.PageCountConfidence = 100; }
+                    }
+                    else OcrSupport.NoteMissing("ro");
+                }
+
                 if (ocrPages.Count > 0)
                 {
                     // Verificăm dacă documentul pare predominant englez și merită re-OCR cu en-GB pentru acuratețe maximă
@@ -600,6 +803,12 @@ try {
                             usedLang = langEn;
                         }
                     }
+                    else
+                    {
+                        // o reîncercare: orice eroare de aici lasă rezultatul OCR inițial neatins
+                        try { RedoOcrInDocumentLanguage(doc, worker, path, ocrIndices, ocrPages, ref usedLang); }
+                        catch (Exception ex) { doc.Diagnostics.Add("Re-OCR în limba textului: " + ex.Message); }
+                    }
 
                     doc.UsedOcr = true;
                     doc.OcrLanguage = usedLang;
@@ -616,6 +825,55 @@ try {
                 int c = a.PageIndex.CompareTo(b.PageIndex);
                 return c != 0 ? c : a.SubPage.CompareTo(b.SubPage);
             });
+        }
+
+        /// <summary>
+        /// Textul citit e în altă limbă decât recunoașterea folosită (carte franceză, OCR românesc): refacem OCR-ul în limba lui,
+        /// cu Windows dacă are limba, altfel cu Tesseract (rezerva descărcată); dacă nu există niciuna, limba ajunge în anunț.
+        /// </summary>
+        static void RedoOcrInDocumentLanguage(DocumentExtract doc, WinRtPdfOcrWorker worker, string path, List<int> ocrIndices, List<PageSample> ocrPages, ref string usedLang)
+        {
+            string all = string.Join(" ", ocrPages.SelectMany(p => p.Lines).Select(l => l.Text));
+            if (all.Length < 60) return;
+            string docLang = MetadataAnalyzer.DetectLanguageCode(all, new List<EmbeddedMeta>(), null);
+            if (string.IsNullOrEmpty(docLang) || docLang == "en" || TesseractOcr.CodeFor(docLang) == null) return;   // engleza: ShouldRetryEnglishOcr
+            string used = (usedLang ?? "").StartsWith("tesseract:", StringComparison.Ordinal)
+                ? ((usedLang.Substring(10).Split('+')[0] == TesseractOcr.CodeFor(docLang)) ? docLang : "")
+                : (usedLang ?? "").Split('-')[0].ToLowerInvariant();
+            if (used == docLang) return;
+            var redo = ocrIndices.Count <= 8 ? ocrIndices.ToList() : ocrIndices.Take(6).ToList();
+            List<PageSample> again = null;
+            string newLang = null;
+            string winTag = worker.RecognizerTag(docLang);
+            if (winTag != null)
+            {
+                int wpc;
+                string l2, e2;
+                again = worker.OcrPdfPages(path, redo, winTag, out wpc, out l2, out e2);
+                newLang = l2;
+            }
+            else if (TesseractOcr.Has(docLang))
+            {
+                string tl = TesseractOcr.LangArg(docLang, "en");
+                int wpc;
+                string e2;
+                again = worker.TesseractPdfPages(path, redo, tl, out wpc, out e2);
+                newLang = "tesseract:" + tl;
+                if (e2.Length > 0) doc.Diagnostics.Add("Tesseract: " + e2);
+            }
+            else
+            {
+                OcrSupport.NoteMissing(docLang);
+                doc.Diagnostics.Add("Text în " + docLang + ", dar nu există OCR pentru această limbă (nici în Windows, nici Tesseract).");
+                return;
+            }
+            if (again != null && again.Count > 0)
+            {
+                doc.Diagnostics.Add("Re-OCR în limba textului (" + docLang + ", " + newLang + ") pentru " + redo.Count + " pagini.");
+                ocrPages.RemoveAll(p => redo.Contains(p.PageIndex));
+                ocrPages.AddRange(again);
+                usedLang = newLang;
+            }
         }
 
         static bool ShouldRetryEnglishOcr(List<PageSample> ocrPages, string currentLang)

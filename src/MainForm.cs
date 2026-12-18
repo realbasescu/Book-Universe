@@ -2583,10 +2583,11 @@ namespace BookDownloader
 
             // pagina de setări e mai înaltă decât fereastra minimă: o fac derulabilă
             var cLib = BuildLibrarySettingsCard();
+            var cLang = BuildLanguagesSettingsCard();
             var scroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, AutoScroll = true };
-            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 440 + 14 + 112 + 14 + 236 + 14 + 214 + 14 + 150 + 14 + 290) };
+            var inner = new Panel { Dock = DockStyle.Top, BackColor = Theme.Bg, Height = S(170 + 14 + 440 + 14 + 150 + 14 + 112 + 14 + 236 + 14 + 214 + 14 + 150 + 14 + 290) };
             cAbout.Dock = DockStyle.Fill;
-            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLib, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), BuildApiKeysCard(), Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
+            Stack(inner, cDl, Gap(DockStyle.Top, 14), cLib, Gap(DockStyle.Top, 14), cLang, Gap(DockStyle.Top, 14), cLook, Gap(DockStyle.Top, 14), cBeh, Gap(DockStyle.Top, 14), BuildApiKeysCard(), Gap(DockStyle.Top, 14), cUpd, Gap(DockStyle.Top, 14), cAbout);
             scroll.Controls.Add(inner);
             Theme.DarkScrollbars(scroll);
             Stack(page, header, scroll);
