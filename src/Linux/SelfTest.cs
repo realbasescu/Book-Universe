@@ -124,7 +124,7 @@ namespace BookDownloader
                 rep.Line("    UI: " + Theme.UI.Name + " · titluri: " + Theme.H1.Name + " · mono: " + Theme.Mono.Name + " · iconițe: " + Theme.Icons.Name);
                 LinuxMonoColors.Apply();
                 rep.Line("    culori Mono: Control=" + SystemColors.Control.ToArgb().ToString("X8") + " ScrollBar=" + SystemColors.ScrollBar.ToArgb().ToString("X8") +
-                    " (tema: " + Theme.Surface2.ToArgb().ToString("X8") + ", " + Theme.Bg.ToArgb().ToString("X8") + ")");
+                    " (tema: " + Theme.Surface2.ToArgb().ToString("X8") + ", " + Theme.Bg.ToArgb().ToString("X8") + ") prin " + LinuxMonoColors.Method);
                 return Theme.Icons.Name == "Book Downloader Icons" ? null : Fail("fontul de iconițe nu e instalat (" + Theme.Icons.Name + ")");
             });
 

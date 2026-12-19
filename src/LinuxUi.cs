@@ -244,6 +244,42 @@ namespace BookDownloader
             catch { return 0; }
         }
 
+        /// <summary>Cum s-au schimbat culorile (pentru teste).</summary>
+        public static string Method = "—";
+        static Action<KnownColor, Color> setter;
+
+        static Action<KnownColor, Color> FindSetter()
+        {
+            var asm = typeof(Color).Assembly;
+            SystemColors.Control.ToArgb();   // tabelele se creează la prima folosire
+            foreach (var tn in new[] { "System.Drawing.KnownColors", "System.Drawing.KnownColorTable" })
+            {
+                var t = asm.GetType(tn);
+                if (t == null) continue;
+                var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                // Mono vechi: KnownColors.Update(int knownColor, int argb), pe care îl folosește și tema din Windows Forms
+                foreach (var m in t.GetMethods(flags))
+                {
+                    var ps = m.GetParameters();
+                    if (!m.Name.StartsWith("Update", StringComparison.Ordinal) || ps.Length != 2 || ps[0].ParameterType != typeof(int) || ps[1].ParameterType != typeof(int)) continue;
+                    var mm = m;
+                    Method = tn + "." + m.Name;
+                    return (k, c) => mm.Invoke(null, new object[] { (int)k, c.ToArgb() });
+                }
+                // altfel: tabelul static cu valorile ARGB ale culorilor cunoscute
+                foreach (var f in t.GetFields(flags))
+                {
+                    string fn = f.Name.ToLowerInvariant();
+                    if (!(fn.Contains("argb") || fn.Contains("color")) || fn.Contains("kind") || fn.Contains("name")) continue;
+                    var arr = f.GetValue(null) as Array;
+                    if (arr == null || arr.Length <= (int)KnownColor.WindowText) continue;
+                    if (f.FieldType == typeof(uint[])) { var a = (uint[])arr; Method = tn + "." + f.Name; return (k, c) => a[(int)k] = (uint)c.ToArgb(); }
+                    if (f.FieldType == typeof(int[])) { var a = (int[])arr; Method = tn + "." + f.Name; return (k, c) => a[(int)k] = c.ToArgb(); }
+                }
+            }
+            return null;
+        }
+
         public static void Apply()
         {
             try
@@ -252,10 +288,9 @@ namespace BookDownloader
                 var te = typeof(Form).Assembly.GetType("System.Windows.Forms.ThemeEngine");
                 var cur = te == null ? null : te.GetProperty("Current", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 if (cur != null) cur.GetValue(null, null);
-                var kc = typeof(Color).Assembly.GetType("System.Drawing.KnownColors");
-                var upd = kc == null ? null : kc.GetMethod("Update", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (upd == null) return;
-                Action<KnownColor, Color> set = (k, c) => upd.Invoke(null, new object[] { (int)k, c.ToArgb() });
+                if (setter == null) setter = FindSetter();
+                if (setter == null) return;
+                var set = setter;
                 set(KnownColor.ScrollBar, Theme.Bg);
                 set(KnownColor.Control, Theme.Surface2);
                 set(KnownColor.ButtonFace, Theme.Surface2);
