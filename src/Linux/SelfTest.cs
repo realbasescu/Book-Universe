@@ -174,7 +174,7 @@ namespace BookDownloader
                     var doc = DocumentReader.Read(pdf, OcrMode.Auto, w, 3, 2);
                     var md = MetadataAnalyzer.Analyze(doc, null, "");
                     rep.Line("    titlu: " + md.Title + " · autori: " + string.Join("; ", md.Authors) + " · an: " + md.Year + " · limba OCR: " + doc.OcrLanguage);
-                    return md.Title.IndexOf("Otiliei", StringComparison.OrdinalIgnoreCase) >= 0 ? null : Fail("titlul nu a fost găsit");
+                    return md.Title.IndexOf("Enigma", StringComparison.OrdinalIgnoreCase) >= 0 ? null : Fail("titlul nu a fost găsit");
                 }
             });
 
@@ -371,7 +371,7 @@ namespace BookDownloader
             Application.DoEvents();
             string got = box.Text;
             if (got == want) return "OK (" + got + ", filtru: " + LinuxKeyboard.Inserted + ")";
-            return "DIFERIT (filtru: " + LinuxKeyboard.Inserted + ") — primit „" + got + "” [" + string.Join(" ", got.Select(c => ((int)c).ToString("X4"))) + "] xdotool " + code + " " + (o ?? "").Trim();
+            return "DIFERIT (filtru: " + LinuxKeyboard.Inserted + ") — primit „" + got + "” [" + string.Join(" ", got.Select(c => ((int)c).ToString("X4"))) + "] tastare: cod " + code + " " + (o ?? "").Trim();
         }
 
         static string CheckZip(string file, string entry, string mustContain)

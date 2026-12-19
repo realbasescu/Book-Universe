@@ -310,12 +310,16 @@ namespace BookDownloader
 
         /// <summary>Câte caractere a introdus filtrul (pentru teste).</summary>
         public static int Inserted;
+        /// <summary>BOOKDOWNLOADER_KEYDEBUG=1: scrie în consolă ce face filtrul (pentru teste).</summary>
+        static readonly bool debug = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_KEYDEBUG") == "1";
+        static void Log(string s) { if (debug) Console.WriteLine("[tastatură] " + s); }
 
         public static void Install()
         {
             if (!Platform.IsLinux || installed != null || Environment.GetEnvironmentVariable("BOOKDOWNLOADER_NO_KEYFIX") == "1") return;
             var k = new LinuxKeyboard();
-            if (!k.Init()) return;
+            if (!k.Init()) { Log("filtrul nu a pornit"); return; }
+            Log("filtrul a pornit");
             installed = k;
             Application.AddMessageFilter(k);
         }
@@ -337,8 +341,9 @@ namespace BookDownloader
                 if (inst == null || disp == null) return false;
                 display = (IntPtr)disp.GetValue(null);
                 xlock = lk != null ? lk.GetValue(null) : new object();
-                var kbField = x11.GetField("Keyboard", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                var kb = kbField == null ? null : kbField.GetValue(inst);
+                var kbField = x11.GetField("Keyboard", BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                var kb = kbField == null ? null : kbField.GetValue(kbField.IsStatic ? null : inst);
+                Log("display=" + display + " keyboard=" + (kb == null ? "—" : kb.GetType().Name));
                 if (kb == null || display == IntPtr.Zero) return false;
                 var kt = kb.GetType();
                 keyc2scan = kt.GetField("keyc2scan", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).GetValue(kb) as int[];
@@ -346,7 +351,7 @@ namespace BookDownloader
                 wndProc = typeof(Control).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
                 return keyc2scan != null && keyc2vkey != null && wndProc != null;
             }
-            catch { return false; }
+            catch (Exception ex) { Log("init: " + ex.Message); return false; }
         }
 
         public bool PreFilterMessage(ref Message m)
@@ -364,7 +369,7 @@ namespace BookDownloader
                     if (keycode < 0) keycode = k;
                     if (k < keyc2vkey.Length && keyc2vkey[k] == vkey) { keycode = k; break; }
                 }
-                if (keycode < 0) return false;
+                if (keycode < 0) { Log("vkey=" + vkey + " scan=" + scan + ": tastă necunoscută"); return false; }
 
                 XkbStateRec st;
                 long sym;
@@ -379,6 +384,7 @@ namespace BookDownloader
                     if (sym == 0 && level > 0) sym = (long)XkbKeycodeToKeysym(display, (uint)keycode, st.group, level & 2);
                 }
                 char ch = KeysymToChar(sym);
+                Log("vkey=" + vkey + " scan=" + scan + " keycode=" + keycode + " grup=" + st.group + " mods=" + st.mods + " keysym=0x" + sym.ToString("X") + " → U+" + ((int)ch).ToString("X4"));
                 if (ch < 0x80) return false;   // ASCII: Mono se descurcă singur
                 bool caps = (st.locked_mods & 0x02) != 0;
                 if (caps && char.IsLetter(ch)) ch = (mk & Keys.Shift) != 0 ? char.ToLowerInvariant(ch) : char.ToUpperInvariant(ch);
@@ -390,7 +396,7 @@ namespace BookDownloader
                 Inserted++;
                 return true;   // Mono nu mai traduce tasta (nu ar ieși caracterul bun, iar așa nu apare de două ori)
             }
-            catch { return false; }
+            catch (Exception ex) { Log("eroare: " + ex.Message); return false; }
         }
 
         static char KeysymToChar(long sym)
