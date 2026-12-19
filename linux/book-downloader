@@ -1,0 +1,33 @@
+#!/bin/sh
+# Book Downloader pentru Linux: pornește aplicația cu Mono.
+HERE=$(dirname "$(readlink -f "$0")")
+
+say_error() {
+    if command -v zenity >/dev/null 2>&1; then zenity --error --width=460 --title="Book Downloader" --text="$1" 2>/dev/null
+    elif command -v kdialog >/dev/null 2>&1; then kdialog --title "Book Downloader" --error "$1" 2>/dev/null
+    elif command -v notify-send >/dev/null 2>&1; then notify-send "Book Downloader" "$1"
+    fi
+    echo "$1" >&2
+}
+
+if ! command -v mono >/dev/null 2>&1; then
+    say_error "Book Downloader are nevoie de Mono (mediul în care rulează aplicația).
+
+Instalează-l rulând din folderul aplicației:  ./install.sh
+sau, pe Ubuntu / Debian / Mint:  sudo apt install mono-runtime libmono-system-windows-forms4.0-cil libmono-system-net-http4.0-cil libmono-system-web-extensions4.0-cil libgdiplus"
+    exit 1
+fi
+
+# fontul cu iconițele aplicației (dacă nu e instalat în sistem, îl punem în fonturile utilizatorului)
+if command -v fc-list >/dev/null 2>&1 && ! fc-list 2>/dev/null | grep -q "Book Downloader Icons"; then
+    FONTS="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+    if [ -f "$HERE/BookDownloaderIcons.ttf" ] && mkdir -p "$FONTS" && cp "$HERE/BookDownloaderIcons.ttf" "$FONTS/"; then
+        fc-cache -f "$FONTS" >/dev/null 2>&1
+    fi
+fi
+
+# tastarea cu IBus/XIM e instabilă în Windows Forms pe Mono; fără XIM, tastatura (și diacriticele) merg direct
+: "${MONO_WINFORMS_XIM_STYLE:=disabled}"
+export MONO_WINFORMS_XIM_STYLE
+
+exec mono "$HERE/BookDownloader.exe" "$@"

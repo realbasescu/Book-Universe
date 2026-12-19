@@ -50,7 +50,7 @@ namespace BookDownloader
             get
             {
                 var v = typeof(TileStore).Assembly.GetName().Version;
-                return "BookDownloader/" + v.Major + "." + v.Minor + "." + v.Build + " (Windows; +https://github.com/realbasescu/Book-Universe)";
+                return "BookDownloader/" + v.Major + "." + v.Minor + "." + v.Build + " (" + Platform.OsName + "; +https://github.com/realbasescu/Book-Universe)";
             }
         }
 

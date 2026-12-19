@@ -1,0 +1,44 @@
+BOOK DOWNLOADER PENTRU LINUX
+============================
+
+Instalare
+---------
+Ubuntu, Debian, Linux Mint, Pop!_OS, Zorin, elementary:
+    sudo apt install ./book-downloader_*_all.deb
+
+Orice altă distribuție (Fedora, Arch, Manjaro, openSUSE...), sau fără drepturi de administrator
+pentru aplicația în sine: dezarhivează BookDownloader-Linux-*.tar.gz și rulează în folderul obținut:
+    ./install.sh
+Scriptul instalează programele necesare din depozitul distribuției (îți cere parola) și pune
+aplicația în ~/.local/share/book-downloader, cu scurtătură în meniul de aplicații.
+
+Aplicația pornește din meniu („Book Downloader”) sau din terminal cu:  book-downloader
+
+Ce folosește aplicația pe Linux
+-------------------------------
+- Mono: mediul în care rulează aplicația (aceeași aplicație ca pe Windows).
+- Tesseract: recunoașterea textului din cărțile scanate (OCR). Limbile se instalează din pagina
+  Setări → Limbi; aplicația le ia din distribuție (pachetele tesseract-ocr-*) sau, dacă distribuția
+  nu le are, le descarcă de la proiectul Tesseract.
+- Poppler (pdftoppm, pdfinfo): citirea paginilor din PDF-urile scanate.
+- Hunspell: dicționarele pentru corectarea textului recunoscut (pachetele hunspell-*), sau cele
+  descărcate de aplicație (dicționarele LibreOffice).
+- Calibre (opțional): conversiile MOBI, AZW3, FB2 etc. Aplicația îl poate instala singură.
+- DjVuLibre (opțional): conversia cărților DJVU.
+- Chromium sau Google Chrome (opțional): unele librării au pagini care au nevoie de un browser.
+- ClamAV (opțional): scanarea antivirus a fișierelor descărcate.
+- Harta librăriilor se deschide în browserul tău (adresa e locală, doar pe calculatorul tău).
+
+Dacă ai și Windows pe același calculator: OCR-ul și dicționarele din Windows nu pot fi folosite
+din Linux (sunt componente ale sistemului Windows), de aceea versiunea Linux folosește Tesseract
+și Hunspell, care dau rezultate la fel de bune pentru limba română.
+
+Actualizări
+-----------
+Aplicația verifică singură dacă există o versiune nouă pentru Linux și se poate actualiza.
+
+Dezinstalare
+------------
+- pachetul .deb:   sudo apt remove book-downloader
+- cu install.sh:   ~/.local/share/book-downloader/uninstall.sh
+Cărțile descărcate și setările rămân.

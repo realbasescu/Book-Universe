@@ -37,7 +37,71 @@ namespace MetadataDetector
 
         public static string Exe
         {
-            get { return string.IsNullOrEmpty(InstallDir) ? null : Path.Combine(InstallDir, "tesseract.exe"); }
+            get
+            {
+                if (BookDownloader.Platform.IsLinux) return BookDownloader.Platform.Which("tesseract");
+                return string.IsNullOrEmpty(InstallDir) ? null : Path.Combine(InstallDir, "tesseract.exe");
+            }
+        }
+
+        // ------------------------------------------------------------------ Linux: limbile din distribuție
+        static readonly object sysGate = new object();
+        static string sysDir;
+        static HashSet<string> sysCodes;
+
+        /// <summary>Linux: folderul tessdata al distribuției și limbile din el (din „tesseract --list-langs”), aflate o singură dată.</summary>
+        static HashSet<string> SystemCodes(out string dir)
+        {
+            lock (sysGate)
+            {
+                if (sysCodes == null)
+                {
+                    sysCodes = new HashSet<string>(StringComparer.Ordinal);
+                    sysDir = null;
+                    string exe = Exe;
+                    if (exe != null)
+                    {
+                        string o;
+                        BookDownloader.Platform.Run(exe, "--list-langs", out o, 20000);
+                        foreach (var raw in (o ?? "").Split('\n'))
+                        {
+                            string l = raw.Trim();
+                            if (l.StartsWith("List of available languages", StringComparison.Ordinal))
+                            {
+                                int a = l.IndexOf('"'), b = l.LastIndexOf('"');
+                                if (a >= 0 && b > a) sysDir = l.Substring(a + 1, b - a - 1);
+                            }
+                            else if (l.Length > 0 && l.IndexOf(' ') < 0 && !l.StartsWith("Error", StringComparison.Ordinal)) sysCodes.Add(l);
+                        }
+                        // limbile din folderul aplicației le listează tesseract doar dacă e același folder; le scoatem
+                        if (sysDir != null && DataDir != null && Path.GetFullPath(sysDir).TrimEnd('/') == Path.GetFullPath(DataDir).TrimEnd('/')) sysCodes.Clear();
+                    }
+                }
+                dir = sysDir;
+                return sysCodes;
+            }
+        }
+
+        /// <summary>Uită limbile aflate (după instalarea unor pachete).</summary>
+        public static void Refresh() { lock (sysGate) { sysCodes = null; sysDir = null; } }
+
+        static bool UserHas(string code)
+        {
+            try { return DataDir != null && File.Exists(Path.Combine(DataDir, code + ".traineddata")); } catch { return false; }
+        }
+
+        static bool SystemHas(string code)
+        {
+            if (!BookDownloader.Platform.IsLinux) return false;
+            string d;
+            return SystemCodes(out d).Contains(code);
+        }
+
+        /// <summary>Limba e în distribuție (nu în folderul aplicației): nu se poate șterge din aplicație.</summary>
+        public static bool FromSystem(string lang)
+        {
+            string c = CodeFor(lang);
+            return c != null && !UserHas(c) && SystemHas(c);
         }
 
         public static string DataDir
@@ -47,7 +111,7 @@ namespace MetadataDetector
 
         public static bool Installed
         {
-            get { try { return Exe != null && File.Exists(Exe); } catch { return false; } }
+            get { try { string e = Exe; return e != null && File.Exists(e); } catch { return false; } }
         }
 
         /// <summary>Tesseract poate citi limba (programul + fișierul limbii sunt pe disc).</summary>
@@ -55,7 +119,7 @@ namespace MetadataDetector
         {
             string c = CodeFor(lang);
             if (c == null || !Installed) return false;
-            try { return File.Exists(Path.Combine(DataDir, c + ".traineddata")); } catch { return false; }
+            return UserHas(c) || SystemHas(c);
         }
 
         /// <summary>Limbile pe care Tesseract le are acum (coduri ISO).</summary>
@@ -64,7 +128,7 @@ namespace MetadataDetector
             var res = new List<string>();
             if (!Installed) return res;
             foreach (var kv in Codes)
-                try { if (File.Exists(Path.Combine(DataDir, kv.Value + ".traineddata"))) res.Add(kv.Key); } catch { }
+                if (UserHas(kv.Value) || SystemHas(kv.Value)) res.Add(kv.Key);
             return res;
         }
 
@@ -90,17 +154,32 @@ namespace MetadataDetector
             string tsv;
             try
             {
+                string dataDir = DataDir;
+                if (BookDownloader.Platform.IsLinux)
+                {
+                    // un singur folder tessdata pe apel: al aplicației dacă are toate limbile, altfel al distribuției
+                    var codes = tessLangs.Split('+');
+                    string sd;
+                    var sys = SystemCodes(out sd);
+                    if (!codes.All(UserHas))
+                    {
+                        if (codes.All(sys.Contains)) dataDir = sd;
+                        else if (UserHas(codes[0])) tessLangs = string.Join("+", codes.Where(UserHas));
+                        else { tessLangs = string.Join("+", codes.Where(sys.Contains)); dataDir = sd; }
+                    }
+                    if (tessLangs.Length == 0) { error = "Tesseract nu are limba cerută"; return null; }
+                }
                 var psi = new ProcessStartInfo
                 {
                     FileName = Exe,
-                    Arguments = "\"" + imagePath + "\" stdout -l " + tessLangs + " --psm 3 --tessdata-dir \"" + DataDir + "\" tsv",
+                    Arguments = "\"" + imagePath + "\" stdout -l " + tessLangs + " --psm 3" + (string.IsNullOrEmpty(dataDir) ? "" : " --tessdata-dir \"" + dataDir + "\"") + " tsv",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8,
-                    WorkingDirectory = InstallDir
+                    WorkingDirectory = BookDownloader.Platform.IsLinux ? Path.GetTempPath() : InstallDir
                 };
                 psi.EnvironmentVariables["OMP_THREAD_LIMIT"] = "2";   // să nu ocupe tot procesorul
                 using (var p = Process.Start(psi))

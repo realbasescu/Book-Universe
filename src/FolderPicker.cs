@@ -13,12 +13,41 @@ namespace BookDownloader
     {
         public static string Pick(IWin32Window owner, string title, string startFolder)
         {
+            if (Platform.IsLinux)
+            {
+                string r;
+                if (LinuxDialogs.PickFolder(title, startFolder, out r)) return r;
+                using (var dlg = new FolderBrowserDialog { Description = title, SelectedPath = startFolder ?? "", ShowNewFolderButton = true })
+                    return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.SelectedPath : null;
+            }
             try { return PickModern(owner, title, startFolder); }
             catch (Exception)
             {
                 using (var dlg = new FolderBrowserDialog { Description = title, SelectedPath = startFolder ?? "", ShowNewFolderButton = true })
                     return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.SelectedPath : null;
             }
+        }
+
+        /// <summary>Alegerea unui fișier de deschis (Linux: fereastra sistemului, prin zenity / kdialog, dacă există).</summary>
+        public static string OpenFile(IWin32Window owner, string title, string filter, string startFolder)
+        {
+            string r;
+            if (Platform.IsLinux && LinuxDialogs.OpenFile(title, filter, startFolder, out r)) return r;
+            using (var ofd = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true })
+            {
+                if (!string.IsNullOrEmpty(startFolder) && Directory.Exists(startFolder)) ofd.InitialDirectory = startFolder;
+                return ofd.ShowDialog(owner) == DialogResult.OK ? ofd.FileName : null;
+            }
+        }
+
+        /// <summary>Alegerea fișierului în care se salvează (Linux: fereastra sistemului, prin zenity / kdialog, dacă există).</summary>
+        public static string SaveFile(IWin32Window owner, string title, string filter, string defaultExt, string fileName)
+        {
+            string r;
+            if (Platform.IsLinux && LinuxDialogs.SaveFile(title, filter, fileName, out r))
+                return r == null || string.IsNullOrEmpty(defaultExt) || r.EndsWith("." + defaultExt, StringComparison.OrdinalIgnoreCase) ? r : r + "." + defaultExt;
+            using (var sfd = new SaveFileDialog { Title = title, Filter = filter, DefaultExt = defaultExt, AddExtension = true, FileName = fileName })
+                return sfd.ShowDialog(owner) == DialogResult.OK && !string.IsNullOrWhiteSpace(sfd.FileName) ? sfd.FileName : null;
         }
 
         const uint FOS_NOCHANGEDIR = 0x8, FOS_PICKFOLDERS = 0x20, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;

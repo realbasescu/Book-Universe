@@ -1,0 +1,5 @@
+# scripturile și fișierele pentru Linux rămân cu LF și pe Windows
+linux/** text eol=lf
+linux/*.png binary
+linux/*.ttf binary
+.github/** text eol=lf

@@ -253,6 +253,7 @@ try {
         public int TryGetPdfPageCount(string pdfPath, out string error)
         {
             error = "";
+            if (BookDownloader.Platform.IsLinux) return LinuxPdf.PageCount(pdfPath, out error);
             lock (gate)
             {
                 try
@@ -301,6 +302,15 @@ try {
             error = "";
             var rawPages = new List<PageSample>();
             if (pageIndices == null || pageIndices.Count == 0) return rawPages;
+            if (BookDownloader.Platform.IsLinux)
+            {
+                // pe Linux, OCR-ul „sistemului” e Tesseract (programul și limbile din distribuție sau descărcate de aplicație)
+                string lang = (langTag ?? "ro").Split('-')[0].ToLowerInvariant();
+                string tl = TesseractOcr.LangArg(lang, "en") ?? TesseractOcr.LangArg(TesseractOcr.InstalledLanguages().ToArray());
+                if (tl == null) { error = "NO_OCR_ENGINE: Tesseract nu e instalat sau nu are nicio limbă"; exactPageCount = LinuxPdf.PageCount(pdfPath, out lang); return rawPages; }
+                usedLang = "tesseract:" + tl;
+                return TesseractPdfPages(pdfPath, pageIndices, tl, out exactPageCount, out error);
+            }
 
             lock (gate)
             {
@@ -405,6 +415,16 @@ try {
             {
                 if (recognizerLangs != null) return recognizerLangs;
                 var res = new List<string>();
+                if (BookDownloader.Platform.IsLinux)
+                {
+                    foreach (var l in TesseractOcr.InstalledLanguages())
+                    {
+                        string tag = SpellLexicon.PreferredTag(l);
+                        if (tag != null) res.Add(tag);
+                    }
+                    recognizerLangs = res;
+                    return res;
+                }
                 try
                 {
                     EnsureStarted();
@@ -462,6 +482,7 @@ try {
             error = "";
             var res = new Dictionary<int, string>();
             if (pageIndices == null || pageIndices.Count == 0) return res;
+            if (BookDownloader.Platform.IsLinux) return LinuxPdf.RenderPages(pdfPath, pageIndices, outDir, out exactPageCount, out error);
             lock (gate)
             {
                 try

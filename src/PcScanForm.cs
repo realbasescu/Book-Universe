@@ -421,6 +421,36 @@ namespace BookDownloader
             BuildUi();
         }
 
+        /// <summary>Discurile de scanat: cale → nume afișat. Linux: rădăcina, acasă și partițiile montate (stick-uri, Windows).</summary>
+        static List<KeyValuePair<string, string>> Drives()
+        {
+            var res = new List<KeyValuePair<string, string>>();
+            if (!Platform.IsLinux)
+            {
+                foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && (x.DriveType == DriveType.Fixed || x.DriveType == DriveType.Removable)))
+                    res.Add(new KeyValuePair<string, string>(d.RootDirectory.FullName, d.Name.TrimEnd('\\') + (string.IsNullOrEmpty(d.VolumeLabel) ? "" : " (" + d.VolumeLabel + ")")));
+                return res;
+            }
+            res.Add(new KeyValuePair<string, string>("/", "Tot sistemul (/)"));
+            try
+            {
+                foreach (var line in File.ReadAllLines("/proc/mounts"))
+                {
+                    var f = line.Split(' ');
+                    if (f.Length < 3) continue;
+                    string mp = f[1].Replace("\\040", " "), fs = f[2];
+                    bool user = mp.StartsWith("/media/", StringComparison.Ordinal) || mp.StartsWith("/run/media/", StringComparison.Ordinal) ||
+                                mp.StartsWith("/mnt/", StringComparison.Ordinal) || mp == "/home" || mp.StartsWith("/data", StringComparison.Ordinal);
+                    if (!user || !Directory.Exists(mp) || fs == "tmpfs" || fs == "squashfs" || fs == "overlay") continue;
+                    if (res.Any(r => r.Key == mp)) continue;
+                    string name = Path.GetFileName(mp.TrimEnd('/'));
+                    res.Add(new KeyValuePair<string, string>(mp, (name.Length > 0 ? name : mp) + " (" + (fs == "ntfs" || fs == "ntfs3" || fs == "fuseblk" ? "Windows / " + fs : fs) + ")"));
+                }
+            }
+            catch { }
+            return res;
+        }
+
         void BuildUi()
         {
             // 1. Capul ferestrei + surse de scanat
@@ -443,13 +473,13 @@ namespace BookDownloader
             rootChecks.Add(chkUserFolders);
             scopeTop.Controls.Add(chkUserFolders);
 
-            foreach (var d in DriveInfo.GetDrives().Where(x => x.IsReady && (x.DriveType == DriveType.Fixed || x.DriveType == DriveType.Removable)))
+            foreach (var d in Drives())
             {
                 var cb = new CheckBox
                 {
-                    Text = d.Name.TrimEnd('\\') + (string.IsNullOrEmpty(d.VolumeLabel) ? "" : " (" + d.VolumeLabel + ")"),
+                    Text = d.Value,
                     Checked = false, AutoSize = true, ForeColor = Theme.TextSoft, BackColor = Theme.Surface,
-                    Font = Theme.UI, Margin = new Padding(0, S(6), S(12), 0), Tag = new List<string> { d.RootDirectory.FullName }
+                    Font = Theme.UI, Margin = new Padding(0, S(6), S(12), 0), Tag = new List<string> { d.Key }
                 };
                 rootChecks.Add(cb);
                 scopeTop.Controls.Add(cb);
@@ -842,7 +872,7 @@ namespace BookDownloader
             var c = lvScan.SelectedItems[0].Tag as ScanCandidate;
             if (c != null && File.Exists(c.FullPath))
             {
-                try { Process.Start(new ProcessStartInfo(c.FullPath) { UseShellExecute = true }); } catch { }
+                try { Platform.Open(c.FullPath); } catch { }
             }
         }
 
@@ -852,7 +882,7 @@ namespace BookDownloader
             var c = lvScan.SelectedItems[0].Tag as ScanCandidate;
             if (c != null && File.Exists(c.FullPath))
             {
-                try { Process.Start("explorer.exe", "/select,\"" + c.FullPath + "\""); } catch { }
+                try { Platform.Reveal(c.FullPath); } catch { }
             }
         }
 

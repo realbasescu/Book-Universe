@@ -891,7 +891,7 @@ namespace BookDownloader
                     artEmpty.Text = "Nu am găsit niciun PDF verificat.\nPoți deschide aceleași căutări în browser (Google Scholar, Google, Yandex) cu butonul „Caută și în browser”.";
                     SetStatus("Niciun PDF verificat. Vezi „Jurnalul căutării” pentru detalii.");
                 }
-                else SetStatus("Căutarea avansată s-a terminat. Fișierele de pe internet sunt verificate la descărcare și scanate cu Microsoft Defender.");
+                else SetStatus("Căutarea avansată s-a terminat. Fișierele de pe internet sunt verificate la descărcare și scanate cu " + FileSafety.ScanPhrase + ".");
             }
             catch (OperationCanceledException) { log("Oprită de utilizator."); lblArtResults.Text = "Căutarea avansată a fost oprită  ·  " + artResults.Count + " rezultate"; }
             catch (Exception ex) { log("Eroare: " + Http.Inner(ex).Message); SetStatus("Căutarea avansată a eșuat: " + Http.Inner(ex).Message); }

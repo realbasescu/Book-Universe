@@ -1,0 +1,21 @@
+
+----------------------------------------------------------------------------
+VERSIUNEA PENTRU LINUX
+----------------------------------------------------------------------------
+
+Iconițele aplicației (fontul BookDownloaderIcons.ttf): Material Icons —
+https://github.com/google/material-design-icons
+Copyright Google LLC. Licența Apache 2.0 (textul complet: MaterialIcons-LICENSE.txt).
+Fontul a fost modificat: s-au păstrat doar iconițele folosite, puse la alte coduri.
+
+Programele de mai jos NU sunt incluse în Book Downloader; aplicația le folosește dacă sunt
+instalate în sistem (din depozitul distribuției sau din sursele oficiale ale proiectelor):
+- Mono (MIT) — https://www.mono-project.com
+- Tesseract OCR (Apache 2.0) și datele de limbă tessdata_fast (Apache 2.0) —
+  https://github.com/tesseract-ocr
+- Poppler (GPL) — https://poppler.freedesktop.org
+- Hunspell (MPL/LGPL/GPL) — https://hunspell.github.io
+- Calibre (GPL v3) — https://calibre-ebook.com
+- DjVuLibre (GPL) — https://djvu.sourceforge.net
+- Chromium (BSD) — https://www.chromium.org
+- ClamAV (GPL v2) — https://www.clamav.net

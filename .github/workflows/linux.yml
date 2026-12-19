@@ -1,0 +1,132 @@
+# Construiește și testează Book Downloader pentru Linux.
+# Fără căutări sau descărcări de la bibliotecile online ori librării: doar GitHub (API, dicționare,
+# tessdata, Calibre, fontul de iconițe) și câteva plăci OpenStreetMap pentru captura hărții.
+name: Linux
+
+on:
+  push:
+    branches: [linux]
+    paths-ignore: ["android/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Programe pentru construire și teste
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            mono-complete python3-fonttools dpkg-dev \
+            xvfb xauth openbox imagemagick xdotool x11-utils \
+            tesseract-ocr tesseract-ocr-ron tesseract-ocr-eng poppler-utils hunspell-ro \
+            djvulibre-bin calibre zenity fonts-dejavu-core fonts-noto-core
+
+      - name: Construire (.deb și .tar.gz)
+        run: sh linux/build.sh
+
+      - name: Instalarea pachetului .deb
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/linux/book-downloader_*_all.deb
+          book-downloader --version
+          fc-list | grep "Book Downloader Icons"
+
+      - name: Autotest (OCR, conversii, dicționare, hartă, rețea GitHub)
+        run: |
+          mkdir -p out/selftest
+          convert -size 1240x1754 xc:white -font DejaVu-Serif -pointsize 56 -annotate +150+300 "Carte de test DjVu" \
+            -pointsize 36 -annotate +150+420 "Pagina unu" -monochrome out/selftest/page.pbm
+          cjb2 out/selftest/page.pbm out/selftest/test.djvu
+          xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --selftest "$PWD/out/selftest" --net'
+
+      - name: Turul aplicației (capturi de ecran)
+        if: always()
+        run: |
+          mkdir -p out/tour
+          cp out/selftest/*.pdf out/tour/ 2>/dev/null || true
+          xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --tour "$PWD/out/tour"'
+
+      - name: Instalarea Calibre din arhiva oficială (ca din aplicație)
+        if: always()
+        run: |
+          sudo apt-get remove -y calibre calibre-bin
+          xvfb-run -a book-downloader --install-calibre
+          mkdir -p out/calibre
+          xvfb-run -a -s "-screen 0 1440x900x24" book-downloader --selftest "$PWD/out/calibre" | tee out/calibre/log.txt
+          grep -q "\[OK\] Calibre: EPUB → MOBI" out/calibre/selftest.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rezultate
+          path: out/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pachete
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.tar.gz
+            dist/linux/SHA256SUMS.txt
+            dist/linux/BookDownloaderIcons.ttf
+
+  distributii:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: debian, image: "debian:stable", how: deb }
+          - { name: ubuntu-22.04, image: "ubuntu:22.04", how: deb }
+          - { name: mint-ubuntu-24.04-tar, image: "ubuntu:24.04", how: tar }
+          - { name: fedora, image: "fedora:latest", how: tar }
+          - { name: arch, image: "archlinux:latest", how: tar }
+          - { name: opensuse, image: "opensuse/tumbleweed", how: tar }
+    container: ${{ matrix.image }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pachete
+          path: pachete
+
+      - name: Instalare
+        run: |
+          set -x
+          if [ "${{ matrix.how }}" = deb ]; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ./pachete/book-downloader_*_all.deb xvfb
+            BIN=/usr/bin/book-downloader
+          else
+            # programele minime ca să rulăm install.sh (tar) și un ecran virtual
+            if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb tar gzip
+            elif command -v dnf >/dev/null; then dnf install -y xorg-x11-server-Xvfb tar gzip findutils
+            elif command -v pacman >/dev/null; then pacman -Syu --noconfirm xorg-server-xvfb tar gzip
+            elif command -v zypper >/dev/null; then zypper --non-interactive install xvfb-run xorg-x11-server-Xvfb tar gzip
+            fi
+            mkdir t && tar -xzf pachete/BookDownloader-Linux-*.tar.gz -C t
+            sh t/book-downloader-*/install.sh
+            BIN=$HOME/.local/bin/book-downloader
+          fi
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+
+      - name: Autotest
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          export DISPLAY=:99
+          mkdir -p out
+          "$BIN" --version
+          "$BIN" --selftest "$PWD/out"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: autotest-${{ matrix.name }}
+          path: out/

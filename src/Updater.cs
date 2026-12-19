@@ -59,6 +59,7 @@ namespace BookDownloader
         /// <summary>Întoarce ultima versiune publicată dacă e mai nouă decât <paramref name="current"/>, altfel null.</summary>
         public static async Task<UpdateInfo> CheckAsync(Version current, CancellationToken ct)
         {
+            if (Platform.IsLinux) return await LinuxUpdater.CheckAsync(client, current, ct);
             string json;
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
@@ -183,13 +184,14 @@ namespace BookDownloader
         /// </summary>
         public static void StartInstaller(string path)
         {
+            if (Platform.IsLinux) { LinuxUpdater.StartInstaller(path); return; }
             Process.Start(new ProcessStartInfo(path, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /UPDATE=1")
             {
                 UseShellExecute = true
             });
         }
 
-        static string Str(Dictionary<string, object> d, string key)
+        internal static string Str(Dictionary<string, object> d, string key)
         {
             object o;
             return d.TryGetValue(key, out o) && o != null ? Convert.ToString(o) : "";

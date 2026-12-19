@@ -64,6 +64,7 @@ namespace BookDownloader
 
         public static string GetSystemDownloadsFolder()
         {
+            if (Platform.IsLinux) return Platform.DownloadsDir;
             IntPtr ptr = IntPtr.Zero;
             try
             {
@@ -221,6 +222,14 @@ namespace BookDownloader
             zoneId = -1;
             hostUrl = "";
             referrerUrl = "";
+            if (Platform.IsLinux)
+            {
+                // Chrome, Chromium și Firefox pun pe Linux sursa descărcării în atributele extinse (xattr)
+                hostUrl = Platform.GetXattr(path, "user.xdg.origin.url");
+                referrerUrl = Platform.GetXattr(path, "user.xdg.referrer.url");
+                if (hostUrl.Length > 0 || referrerUrl.Length > 0) zoneId = 3;
+                return;
+            }
             try
             {
                 string full = Path.GetFullPath(path);

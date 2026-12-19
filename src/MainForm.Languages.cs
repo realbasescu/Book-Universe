@@ -30,8 +30,11 @@ namespace BookDownloader
             var lbl = new Label
             {
                 Dock = DockStyle.Top, Height = S(44), ForeColor = Theme.TextSoft, BackColor = Theme.Surface, Font = Theme.Small, UseMnemonic = false,
-                Text = "Detectarea citește mai bine titlurile scanate dacă Windows are limba cărții (dicționar și OCR). " +
-                       "Aici vezi ce limbi are calculatorul și le poți adăuga: recomandat în Windows, iar dacă nu se poate, cu dicționare și OCR de rezervă (gratuite, cu licențe libere)."
+                Text = Platform.IsLinux
+                    ? "Detectarea citește mai bine titlurile scanate dacă sistemul are limba cărții (dicționar Hunspell și OCR Tesseract). " +
+                      "Aici vezi ce limbi are calculatorul și le poți adăuga: recomandat din pachetele distribuției, sau descărcate în folderul aplicației (gratuite, cu licențe libere)."
+                    : "Detectarea citește mai bine titlurile scanate dacă Windows are limba cărții (dicționar și OCR). " +
+                      "Aici vezi ce limbi are calculatorul și le poți adăuga: recomandat în Windows, iar dacă nu se poate, cu dicționare și OCR de rezervă (gratuite, cu licențe libere)."
             };
             var row = new FlowLayoutPanel { Dock = DockStyle.Top, Height = S(44), BackColor = Theme.Surface, WrapContents = false, Padding = new Padding(0, S(6), 0, 0) };
             var b = new NeonButton("Limbi, dicționare și OCR…", GGlobe, ButtonKind.Secondary);
@@ -44,6 +47,7 @@ namespace BookDownloader
         /// <summary>Instalează limbile în Windows (varianta recomandată): Windows cere permisiunea de administrator.</summary>
         async Task<bool> InstallLanguagesInWindows(IWin32Window owner, List<string> langs)
         {
+            if (Platform.IsLinux) return await InstallLanguagesLinux(owner, langs);
             var tags = langs.Select(SpellLexicon.PreferredTag).Where(x => x != null).Distinct().ToList();
             if (tags.Count == 0) return false;
             string names = string.Join(", ", langs.Select(SpellLexicon.LanguageName));
@@ -95,6 +99,75 @@ namespace BookDownloader
             return true;
         }
 
+        /// <summary>
+        /// Linux (varianta recomandată): Tesseract, Poppler, limbile OCR și dicționarele din pachetele distribuției (pkexec cere parola);
+        /// ce nu are distribuția se descarcă apoi în folderul aplicației (aceleași fișiere oficiale, verificate).
+        /// </summary>
+        async Task<bool> InstallLanguagesLinux(IWin32Window owner, List<string> langs)
+        {
+            string names = string.Join(", ", langs.Select(SpellLexicon.LanguageName));
+            if (!LinuxPackages.CanInstall)
+            {
+                MessageBox.Show(owner, "Nu pot instala pachete pe această distribuție (lipsește pkexec sau managerul de pachete nu e cunoscut).\n\n" +
+                    "Folosește „Descarcă rezervele” (fără parolă) sau instalează din magazinul de aplicații: tesseract, poppler și limbile lui Tesseract.",
+                    "Limbi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+            var pkgs = new List<string>();
+            await Task.Run(() =>
+            {
+                if (!TesseractOcr.Installed) pkgs.AddRange(LinuxPackages.Packages("tesseract"));
+                if (!LinuxPdf.Available) pkgs.AddRange(LinuxPackages.Packages("poppler"));
+                foreach (var l in langs)
+                {
+                    string tp = TesseractOcr.Has(l) ? null : LinuxPackages.TessLanguagePackage(TesseractOcr.CodeFor(l));
+                    if (tp != null && LinuxPackages.Exists(tp)) pkgs.Add(tp);
+                    if (SpellLexicon.SystemDictionary(l) == null && LinuxPackages.Detect() == LinuxPackages.Manager.Apt)
+                    {
+                        string tag = (SpellLexicon.PreferredTag(l) ?? l).ToLowerInvariant();
+                        foreach (var hp in new[] { "hunspell-" + l, "hunspell-" + tag })
+                            if (LinuxPackages.Exists(hp)) { pkgs.Add(hp); break; }
+                    }
+                }
+            });
+            pkgs = pkgs.Distinct().ToList();
+            var ans = MessageBox.Show(owner,
+                "Instalez limba: " + names + ".\n\n" +
+                (pkgs.Count > 0
+                    ? "Din depozitele distribuției (" + Platform.DistroName + "): " + string.Join(", ", pkgs) + ".\nSistemul îți va cere parola de administrator.\n\n"
+                    : "Distribuția nu are pachete noi de instalat pentru aceste limbi.\n\n") +
+                "Ce nu are distribuția (dicționare LibreOffice, limbi Tesseract tessdata_fast) se descarcă apoi în folderul aplicației, din sursele oficiale, verificate cu amprenta publicată.\n\nContinui?",
+                "Instalează din sistem", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+            if (ans != DialogResult.OK) return false;
+            var problems = new List<string>();
+            if (pkgs.Count > 0)
+            {
+                string err = await LinuxPackages.Install(pkgs, null, CancellationToken.None);
+                TesseractOcr.Refresh();
+                if (err != null) problems.Add("pachete: " + err);
+            }
+            foreach (var l in langs)
+            {
+                if (SpellLexicon.SystemDictionary(l) == null && !LanguagePacks.DictInstalled(l) && LanguagePacks.HasDictPack(l))
+                {
+                    try { await Task.Run(() => LanguagePacks.DownloadDictionary(l, null, CancellationToken.None)); }
+                    catch (Exception ex) { problems.Add("dicționar " + SpellLexicon.LanguageName(l) + ": " + ex.Message); }
+                }
+                if (TesseractOcr.Installed && !TesseractOcr.Has(l) && LanguagePacks.HasTessPack(l))
+                {
+                    try { await Task.Run(() => LanguagePacks.DownloadTessLanguage(l, null, CancellationToken.None)); }
+                    catch (Exception ex) { problems.Add("OCR " + SpellLexicon.LanguageName(l) + ": " + ex.Message); }
+                }
+            }
+            SpellLexicon.Refresh();
+            SpellLexicon.ForgetExtra(null);
+            var lines = langs.Select(l => "• " + SpellLexicon.LanguageName(l) + ": dicționar — " + (SpellLexicon.ExtraHas(l) ? "da" : "nu") +
+                                          "; OCR — " + (TesseractOcr.Has(l) ? "da" : "nu")).ToList();
+            MessageBox.Show(owner, string.Join("\n", lines) + (problems.Count > 0 ? "\n\nProbleme: " + string.Join("; ", problems) : ""),
+                "Limbi", MessageBoxButtons.OK, problems.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            return true;
+        }
+
         static void OpenWindowsLanguageSettings()
         {
             try { Process.Start("ms-settings:regionlanguage"); }
@@ -111,6 +184,16 @@ namespace BookDownloader
             "UB Mannheim și publicat de proiectul Tesseract. Se instalează doar pentru utilizatorul tău, în folderul aplicației, cu dezinstalare proprie.\n\n" +
             "• Fișierele de limbă Tesseract — github.com/tesseract-ocr/tessdata_fast, licență Apache 2.0.\n\n" +
             "• Varianta recomandată, limbile Windows, folosește doar componente Microsoft din Windows Update.\n\n" +
+            "Toate se folosesc fără nicio garanție, conform licențelor lor.";
+
+        const string LicenseTextLinux =
+            "Pe Linux, aplicația folosește programe și date libere:\n\n" +
+            "• Tesseract OCR (Apache 2.0) și Poppler (GPL), din depozitele distribuției tale, instalate cu managerul ei de pachete.\n\n" +
+            "• Dicționare Hunspell — din distribuție (pachetele hunspell-…) sau, la cerere, cele ale proiectului LibreOffice " +
+            "(github.com/LibreOffice/dictionaries), copiate nemodificate, cu README-urile, licențele (GPL, LGPL, MPL, BSD sau CC BY, după limbă) și sursa, " +
+            "în release-ul „" + LanguagePacks.DictTag + "” al aplicației.\n\n" +
+            "• Fișierele de limbă Tesseract — din distribuție sau din github.com/tesseract-ocr/tessdata_fast (Apache 2.0).\n\n" +
+            "Fișierele descărcate de aplicație sunt verificate cu amprenta publicată (SHA-256 / SHA-1) și stau în folderul aplicației.\n\n" +
             "Toate se folosesc fără nicio garanție, conform licențelor lor.";
 
         /// <summary>Fereastra cu limbile: ce are Windows, ce rezerve sunt descărcate; instalare / descărcare / ștergere.</summary>
@@ -132,10 +215,15 @@ namespace BookDownloader
                 var intro = new Label
                 {
                     Dock = DockStyle.Top, Height = S(110), ForeColor = Theme.TextSoft, BackColor = Theme.Bg, UseMnemonic = false,
-                    Text = "Dicționarul limbii repară titlurile scanate (cuvinte rupte, diacritice, litere greșite), iar OCR-ul citește PDF-urile scanate.\n\n" +
-                           "Recomandat: instalează limba în Windows (gratuit, componente Microsoft, cea mai bună recunoaștere). " +
-                           "Dacă nu se poate (fără drepturi de administrator, calculator de serviciu), descarcă rezervele: dicționare LibreOffice și Tesseract OCR. " +
-                           "Selectează limbile din listă (Ctrl+clic pentru mai multe), apoi alege o acțiune."
+                    Text = Platform.IsLinux
+                        ? "Dicționarul limbii repară titlurile scanate (cuvinte rupte, diacritice, litere greșite), iar OCR-ul (Tesseract) citește PDF-urile scanate.\n\n" +
+                          "Recomandat: „Instalează din sistem” (pachetele distribuției; sistemul cere parola de administrator). " +
+                          "Fără parolă: „Descarcă rezervele” (dicționare LibreOffice și limbi Tesseract, în folderul aplicației; Tesseract însuși vine din distribuție). " +
+                          "Selectează limbile din listă (Ctrl+clic pentru mai multe), apoi alege o acțiune."
+                        : "Dicționarul limbii repară titlurile scanate (cuvinte rupte, diacritice, litere greșite), iar OCR-ul citește PDF-urile scanate.\n\n" +
+                          "Recomandat: instalează limba în Windows (gratuit, componente Microsoft, cea mai bună recunoaștere). " +
+                          "Dacă nu se poate (fără drepturi de administrator, calculator de serviciu), descarcă rezervele: dicționare LibreOffice și Tesseract OCR. " +
+                          "Selectează limbile din listă (Ctrl+clic pentru mai multe), apoi alege o acțiune."
                 };
                 var lv = new DarkListView { Dock = DockStyle.Fill, FillColumn = 0, MultiSelect = true };
                 lv.AddColumn("Limba", 220, 140, 400, DarkListView.ColKind.Text);
@@ -143,15 +231,17 @@ namespace BookDownloader
                 lv.AddColumn("OCR (PDF scanate)", 190, 130, 240, DarkListView.ColKind.Pill);
 
                 HashSet<string> winOcr = null;   // null = încă se află
-                Func<string, string> dictState = l => SpellLexicon.WindowsHas(l) ? "Windows" : LanguagePacks.DictInstalled(l) ? "Rezervă" : LanguagePacks.HasDictPack(l) ? "Lipsește" : "Indisponibil";
+                Func<string, string> dictState = l => SpellLexicon.WindowsHas(l) ? "Windows" : Platform.IsLinux && SpellLexicon.SystemDictionary(l) != null ? "Sistem"
+                    : LanguagePacks.DictInstalled(l) ? "Rezervă" : LanguagePacks.HasDictPack(l) ? "Lipsește" : "Indisponibil";
                 Func<string, string> ocrState = l =>
                 {
                     if (winOcr == null) return "Verific…";
+                    if (Platform.IsLinux && winOcr.Contains(l)) return TesseractOcr.FromSystem(l) ? "Sistem" : "Tesseract";
                     if (winOcr.Contains(l)) return "Windows";
                     if (TesseractOcr.Has(l)) return "Tesseract";
                     return LanguagePacks.HasTessPack(l) ? "Lipsește" : "Indisponibil";
                 };
-                Func<string, Color> stateColor = st => st == "Windows" ? Theme.Success : st == "Rezervă" || st == "Tesseract" ? Theme.Accent
+                Func<string, Color> stateColor = st => st == "Windows" || st == "Sistem" ? Theme.Success : st == "Rezervă" || st == "Tesseract" ? Theme.Accent
                     : st == "Lipsește" ? Theme.Warning : Theme.Muted;
 
                 var order = focusList.Concat(SpellLexicon.Languages.Where(l => !focusList.Contains(l, StringComparer.OrdinalIgnoreCase))).ToList();
@@ -183,8 +273,8 @@ namespace BookDownloader
                 var lblStatus = new Label { Dock = DockStyle.Bottom, Height = S(40), ForeColor = Theme.TextSoft, BackColor = Theme.Bg, Font = Theme.Small, UseMnemonic = false, Text = "" };
                 var row1 = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), BackColor = Theme.Bg, WrapContents = false, Padding = new Padding(0, S(8), 0, 0) };
                 var row2 = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), BackColor = Theme.Bg, WrapContents = false, Padding = new Padding(0, S(6), 0, 0) };
-                var bWin = new NeonButton("Instalează în Windows (recomandat)", GCheck, ButtonKind.Primary) { Margin = new Padding(0, 0, S(8), 0) };
-                var bSettings = new NeonButton("Setările de limbă Windows", GOpen, ButtonKind.Secondary) { Margin = new Padding(0, 0, S(8), 0) };
+                var bWin = new NeonButton(Platform.IsLinux ? "Instalează din sistem (recomandat)" : "Instalează în Windows (recomandat)", GCheck, ButtonKind.Primary) { Margin = new Padding(0, 0, S(8), 0) };
+                var bSettings = new NeonButton("Setările de limbă Windows", GOpen, ButtonKind.Secondary) { Margin = new Padding(0, 0, S(8), 0), Visible = Platform.IsWindows };
                 var bFallback = new NeonButton("Descarcă rezervele", GDownload, ButtonKind.Secondary) { Margin = new Padding(0, 0, S(8), 0) };
                 var bDelete = new NeonButton("Șterge rezervele", GClear, ButtonKind.Ghost) { Margin = new Padding(0, 0, S(8), 0) };
                 var bLic = new NeonButton("Licențe și surse", GInfo, ButtonKind.Ghost) { Margin = new Padding(0, 0, S(8), 0) };
@@ -233,7 +323,7 @@ namespace BookDownloader
                 bSettings.Click += (s, e) => OpenWindowsLanguageSettings();
                 bLic.Click += (s, e) =>
                 {
-                    var r = MessageBox.Show(f, LicenseText + (Directory.Exists(LanguagePacks.Root) ? "\n\nDeschid folderul cu fișierele descărcate (și licențele lor)?" : ""),
+                    var r = MessageBox.Show(f, (Platform.IsLinux ? LicenseTextLinux : LicenseText) + (Directory.Exists(LanguagePacks.Root) ? "\n\nDeschid folderul cu fișierele descărcate (și licențele lor)?" : ""),
                         "Licențe și surse", Directory.Exists(LanguagePacks.Root) ? MessageBoxButtons.YesNo : MessageBoxButtons.OK, MessageBoxIcon.Information);
                     if (r == DialogResult.Yes) OpenUrl(LanguagePacks.Root);
                 };
@@ -254,7 +344,7 @@ namespace BookDownloader
                         if (await InstallLanguagesInWindows(f, langs))
                         {
                             lblStatus.ForeColor = Theme.TextSoft;
-                            lblStatus.Text = "Am verificat din nou limbile Windows.";
+                            lblStatus.Text = Platform.IsLinux ? "Am verificat din nou limbile sistemului." : "Am verificat din nou limbile Windows.";
                             refreshOcr();
                         }
                     }
@@ -265,8 +355,9 @@ namespace BookDownloader
                 {
                     var langs = selected();
                     if (langs.Count == 0) return;
-                    if (winOcr == null) { lblStatus.Text = "Aștept să aflu limbile OCR ale Windows…"; return; }
-                    var dicts = langs.Where(l => !SpellLexicon.WindowsHas(l) && !LanguagePacks.DictInstalled(l) && LanguagePacks.HasDictPack(l)).ToList();
+                    if (winOcr == null) { lblStatus.Text = Platform.IsLinux ? "Aștept să aflu limbile Tesseract…" : "Aștept să aflu limbile OCR ale Windows…"; return; }
+                    var dicts = langs.Where(l => !SpellLexicon.WindowsHas(l) && !LanguagePacks.DictInstalled(l) && LanguagePacks.HasDictPack(l) &&
+                                                 !(Platform.IsLinux && SpellLexicon.SystemDictionary(l) != null)).ToList();
                     var ocrs = langs.Where(l => !winOcr.Contains(l) && !TesseractOcr.Has(l) && LanguagePacks.HasTessPack(l)).ToList();
                     bool needTess = ocrs.Count > 0 && !TesseractOcr.Installed;
                     if (dicts.Count == 0 && ocrs.Count == 0)
@@ -275,16 +366,18 @@ namespace BookDownloader
                         lblStatus.Text = "Limbile alese au deja dicționar și OCR (sau nu există rezervă pentru ele).";
                         return;
                     }
-                    long total = dicts.Sum(l => LanguagePacks.DictSize(l)) + ocrs.Sum(l => LanguagePacks.TessDataSize(l)) + (needTess ? LanguagePacks.TessSize : 0);
+                    long total = dicts.Sum(l => LanguagePacks.DictSize(l)) + ocrs.Sum(l => LanguagePacks.TessDataSize(l)) + (needTess && Platform.IsWindows ? LanguagePacks.TessSize : 0);
                     var parts = new List<string>();
                     if (dicts.Count > 0) parts.Add("• Dicționare (LibreOffice, licențe libere): " + string.Join(", ", dicts.Select(SpellLexicon.LanguageName)));
-                    if (needTess) parts.Add("• Tesseract OCR " + LanguagePacks.TessVersion + " (Apache 2.0, " + Mb(LanguagePacks.TessSize) + "; ocupă ~110 MB pe disc)");
+                    if (needTess) parts.Add(Platform.IsLinux
+                        ? "• Tesseract OCR și Poppler, din depozitele distribuției (Apache 2.0 / GPL; sistemul cere parola de administrator)"
+                        : "• Tesseract OCR " + LanguagePacks.TessVersion + " (Apache 2.0, " + Mb(LanguagePacks.TessSize) + "; ocupă ~110 MB pe disc)");
                     if (ocrs.Count > 0) parts.Add("• Limbi OCR Tesseract (Apache 2.0): " + string.Join(", ", ocrs.Select(SpellLexicon.LanguageName)));
                     var ok = MessageBox.Show(f,
                         "Descarc (" + Mb(total) + " în total):\n\n" + string.Join("\n", parts) + "\n\n" +
                         "Sursele: release-ul „" + LanguagePacks.DictTag + "” al aplicației pe GitHub (dicționarele LibreOffice, nemodificate) și " +
                         "github.com/tesseract-ocr (Tesseract și fișierele de limbă). Fiecare fișier e verificat cu amprenta publicată.\n\n" +
-                        "Recomandarea rămâne instalarea limbii în Windows, dacă poți. Continui?",
+                        (Platform.IsLinux ? "Continui?" : "Recomandarea rămâne instalarea limbii în Windows, dacă poți. Continui?"),
                         "Descarcă rezervele", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
                     if (ok != DialogResult.OK) return;
                     cts = new CancellationTokenSource();
@@ -347,7 +440,7 @@ namespace BookDownloader
                     var langs = selected();
                     if (langs.Count == 0) return;
                     var dicts = langs.Where(LanguagePacks.DictInstalled).ToList();
-                    var ocrs = langs.Where(l => TesseractOcr.Has(l) && l != "en").ToList();
+                    var ocrs = langs.Where(l => TesseractOcr.Has(l) && l != "en" && !TesseractOcr.FromSystem(l)).ToList();
                     if (dicts.Count == 0 && ocrs.Count == 0)
                     {
                         lblStatus.ForeColor = Theme.TextSoft;
@@ -361,7 +454,8 @@ namespace BookDownloader
                     {
                         try { File.Delete(Path.Combine(TesseractOcr.DataDir, TesseractOcr.CodeFor(l) + ".traineddata")); } catch { }
                     }
-                    if (TesseractOcr.Installed && TesseractOcr.InstalledLanguages().All(l => l == "en") &&
+                    if (Platform.IsLinux) TesseractOcr.Refresh();
+                    if (Platform.IsWindows && TesseractOcr.Installed && TesseractOcr.InstalledLanguages().All(l => l == "en") &&
                         MessageBox.Show(f, "Tesseract nu mai are alte limbi în afară de engleză. Îl dezinstalez de tot (" + Mb(LanguagePacks.TessDiskSize()) + ")?",
                             "Tesseract OCR", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {

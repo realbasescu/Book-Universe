@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Book Downloader
+GenericName=Cărți și articole
+Comment=Caută cărți și articole științifice, le descarcă, le convertește și le organizează
+Exec=book-downloader
+Icon=book-downloader
+Terminal=false
+Categories=Office;Education;Literature;
+Keywords=carte;cărți;ebook;epub;pdf;articol;bibliotecă;librărie;OCR;
+StartupNotify=true
+StartupWMClass=BookDownloader.exe

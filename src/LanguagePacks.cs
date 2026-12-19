@@ -257,6 +257,14 @@ namespace BookDownloader
         /// </summary>
         public static async Task InstallTesseract(Action<long, long> progress, Action<string> say, CancellationToken ct)
         {
+            if (Platform.IsLinux)
+            {
+                if (TesseractOcr.Installed && MetadataDetector.LinuxPdf.Available) return;
+                if (say != null) say("Instalez Tesseract OCR și Poppler din depozitele distribuției (sistemul cere parola de administrator)…");
+                string err = await InstallLinuxOcr(new string[0], null, ct).ConfigureAwait(false);
+                if (err != null) throw new Exception(err);
+                return;
+            }
             if (TesseractOcr.Installed) return;
             string tmp = Path.Combine(TempDir(), "tesseract-ocr-w64-setup-" + TessVersion + ".exe");
             try
@@ -287,8 +295,42 @@ namespace BookDownloader
             }
         }
 
+        /// <summary>
+        /// Linux: Tesseract OCR și Poppler (pdftoppm) din depozitele distribuției, plus limbile cerute care au pachet în distribuție
+        /// (celelalte se descarcă apoi din tessdata_fast, fără drepturi de administrator). Întoarce null dacă a mers.
+        /// </summary>
+        public static async Task<string> InstallLinuxOcr(IEnumerable<string> langs, Action<string> onLine, CancellationToken ct)
+        {
+            var pkgs = new List<string>();
+            if (!TesseractOcr.Installed) pkgs.AddRange(LinuxPackages.Packages("tesseract"));
+            if (!MetadataDetector.LinuxPdf.Available) pkgs.AddRange(LinuxPackages.Packages("poppler"));
+            foreach (var l in langs ?? new string[0])
+            {
+                if (TesseractOcr.Has(l)) continue;
+                string pkg = LinuxPackages.TessLanguagePackage(TesseractOcr.CodeFor(l));
+                if (pkg != null && await Task.Run(() => LinuxPackages.Exists(pkg)).ConfigureAwait(false)) pkgs.Add(pkg);
+            }
+            if (pkgs.Count > 0)
+            {
+                string err = await LinuxPackages.Install(pkgs, onLine, ct).ConfigureAwait(false);
+                TesseractOcr.Refresh();
+                if (err != null) return err;
+            }
+            if (!TesseractOcr.Installed) return "Tesseract nu s-a instalat. Din terminal: " + (LinuxPackages.TerminalCommand(LinuxPackages.Packages("tesseract").Concat(LinuxPackages.Packages("poppler"))) ?? "instalează pachetele tesseract și poppler");
+            // limbile fără pachet în distribuție: fișierele oficiale tessdata_fast, în folderul aplicației
+            foreach (var l in langs ?? new string[0])
+            {
+                if (TesseractOcr.Has(l) || !HasTessPack(l)) continue;
+                try { await DownloadTessLanguage(l, null, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { return "limba " + SpellLexicon.LanguageName(l) + " pentru Tesseract: " + ex.Message; }
+            }
+            return null;
+        }
+
         static async Task DownloadTessDataLicense(CancellationToken ct)
         {
+            if (Platform.IsLinux) Directory.CreateDirectory(TesseractOcr.DataDir);
             string dest = Path.Combine(TesseractOcr.DataDir, "LICENSE-tessdata_fast.txt");
             if (System.IO.File.Exists(dest)) return;
             string tmp = dest + ".part";
@@ -304,6 +346,7 @@ namespace BookDownloader
             Pack p;
             if (!TessData.TryGetValue(lang, out p)) throw new Exception("Tesseract nu are limba " + SpellLexicon.LanguageName(lang));
             if (!TesseractOcr.Installed) throw new Exception("Tesseract nu e instalat");
+            if (Platform.IsLinux) Directory.CreateDirectory(TesseractOcr.DataDir);
             string dest = Path.Combine(TesseractOcr.DataDir, p.File);
             if (System.IO.File.Exists(dest) && new FileInfo(dest).Length == p.Size) return;
             string tmp = dest + ".part";
@@ -324,6 +367,13 @@ namespace BookDownloader
         /// <summary>Dezinstalează Tesseract cu dezinstalatorul lui (scoate și scurtăturile din meniul Start), apoi șterge folderul.</summary>
         public static async Task UninstallTesseract()
         {
+            if (Platform.IsLinux)
+            {
+                // programul e al distribuției: se șterg doar limbile descărcate de aplicație
+                try { if (Directory.Exists(TessDir)) Directory.Delete(TessDir, true); } catch { }
+                TesseractOcr.Refresh();
+                return;
+            }
             string un = Path.Combine(TessDir, "tesseract-uninstall.exe");
             if (System.IO.File.Exists(un))
             {

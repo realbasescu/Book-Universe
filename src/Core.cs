@@ -61,6 +61,7 @@ namespace BookDownloader
 
         public static string DefaultFolder()
         {
+            if (Platform.IsLinux) return Path.Combine(Platform.DownloadsDir, "Book Downloader");
             string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return Path.Combine(profile, "Downloads", "Book Downloader");
         }

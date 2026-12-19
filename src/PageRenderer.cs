@@ -1,3 +1,5 @@
+#if !LINUX
+// Windows: WebView2. Versiunea pentru Linux e în Linux/PageRenderer.cs
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -288,3 +290,4 @@ return document.documentElement.outerHTML;})()";
         }
     }
 }
+#endif

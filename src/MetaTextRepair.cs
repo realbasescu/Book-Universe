@@ -76,7 +76,7 @@ namespace MetadataDetector
         /// <summary>Dicționarul de rezervă al limbii (Hunspell, descărcat la cerere), sau null.</summary>
         static HunspellLite Hun(string lang)
         {
-            if (string.IsNullOrEmpty(lang) || string.IsNullOrEmpty(ExtraDictionaryDir)) return null;
+            if (string.IsNullOrEmpty(lang) || (string.IsNullOrEmpty(ExtraDictionaryDir) && !BookDownloader.Platform.IsLinux)) return null;
             lock (hunspell)
             {
                 HunspellLite h;
@@ -84,18 +84,53 @@ namespace MetadataDetector
                 h = null;
                 try
                 {
-                    string dir = Path.Combine(ExtraDictionaryDir, lang.ToLowerInvariant());
-                    if (Directory.Exists(dir))
+                    string dir = string.IsNullOrEmpty(ExtraDictionaryDir) ? null : Path.Combine(ExtraDictionaryDir, lang.ToLowerInvariant());
+                    if (dir != null && Directory.Exists(dir))
                     {
                         var aff = Directory.GetFiles(dir, "*.aff").FirstOrDefault();
                         if (aff != null && File.Exists(Path.ChangeExtension(aff, ".dic")))
                             h = HunspellLite.Load(aff, Path.ChangeExtension(aff, ".dic"));
+                    }
+                    if (h == null && BookDownloader.Platform.IsLinux)
+                    {
+                        // Linux: dicționarul Hunspell al distribuției (de ex. pachetul hunspell-ro), dacă e instalat
+                        string aff = SystemDictionary(lang);
+                        if (aff != null) h = HunspellLite.Load(aff, Path.ChangeExtension(aff, ".dic"));
                     }
                 }
                 catch { h = null; }
                 hunspell[lang] = h;
                 return h;
             }
+        }
+
+        static readonly string[] SystemDictDirs = { "/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts", "/usr/local/share/hunspell" };
+
+        /// <summary>Linux: fișierul .aff al dicționarului Hunspell din distribuție pentru limbă (ro_RO.aff ...), sau null.</summary>
+        public static string SystemDictionary(string lang)
+        {
+            if (!BookDownloader.Platform.IsLinux || string.IsNullOrEmpty(lang)) return null;
+            string[] tags;
+            var names = new List<string>();
+            if (TagCandidates.TryGetValue(lang, out tags)) names.AddRange(tags.Select(t => t.Replace('-', '_')));
+            names.Add(lang);
+            foreach (var d in SystemDictDirs)
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (var n in names)
+                    {
+                        string aff = Path.Combine(d, n + ".aff");
+                        if (File.Exists(aff) && File.Exists(Path.ChangeExtension(aff, ".dic"))) return aff;
+                    }
+                    var any = Directory.GetFiles(d, lang + "_*.aff").OrderBy(x => x, StringComparer.Ordinal)
+                        .FirstOrDefault(x => File.Exists(Path.ChangeExtension(x, ".dic")));
+                    if (any != null) return any;
+                }
+                catch { }
+            }
+            return null;
         }
 
         /// <summary>Uită dicționarul de rezervă încărcat (după descărcare sau ștergere).</summary>
@@ -125,7 +160,7 @@ namespace MetadataDetector
 
         static ISpellChecker Checker(string tag)
         {
-            if (apiBroken || windowsOff || string.IsNullOrEmpty(tag)) return null;
+            if (apiBroken || windowsOff || BookDownloader.Platform.IsLinux || string.IsNullOrEmpty(tag)) return null;
             try
             {
                 if (threadCheckers == null) threadCheckers = new Dictionary<string, ISpellChecker>(StringComparer.OrdinalIgnoreCase);

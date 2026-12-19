@@ -369,6 +369,13 @@ namespace BookDownloader
             "node_modules", ".git", ".vs", ".venv", "venv", "__pycache__", "packages", "Temp"
         };
 
+        // Linux: folderele sistemului (nu au cărți și unele, ca /proc, nu se termină niciodată)
+        static readonly HashSet<string> LinuxSystemDirs = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "/proc", "/sys", "/dev", "/run/user", "/run/lock", "/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/etc",
+            "/var", "/snap", "/boot", "/tmp", "/opt", "/srv", "/lost+found", "/root", "/efi", "/cdrom"
+        };
+
         static readonly HashSet<string> ScanExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".pdf", ".epub", ".mobi", ".azw3", ".azw", ".djvu", ".fb2", ".lit", ".cbz", ".cbr", ".chm",
@@ -481,6 +488,7 @@ namespace BookDownloader
                             if ((attr & FileAttributes.ReparsePoint) != 0) continue; // evită loop-uri de symlink/junction Windows
                             string name = Path.GetFileName(sub.TrimEnd('\\'));
                             if (SkipDirNames.Contains(name)) continue;
+                            if (Platform.IsLinux && (name.StartsWith(".", StringComparison.Ordinal) || LinuxSystemDirs.Contains(sub.TrimEnd('/')))) continue;
                             stack.Push(sub);
                         }
                         catch { }

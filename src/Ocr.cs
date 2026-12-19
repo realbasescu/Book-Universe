@@ -33,13 +33,19 @@ namespace BookDownloader
         /// <summary>Limbile pentru care Windows are OCR (folderele din %WINDIR%\OCR, ex. „ro-ro”).</summary>
         public static string[] Languages()
         {
+            if (Platform.IsLinux)
+                return MetadataDetector.TesseractOcr.InstalledLanguages().Select(l => (MetadataDetector.SpellLexicon.PreferredTag(l) ?? l).ToLowerInvariant()).ToArray();
             try { return Directory.Exists(OcrDir) ? Directory.GetDirectories(OcrDir).Select(d => Path.GetFileName(d).ToLowerInvariant()).ToArray() : new string[0]; }
             catch { return new string[0]; }
         }
 
         public static bool Available
         {
-            get { return Environment.OSVersion.Version.Major >= 10 && File.Exists(PowerShellExe) && Languages().Length > 0; }
+            get
+            {
+                if (Platform.IsLinux) return MetadataDetector.LinuxPdf.Available && MetadataDetector.TesseractOcr.Installed && Languages().Length > 0;
+                return Environment.OSVersion.Version.Major >= 10 && File.Exists(PowerShellExe) && Languages().Length > 0;
+            }
         }
 
         public static bool HasRomanian { get { return Languages().Any(l => l.StartsWith("ro", StringComparison.Ordinal)); } }
@@ -186,6 +192,7 @@ try {
         /// </summary>
         public static async Task<List<OcrPage>> Recognize(string pdf, string work, DownloadItem item, double upTo, string coverJpg, CancellationToken ct)
         {
+            if (Platform.IsLinux) return await RecognizeLinux(pdf, work, item, upTo, coverJpg, ct).ConfigureAwait(false);
             string script = Path.Combine(work, "ocr.ps1");
             File.WriteAllText(script, Script, new UTF8Encoding(true));   // cu BOM: PowerShell 5 citește diacriticele corect
 
@@ -249,6 +256,69 @@ try {
             var missing = pages.Count(p => p == null);
             if (missing == count)
                 throw new Exception("recunoașterea textului a eșuat" + (all.SelectMany(x => x).Any() ? ": " + all.SelectMany(x => x).First() : ""));
+            if (missing > 0) item.Log("OCR: " + missing + " pagini nu s-au putut citi");
+            return pages.Where(p => p != null).ToList();
+        }
+
+        /// <summary>
+        /// Linux: paginile se desenează cu Poppler (pdftoppm) și se recunosc cu Tesseract, câteva în paralel;
+        /// rezultatul are aceeași formă ca pe Windows (rânduri cu poziții), deci paragrafele se refac la fel.
+        /// </summary>
+        static async Task<List<OcrPage>> RecognizeLinux(string pdf, string work, DownloadItem item, double upTo, string coverJpg, CancellationToken ct)
+        {
+            string err;
+            int count = MetadataDetector.LinuxPdf.PageCount(pdf, out err);
+            if (count <= 0) throw new Exception("Poppler nu poate deschide PDF-ul" + (err.Length > 0 ? ": " + err : ""));
+            string langs = MetadataDetector.TesseractOcr.LangArg("ro", "en") ?? MetadataDetector.TesseractOcr.LangArg(MetadataDetector.TesseractOcr.InstalledLanguages().ToArray());
+            if (langs == null) throw new Exception("Tesseract nu are nicio limbă instalată");
+            item.Log("OCR (Tesseract, " + langs + "): " + count + " pagini");
+            string dir = Path.Combine(work, "ocr-pagini");
+            Directory.CreateDirectory(dir);
+            if (coverJpg != null)
+            {
+                string e2;
+                string c = MetadataDetector.LinuxPdf.RenderPage(pdf, 0, Path.Combine(dir, "coperta"), 900, true, out e2);
+                if (c != null) { try { if (File.Exists(coverJpg)) File.Delete(coverJpg); File.Move(c, coverJpg); } catch { } }
+            }
+            int workers = Math.Max(1, Math.Min(Math.Min(6, Environment.ProcessorCount / 2), (count + 9) / 10));
+            var pages = new OcrPage[count];
+            int done = 0, next = -1;
+            string firstError = null;
+            var tasks = new List<Task>();
+            for (int w = 0; w < workers; w++)
+                tasks.Add(Task.Run(() =>
+                {
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        int i = Interlocked.Increment(ref next);
+                        if (i >= count) return;
+                        string e;
+                        string img = MetadataDetector.LinuxPdf.RenderForOcr(pdf, i, Path.Combine(dir, "p" + i), out e);
+                        if (img != null)
+                        {
+                            var sample = MetadataDetector.TesseractOcr.Recognize(img, langs, i, out e);
+                            try { File.Delete(img); } catch { }
+                            if (sample != null)
+                            {
+                                var pg = new OcrPage { Index = i, Width = sample.PageWidth, Height = sample.PageHeight };
+                                foreach (var l in sample.Lines)
+                                    if (!string.IsNullOrEmpty(l.Text)) pg.Lines.Add(new OcrLine { X = (int)l.X, Y = (int)l.Y, W = (int)l.Width, H = (int)l.Height, Text = l.Text });
+                                pages[i] = pg;
+                            }
+                        }
+                        if (pages[i] == null && !string.IsNullOrEmpty(e)) Interlocked.CompareExchange(ref firstError, e, null);
+                        int d = Interlocked.Increment(ref done);
+                        item.Percent = Math.Min(upTo, d * upTo / pages.Length);
+                        item.Detail = "Recunosc textul paginilor scanate (OCR): " + d + " din " + pages.Length + "…";
+                        item.Notify();
+                    }
+                }, ct));
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            try { Directory.Delete(dir, true); } catch { }
+            ct.ThrowIfCancellationRequested();
+            int missing = pages.Count(p => p == null);
+            if (missing == pages.Length) throw new Exception("recunoașterea textului a eșuat" + (firstError != null ? ": " + firstError : ""));
             if (missing > 0) item.Log("OCR: " + missing + " pagini nu s-au putut citi");
             return pages.Where(p => p != null).ToList();
         }

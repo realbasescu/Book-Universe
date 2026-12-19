@@ -43,8 +43,22 @@ namespace BookDownloader
     {
         public static string CalibreOverride = "";   // calea aleasă de utilizator (de ex. Calibre portabil)
 
-        public const string CalibrePage = "https://calibre-ebook.com/download_windows";
-        public const string DjVuLibrePage = "https://djvu.sourceforge.net/djvulibre-windows.html";
+        public static string CalibrePage { get { return Platform.IsLinux ? "https://calibre-ebook.com/download_linux" : "https://calibre-ebook.com/download_windows"; } }
+        public static string DjVuLibrePage { get { return Platform.IsLinux ? "https://djvu.sourceforge.net/" : "https://djvu.sourceforge.net/djvulibre-windows.html"; } }
+
+        /// <summary>Numele programului de conversie al Calibre („ebook-convert.exe” pe Windows).</summary>
+        public static string CalibreExe { get { return Platform.IsLinux ? "ebook-convert" : "ebook-convert.exe"; } }
+
+        /// <summary>Linux: Calibre instalat de aplicație, fără drepturi de administrator (arhiva oficială, despachetată aici).</summary>
+        public static string LocalCalibreDir
+        {
+            get
+            {
+                string custom = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_DATA");
+                string root = !string.IsNullOrEmpty(custom) ? custom : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BookDownloader");
+                return Path.Combine(root, "calibre");
+            }
+        }
 
         static readonly string[] Outputs = { "epub", "azw3", "mobi", "pdf", "docx", "fb2", "txt", "rtf" };
         static readonly string[] CalibreInputs = { "epub", "mobi", "azw", "azw3", "azw4", "prc", "pdb", "fb2", "pdf", "txt", "txtz", "docx", "odt", "rtf",
@@ -104,7 +118,7 @@ namespace BookDownloader
                     o.Available = OcrDirect(to) || calibre;
                     long size = 0;
                     try { size = new FileInfo(path).Length; } catch { }
-                    o.Hint = "PDF scanat (doar imaginile paginilor): textul se recunoaște cu OCR-ul din Windows" +
+                    o.Hint = "PDF scanat (doar imaginile paginilor): textul se recunoaște cu " + (Platform.IsLinux ? "Tesseract OCR" : "OCR-ul din Windows") +
                              (PdfOcr.HasRomanian ? ", în limba română" : " (limba română pentru OCR nu e instalată: diacriticele pot lipsi)") +
                              ". Durează cam un minut la 300 de pagini; pot rămâne mici greșeli de recunoaștere" +
                              (OcrDirect(to) ? "." : ", apoi Calibre face " + to.ToUpperInvariant() + ".");
@@ -113,7 +127,9 @@ namespace BookDownloader
                 else { o.Engine = ConvertEngine.Calibre; o.Available = calibre; }
 
                 if (o.Hint == null && scanned && to != "pdf")
-                    o.Hint = "PDF scanat (doar imaginile paginilor): fără recunoașterea textului din Windows (Windows 10/11), rezultatul are doar imaginile paginilor, fără text editabil.";
+                    o.Hint = Platform.IsLinux
+                        ? "PDF scanat (doar imaginile paginilor): fără Tesseract OCR și Poppler (se instalează din Setări → Limbi), rezultatul are doar imaginile paginilor, fără text editabil."
+                        : "PDF scanat (doar imaginile paginilor): fără recunoașterea textului din Windows (Windows 10/11), rezultatul are doar imaginile paginilor, fără text editabil.";
                 if (o.Hint == null && ext == "pdf" && to != "pdf")
                     o.Hint = "Din PDF, textul se reașază pe ecran, dar așezarea (coloane, note, antete) poate avea scăpări; un PDF scanat (doar imagini) nu are text de convertit.";
                 if (o.Hint == null && o.Engine == ConvertEngine.BuiltIn)
@@ -127,7 +143,7 @@ namespace BookDownloader
         public static string EngineName(ConvertEngine e)
         {
             return e == ConvertEngine.Calibre ? "Calibre" : e == ConvertEngine.DjVuLibre ? "DjVuLibre" :
-                   e == ConvertEngine.WindowsOcr ? "recunoașterea textului din Windows (OCR)" : "convertorul integrat";
+                   e == ConvertEngine.WindowsOcr ? (Platform.IsLinux ? "recunoașterea textului cu Tesseract (OCR)" : "recunoașterea textului din Windows (OCR)") : "convertorul integrat";
         }
 
         /// <summary>Formatele scrise direct din textul recunoscut (celelalte trec apoi prin Calibre).</summary>
@@ -135,6 +151,8 @@ namespace BookDownloader
 
         static string scanKey;
         static bool scanValue;
+
+        internal static bool IsScannedPdf(string path) { return ExtOf(path) == "pdf" && IsScannedCached(path); }
 
         static bool IsScannedCached(string path)
         {
@@ -148,11 +166,7 @@ namespace BookDownloader
         }
 
         // ================================================================ găsirea programelor
-        static IEnumerable<string> PathDirs()
-        {
-            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-                if (d.Trim().Length > 0) yield return d.Trim().Trim('"');
-        }
+        static IEnumerable<string> PathDirs() { return Platform.PathDirs(); }
 
         static string FirstExisting(IEnumerable<string> candidates)
         {
@@ -181,6 +195,19 @@ namespace BookDownloader
 
         public static string FindCalibre()
         {
+            if (Platform.IsLinux)
+            {
+                var l = new List<string>();
+                if (!string.IsNullOrEmpty(CalibreOverride))
+                {
+                    l.Add(CalibreOverride);
+                    l.Add(SafeCombine(CalibreOverride, "ebook-convert"));
+                }
+                l.Add(Path.Combine(LocalCalibreDir, "ebook-convert"));
+                l.Add("/opt/calibre/ebook-convert");
+                foreach (var d in PathDirs()) l.Add(SafeCombine(d, "ebook-convert"));
+                return FirstExisting(l.Where(x => x != null && Path.GetFileName(x) == "ebook-convert"));
+            }
             var c = new List<string>();
             if (!string.IsNullOrEmpty(CalibreOverride))
             {
@@ -195,6 +222,7 @@ namespace BookDownloader
 
         public static string FindDdjvu()
         {
+            if (Platform.IsLinux) return Platform.Which("ddjvu");
             var c = new List<string>();
             foreach (var r in ProgramRoots()) c.Add(SafeCombine(r, Path.Combine("DjVuLibre", "ddjvu.exe")));
             foreach (var d in PathDirs()) c.Add(SafeCombine(d, "ddjvu.exe"));
@@ -210,7 +238,23 @@ namespace BookDownloader
         }
 
         /// <summary>Calibre se poate instala din aplicație: direct de pe GitHub (Windows 64 de biți) sau, ca rezervă, cu winget.</summary>
-        public static bool CanInstallCalibre { get { return Environment.Is64BitOperatingSystem || FindWinget() != null; } }
+        public static bool CanInstallCalibre
+        {
+            get
+            {
+                if (Platform.IsLinux) return LinuxCalibreArch() != null || LinuxPackages.CanInstall;
+                return Environment.Is64BitOperatingSystem || FindWinget() != null;
+            }
+        }
+
+        /// <summary>Arhitectura pentru arhiva oficială Calibre pe Linux („x86_64”, „arm64”), sau null.</summary>
+        static string LinuxCalibreArch()
+        {
+            string o;
+            if (Platform.Run("uname", "-m", out o, 5000) != 0) return null;
+            o = o.Trim();
+            return o == "x86_64" ? "x86_64" : o == "aarch64" || o == "arm64" ? "arm64" : null;
+        }
 
         /// <summary>Mesajul care apare după 20 s de așteptare, când lucrul merge mai departe în fundal.</summary>
         public const string PatienceInstall = "Așteptați. Instalarea poate dura 1-2 minute.";
@@ -380,7 +424,7 @@ namespace BookDownloader
             if (exe == null) throw new Exception("DjVuLibre nu este instalat");
             // numărul de pagini (djvused vine cu DjVuLibre), ca bara să aibă procent
             int pages = 0;
-            string djvused = Path.Combine(Path.GetDirectoryName(exe), "djvused.exe");
+            string djvused = Path.Combine(Path.GetDirectoryName(exe), Platform.IsLinux ? "djvused" : "djvused.exe");
             if (File.Exists(djvused))
             {
                 var outp = new StringBuilder();
@@ -423,6 +467,7 @@ namespace BookDownloader
             item.Percent = -1;
             using (var say = new Patience(item, PatienceInstall, "Caut ultima versiune Calibre…"))
             {
+                if (Platform.IsLinux) { await InstallCalibreLinux(item, say, ct).ConfigureAwait(false); return; }
                 string direct = null;
                 if (Environment.Is64BitOperatingSystem)
                 {
@@ -648,15 +693,119 @@ namespace BookDownloader
             }
         }
 
-        static void KillTree(Process p)
+        static void KillTree(Process p) { Platform.KillTree(p); }
+
+        /// <summary>
+        /// Linux: întâi arhiva oficială Calibre de pe GitHub (verificată SHA-256), despachetată în folderul aplicației, fără drepturi de
+        /// administrator; dacă nu merge (lipsesc biblioteci ale sistemului), pachetul „calibre” al distribuției, cu pkexec.
+        /// </summary>
+        static async Task InstallCalibreLinux(DownloadItem item, Patience say, CancellationToken ct)
         {
-            try
+            string direct = null;
+            string arch = LinuxCalibreArch();
+            if (arch != null)
             {
-                if (p.HasExited) return;
-                using (var k = Process.Start(new ProcessStartInfo("taskkill", "/PID " + p.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true }))
-                    k.WaitForExit(5000);
+                try
+                {
+                    await InstallCalibreTarball(item, say, arch, ct).ConfigureAwait(false);
+                    string exe = Path.Combine(LocalCalibreDir, "ebook-convert");
+                    string o = null;
+                    if (File.Exists(exe) && Platform.Run(exe, "--version", out o, 60000) == 0) { item.Log("Calibre e instalat: " + exe); return; }
+                    direct = "Calibre s-a despachetat, dar nu pornește (" + Shorten((o ?? "").Trim(), 160) + ")";
+                    try { Directory.Delete(LocalCalibreDir, true); } catch { }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { direct = Http.Inner(ex).Message; }
+                item.Log("Arhiva oficială Calibre nu a mers: " + direct);
             }
-            catch { try { p.Kill(); } catch { } }
+            if (!LinuxPackages.CanInstall) throw new Exception(direct ?? "nu știu cum să instalez Calibre pe această distribuție");
+            item.Percent = -1;
+            say.Say("Instalez Calibre din depozitele distribuției… introdu parola de administrator în fereastra sistemului");
+            item.Log("Instalez pachetul: " + string.Join(" ", LinuxPackages.Packages("calibre")));
+            string err = await LinuxPackages.Install(LinuxPackages.Packages("calibre"), line => item.Log(line), ct).ConfigureAwait(false);
+            if (err != null) throw new Exception(err);
+            if (FindCalibre() == null) throw new Exception("pachetul s-a instalat, dar nu găsesc ebook-convert");
+            item.Log("Calibre e instalat: " + FindCalibre());
+        }
+
+        static async Task InstallCalibreTarball(DownloadItem item, Patience say, string arch, CancellationToken ct)
+        {
+            using (var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = Timeout.InfiniteTimeSpan })
+            {
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BookDownloader");
+                string json;
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(20));
+                    var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/kovidgoyal/calibre/releases/latest");
+                    req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                    using (var resp = await client.SendAsync(req, cts.Token).ConfigureAwait(false))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+                }
+                var root = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json);
+                var assets = root.ContainsKey("assets") ? root["assets"] as System.Collections.ArrayList : null;
+                Dictionary<string, object> txz = null;
+                if (assets != null)
+                    foreach (var o in assets)
+                    {
+                        var a = o as Dictionary<string, object>;
+                        if (a != null && Regex.IsMatch(Convert.ToString(a["name"]), @"^calibre-[\d.]+-" + arch + @"\.txz$", RegexOptions.IgnoreCase)) { txz = a; break; }
+                    }
+                if (txz == null) throw new Exception("nu găsesc arhiva Calibre pentru Linux " + arch + " în ultima versiune");
+                string name = Convert.ToString(txz["name"]), url = Convert.ToString(txz["browser_download_url"]);
+                if (!url.StartsWith("https://github.com/kovidgoyal/calibre/releases/download/", StringComparison.OrdinalIgnoreCase)) throw new Exception("adresa arhivei Calibre nu e cea oficială");
+                string digest = txz.ContainsKey("digest") ? Convert.ToString(txz["digest"]) : "";
+                string sha = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).ToLowerInvariant() : null;
+                if (sha == null) throw new Exception("GitHub nu a trimis amprenta SHA-256 a arhivei Calibre");
+                long total = txz.ContainsKey("size") ? Convert.ToInt64(txz["size"]) : 0;
+                string tmpDir = Path.Combine(Path.GetTempPath(), "BookDownloader-calibre");
+                Directory.CreateDirectory(tmpDir);
+                string file = Path.Combine(tmpDir, name);
+                try
+                {
+                    item.Log("Descarc " + name + " (" + DownloadItem.FormatSize(total) + ") de pe GitHub");
+                    using (var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var dst = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                        {
+                            var buf = new byte[1 << 16];
+                            long got = 0, lastMs = 0;
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            int n;
+                            while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                            {
+                                await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                                got += n;
+                                if (sw.ElapsedMilliseconds - lastMs >= 500)
+                                {
+                                    lastMs = sw.ElapsedMilliseconds;
+                                    if (total > 0) item.Percent = Math.Min(80, got * 80.0 / total);
+                                    say.Say("Se descarcă Calibre de pe GitHub: " + DownloadItem.FormatSize(got) + (total > 0 ? " din " + DownloadItem.FormatSize(total) : "") + "…");
+                                }
+                            }
+                        }
+                    }
+                    say.Say("Verific arhiva (SHA-256)…");
+                    if (Sha256(file) != sha) throw new Exception("arhiva descărcată nu are amprenta publicată (SHA-256)");
+                    item.Log("SHA-256 verificat: " + sha);
+                    item.Percent = 85;
+                    say.Say("Despachetez Calibre…");
+                    string dest = LocalCalibreDir, stage = dest + ".nou";
+                    if (Directory.Exists(stage)) Directory.Delete(stage, true);
+                    Directory.CreateDirectory(stage);
+                    string o = null;
+                    int code = await Task.Run(() => Platform.Run("tar", "-xJf " + Platform.Quote(file) + " -C " + Platform.Quote(stage), out o, 600000), ct).ConfigureAwait(false);
+                    if (code != 0) { try { Directory.Delete(stage, true); } catch { } throw new Exception("arhiva nu s-a putut despacheta (tar, cod " + code + "): " + Shorten((o ?? "").Trim(), 160)); }
+                    if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                    Directory.Move(stage, dest);
+                }
+                finally { try { if (File.Exists(file)) File.Delete(file); } catch { } }
+            }
         }
 
         // ================================================================ conversiile integrate

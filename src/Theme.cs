@@ -320,13 +320,28 @@ namespace BookDownloader
 
         static Font Pick(float size, FontStyle style, params string[] names)
         {
-            foreach (var n in names)
+            foreach (var n in Platform.IsLinux ? names.Concat(LinuxFonts(names)) : names)
             {
                 var f = new Font(n, size, style);
                 if (string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase)) return f;
                 f.Dispose();
             }
-            return new Font("Segoe UI", size, style);
+            return new Font(Platform.IsLinux ? FontFamily.GenericSansSerif.Name : "Segoe UI", size, style);
+        }
+
+        /// <summary>Pe Linux nu există fonturile Microsoft: echivalentele libere, după felul fontului cerut.</summary>
+        static IEnumerable<string> LinuxFonts(string[] names)
+        {
+            string all = string.Join("|", names ?? new string[0]);
+            if (all.Contains("Icons") || all.Contains("MDL2")) return new[] { "Book Downloader Icons" };
+            bool semi = all.IndexOf("Semibold", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (all.Contains("Consolas") || all.Contains("Cascadia"))
+                return new[] { "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", "Noto Mono" };
+            if (all.Contains("Courier")) return new[] { "Liberation Mono", "Courier Prime", "Noto Sans Mono", "DejaVu Sans Mono" };
+            if (all.Contains("Georgia") || all.Contains("Cambria") || all.Contains("Times"))
+                return new[] { "Noto Serif", "DejaVu Serif", "Liberation Serif", "FreeSerif" };
+            return semi ? new[] { "Noto Sans SemiBold", "Noto Sans", "Liberation Sans", "Ubuntu", "Cantarell", "DejaVu Sans" }
+                        : new[] { "Noto Sans", "Liberation Sans", "Ubuntu", "Cantarell", "DejaVu Sans" };
         }
 
         /// <summary>Un font „semibold”; dacă familia aleasă nu are variantă semibold separată, folosește stilul Bold.</summary>
@@ -432,6 +447,7 @@ namespace BookDownloader
 
         public static void DarkTitleBar(Form f)
         {
+            if (Platform.IsLinux) return;   // bara de titlu e a managerului de ferestre
             try
             {
                 int on = IsDark ? 1 : 0;
@@ -445,6 +461,7 @@ namespace BookDownloader
 
         public static void DarkScrollbars(Control c)
         {
+            if (Platform.IsLinux) return;
             EventHandler apply = (s, e) => { try { SetWindowTheme(c.Handle, IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } };
             if (c.IsHandleCreated) apply(c, EventArgs.Empty);
             c.HandleCreated += apply;
@@ -456,6 +473,7 @@ namespace BookDownloader
 
         public static void Cue(TextBox t, string text)
         {
+            if (Platform.IsLinux) { LinuxCue.Set(t, text); return; }
             EventHandler apply = (s, e) => SendMessage(t.Handle, 0x1501, (IntPtr)1, text); // EM_SETCUEBANNER
             if (t.IsHandleCreated) apply(t, EventArgs.Empty);
             t.HandleCreated += apply;
@@ -848,6 +866,13 @@ namespace BookDownloader
             const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014;
             // Controlul e desenat în întregime aici: desenul nativ (cu animația de hover a săgeții, câteva cadre
             // pe secundă) urmat de al nostru peste el făcea săgeata să pâlpâie alb-albastru.
+            if (Platform.IsLinux)
+            {
+                // Mono desenează singur lista; o acoperim cu desenul temei, la fel ca pe Windows
+                base.WndProc(ref m);
+                if (m.Msg == WM_PAINT && IsHandleCreated) { try { using (var g = CreateGraphics()) PaintControl(g); } catch { } }
+                return;
+            }
             if (m.Msg == WM_ERASEBKGND) { m.Result = (IntPtr)1; return; }
             if (m.Msg != WM_PAINT) { base.WndProc(ref m); return; }
             var ps = new PAINTSTRUCT();
@@ -1056,7 +1081,7 @@ namespace BookDownloader
             creatingHandle = true;
             try { base.OnHandleCreated(e); }
             finally { creatingHandle = false; }
-            var h = SendMessage(Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);   // LVM_GETHEADER
+            var h = Platform.IsLinux ? IntPtr.Zero : SendMessage(Handle, 0x101F, IntPtr.Zero, IntPtr.Zero);   // LVM_GETHEADER
             if (h != IntPtr.Zero) { header = new HeaderPainter(this); header.AssignHandle(h); }
             metricsDirty = true;
             // potrivirea coloanelor după ce controlul nativ a primit toate rândurile (nu în mijlocul creării)
@@ -1543,7 +1568,7 @@ namespace BookDownloader
                 fitting = false;
             }
 
-            if (IsHandleCreated)
+            if (IsHandleCreated && Platform.IsWindows)
             {
                 int total = 0;
                 for (int i = 0; i < w.Length; i++) total += w[i];
@@ -1772,7 +1797,7 @@ namespace BookDownloader
             }
 
             // Tema Windows desenează linii de coloană în zona goală de sub ultimul rând și la dreapta ultimei coloane: le acoperim.
-            if (m.Msg == 0x000F)
+            if (m.Msg == 0x000F && Platform.IsWindows)
             {
                 try
                 {

@@ -1,3 +1,5 @@
+#if !LINUX
+// Windows: WebView2. Versiunea pentru Linux e în Linux/MapView.cs
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -259,3 +261,4 @@ namespace BookDownloader
         }
     }
 }
+#endif

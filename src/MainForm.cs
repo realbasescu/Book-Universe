@@ -305,7 +305,7 @@ namespace BookDownloader
 
         static void OpenUrl(string url)
         {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            try { Platform.Open(url); }
             catch (Exception ex) { MessageBox.Show("Nu am putut deschide: " + url + "\n" + ex.Message, "Book Downloader"); }
         }
 
@@ -772,7 +772,7 @@ namespace BookDownloader
                        : m == 1 ? "Tema, în orice limbă (ex.: filosofia limbajului, istoria Bizanțului)"
                        : "Titlul cărții, cât mai exact (ex.: Monadologia)";
             Theme.Cue(txtQuery.Box, cue);
-            if (txtQuery.Box.IsHandleCreated) Theme.SendMessage(txtQuery.Box.Handle, 0x1501, (IntPtr)1, cue);
+            if (Platform.IsWindows && txtQuery.Box.IsHandleCreated) Theme.SendMessage(txtQuery.Box.Handle, 0x1501, (IntPtr)1, cue);
             if (!booksSearched)
                 booksEmpty.Text = m == 0 ? "Rezultatele apar aici.\nScrie un titlu, un autor sau un ISBN și apasă Enter."
                                 : m == 1 ? "Scrie o temă (ex.: „etica virtuții”) și apasă Enter.\nAplicația o traduce în limbile bifate, caută în cataloage și verifică ce cărți au fișiere."
@@ -1122,7 +1122,7 @@ namespace BookDownloader
                 dMd5.Text = (b.HasMd5 ? "MD5  " + b.Id : "Sursă: " + (b.Source == "Web" ? b.Mirror : b.Source)) +
                             (b.Note.Length > 0 ? "\n" + b.Note : "") +
                             (!file ? "\nDisponibilitate: " + AccessText(b) : "") +
-                            (b.StrictWeb ? "\nFișier de pe un site necunoscut: se acceptă doar dacă e o carte și e scanat cu Microsoft Defender." : "") +
+                            (b.StrictWeb ? "\nFișier de pe un site necunoscut: se acceptă doar dacă e o carte și e scanat cu " + FileSafety.ScanPhrase + "." : "") +
                             (b.Variants != null ? "\n\nSurse (" + b.Variants.Count + "):\n" + string.Join("\n", b.Variants.Select(v => "• " + Relevance.VariantText(v))) : "");
                 dMetaRows.Visible = true;
                 dDownload.Text = file ? "Descarcă" : b.Access == BookAccess.Page ? "Deschide pagina" : b.Files != null && b.Files.Count > 0 ? "Arată fișierele (" + b.Files.Count + ")" : "Caută fișierele";
@@ -2194,11 +2194,11 @@ namespace BookDownloader
             var d = SelectedDownloads().FirstOrDefault(x => x.FilePath != null && File.Exists(x.FilePath));
             try
             {
-                if (d != null) Process.Start("explorer.exe", "/select,\"" + d.FilePath + "\"");
+                if (d != null) Platform.Reveal(d.FilePath);
                 else
                 {
                     Directory.CreateDirectory(settings.DownloadFolder);
-                    Process.Start("explorer.exe", "\"" + settings.DownloadFolder + "\"");
+                    Platform.OpenFolder(settings.DownloadFolder);
                 }
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message); }
@@ -2571,7 +2571,7 @@ namespace BookDownloader
                 Text = "Book Downloader " + version + "\n\n" +
                        "Caută cărți în bibliotecile online (Library Genesis, Memory of the World, Internet Archive, Project Gutenberg, Open Library, Wikisource și altele) " +
                        "și le descarcă de pe cel mai rapid server cunoscut, trecând automat la alt link dacă unul cade. Caută cărți și articole pe o temă, în mai multe limbi, " +
-                       "iar la nevoie caută un titlu pe tot internetul; fișierele de pe site-uri necunoscute sunt acceptate doar dacă sunt cărți și sunt scanate cu Microsoft Defender. " +
+                       "iar la nevoie caută un titlu pe tot internetul; fișierele de pe site-uri necunoscute sunt acceptate doar dacă sunt cărți și sunt scanate cu " + FileSafety.ScanPhrase + ". " +
                        "Verifică disponibilitatea în librăriile și anticariatele din România și din străinătate.\n\n" +
                        "Bazat pe ideea și logica proiectului open-source totallynotdavid/books (licență MIT). " +
                        "Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai dreptul să descarci.\n" +

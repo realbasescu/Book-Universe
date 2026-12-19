@@ -76,6 +76,14 @@ namespace BookDownloader
         /// </summary>
         public static void MarkFromInternet(string path, string url)
         {
+            if (Platform.IsLinux)
+            {
+                // pe Linux, browserele păstrează sursa în atributul extins „user.xdg.origin.url” (specificația freedesktop)
+                string src = "";
+                try { src = new Uri(url).GetLeftPart(UriPartial.Path); } catch { }
+                if (src.Length > 0) Platform.SetXattr(path, "user.xdg.origin.url", src);
+                return;
+            }
             try
             {
                 string full = Path.GetFullPath(path);
@@ -94,9 +102,19 @@ namespace BookDownloader
             catch { }
         }
 
-        // ------------------------------------------------------------------ Microsoft Defender
+        // ------------------------------------------------------------------ Microsoft Defender (Linux: ClamAV, dacă e instalat)
+        /// <summary>Antivirusul cu care se scanează fișierele de pe site-uri necunoscute.</summary>
+        public static string ScannerName { get { return Platform.IsLinux ? "ClamAV" : "Microsoft Defender"; } }
+
+        /// <summary>Pentru texte: „scanate cu …”.</summary>
+        public static string ScanPhrase { get { return Platform.IsLinux ? "ClamAV (dacă e instalat)" : "Microsoft Defender"; } }
+
+        public static bool ScannerInstalled { get { return DefenderPath() != null; } }
+
         static string DefenderPath()
         {
+            if (Platform.IsLinux) return Platform.Which("clamdscan") ?? Platform.Which("clamscan");
+
             foreach (var root in new[] { Environment.GetEnvironmentVariable("ProgramW6432"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
             {
                 if (string.IsNullOrEmpty(root)) continue;
@@ -118,14 +136,16 @@ namespace BookDownloader
             {
                 try
                 {
-                    var psi = new ProcessStartInfo(exe, "-Scan -ScanType 3 -File \"" + path + "\" -DisableRemediation")
+                    var psi = Platform.IsLinux
+                        ? new ProcessStartInfo(exe, (exe.EndsWith("clamdscan", StringComparison.Ordinal) ? "--fdpass " : "") + "--no-summary " + Platform.Quote(path))
+                        : new ProcessStartInfo(exe, "-Scan -ScanType 3 -File \"" + path + "\" -DisableRemediation")
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     using (var p = Process.Start(psi))
                     {
                         p.StandardOutput.ReadToEnd();
                         if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } return (bool?)null; }
                         if (p.ExitCode == 0) return true;
-                        if (p.ExitCode == 2) return false;
+                        if (p.ExitCode == (Platform.IsLinux ? 1 : 2)) return false;
                         return (bool?)null;
                     }
                 }

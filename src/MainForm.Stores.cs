@@ -1136,7 +1136,7 @@ namespace BookDownloader
             {
                 Catalog();
                 if (!File.Exists(StoreCatalog.FilePath)) StoreCatalog.Write(Catalog());
-                Process.Start("notepad.exe", "\"" + StoreCatalog.FilePath + "\"");
+                Platform.OpenTextFile(StoreCatalog.FilePath);
                 SetStatus("Format: Categorie | Nume | URL de căutare cu {q} (sau doar adresa site-ului) | opțiuni | Oraș | Adresă. După salvare apasă „Reîncarcă lista”.");
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lista de magazine"); }

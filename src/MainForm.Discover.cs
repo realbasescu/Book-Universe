@@ -603,7 +603,7 @@ namespace BookDownloader
                 }
                 else
                 {
-                    SetStatus("Căutarea avansată s-a terminat. Fișierele de pe internet sunt verificate la descărcare și scanate cu Microsoft Defender.");
+                    SetStatus("Căutarea avansată s-a terminat. Fișierele de pe internet sunt verificate la descărcare și scanate cu " + FileSafety.ScanPhrase + ".");
                     NotifyDone(navBooks, Tone.Success, "Căutarea avansată s-a terminat", (precise.Count + web.Count) + " rezultate pentru „" + req.Title + "”  ·  clic pentru a le vedea");
                 }
             }

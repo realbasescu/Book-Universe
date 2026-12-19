@@ -236,7 +236,7 @@ namespace BookDownloader
             };
 
             var bFolderCap = new Panel { Dock = DockStyle.Top, Height = S(24), BackColor = Theme.Surface, Padding = new Padding(0, S(4), 0, 0) };
-            bFolderCap.Controls.Add(Caption("Folder descărcări browser (gol = Downloads din Windows)"));
+            bFolderCap.Controls.Add(Caption("Folder descărcări browser (gol = Downloads din " + Platform.OsName + ")"));
             var bFolderRow = new Panel { Dock = DockStyle.Top, Height = S(36), BackColor = Theme.Surface };
             txtBrowserFolder = new InputBox(GFolder, false) { Dock = DockStyle.Fill };
             txtBrowserFolder.Text = settings.BrowserDownloadFolder;
@@ -1164,11 +1164,14 @@ namespace BookDownloader
                         txt += "Lipsește dicționarul pentru: " + string.Join(", ", list.Select(MetadataDetector.SpellLexicon.LanguageName)) + ". ";
                     if (ocrList.Count > 0)
                         txt += "Lipsește recunoașterea OCR (PDF-uri scanate) pentru: " + string.Join(", ", ocrList.Select(MetadataDetector.SpellLexicon.LanguageName)) + ". ";
-                    dictBanner.Controls[0].Text = txt +
+                    dictBanner.Controls[0].Text = txt + (Platform.IsLinux
+                        ? "Detectarea merge și așa, dar citește și repară mult mai bine titlurile scanate dacă sistemul are limba. " +
+                          "Recomandat: „Instalează din sistem” (pachetele distribuției: Tesseract OCR și dicționare; sistemul cere parola de administrator). " +
+                          "Fără parolă: „Alte variante” (dicționare și limbi OCR descărcate în folderul aplicației). Apoi pornește din nou detecția." :
                         "Detectarea merge și așa, dar citește și repară mult mai bine titlurile scanate dacă Windows are limba. " +
                         "Recomandat: „Instalează în Windows” (componente Microsoft gratuite; limba Windows-ului nu se schimbă). " +
                         "Fără drepturi de administrator: Setări → Oră și limbă → Limbă și regiune → Adăugați o limbă, sau „Alte variante” (dicționare și OCR de rezervă). " +
-                        "Apoi pornește din nou detecția.";
+                        "Apoi pornește din nou detecția.");
                     if (!dictBanner.Visible)
                     {
                         dictBanner.Visible = true;
@@ -1368,7 +1371,7 @@ namespace BookDownloader
             };
             var lbl = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Text, Font = Theme.Small, UseMnemonic = false, BackColor = panel.BackColor };
             var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(38), FlowDirection = FlowDirection.LeftToRight, BackColor = panel.BackColor, WrapContents = false };
-            var bWin = new NeonButton("Instalează în Windows", GCheck, ButtonKind.Primary) { Margin = new Padding(0, 0, S(8), 0) };
+            var bWin = new NeonButton(Platform.IsLinux ? "Instalează din sistem" : "Instalează în Windows", GCheck, ButtonKind.Primary) { Margin = new Padding(0, 0, S(8), 0) };
             var bMore = new NeonButton("Alte variante…", null, ButtonKind.Secondary) { Margin = new Padding(0, 0, S(8), 0) };
             var bOff = new NeonButton("Nu mai arăta", null, ButtonKind.Ghost) { Margin = new Padding(0) };
             bWin.Click += async (s, e) =>
@@ -1412,16 +1415,10 @@ namespace BookDownloader
                 SetStatus("Biblioteca este goală — nu există lucrări de exportat.", Tone.Warning);
                 return;
             }
-            using (var sfd = new SaveFileDialog
+            var sfd = new { FileName = FolderPicker.SaveFile(this, "Exportă catalogul bibliotecii în Excel (.xlsx)", "Registru Excel (*.xlsx)|*.xlsx", "xlsx",
+                "Biblioteca_" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".xlsx") };
             {
-                Title = "Exportă catalogul bibliotecii în Excel (.xlsx)",
-                Filter = "Registru Excel (*.xlsx)|*.xlsx",
-                DefaultExt = "xlsx",
-                AddExtension = true,
-                FileName = "Biblioteca_" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".xlsx"
-            })
-            {
-                if (sfd.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(sfd.FileName)) return;
+                if (sfd.FileName == null) return;
                 try
                 {
                     var ordered = entries

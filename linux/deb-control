@@ -1,0 +1,17 @@
+Package: book-downloader
+Version: @VERSION@
+Architecture: all
+Maintainer: realbasescu <realbasescu@users.noreply.github.com>
+Installed-Size: @SIZE@
+Section: utils
+Priority: optional
+Homepage: https://github.com/realbasescu/Book-Universe
+Depends: mono-runtime, libmono-system-windows-forms4.0-cil, libmono-system-net-http4.0-cil, libmono-system-web-extensions4.0-cil, libmono-system-io-compression4.0-cil, libmono-system-xml-linq4.0-cil, libmono-system-drawing4.0-cil, libgdiplus, ca-certificates-mono, fontconfig, xdg-utils
+Recommends: tesseract-ocr, tesseract-ocr-ron, tesseract-ocr-eng, poppler-utils, hunspell-ro, zenity | kdialog, djvulibre-bin, fonts-dejavu-core | fonts-noto-core
+Suggests: calibre, chromium | chromium-browser | google-chrome-stable, clamav
+Description: caută, descarcă și organizează cărți și articole
+ Book Downloader caută cărți în biblioteci online și la librării, articole
+ științifice, le descarcă, le verifică, le convertește (EPUB, PDF, MOBI, DOCX)
+ și le organizează. Cărțile scanate sunt transformate în text cu Tesseract (OCR).
+ .
+ Versiunea pentru Linux a aplicației Book Downloader pentru Windows.

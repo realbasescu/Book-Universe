@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -28,12 +29,8 @@ namespace BookDownloader
             }
             if (path == null)
             {
-                using (var ofd = new OpenFileDialog { Title = "Alege cartea de convertit", Filter = BookFilter, CheckFileExists = true })
-                {
-                    if (Directory.Exists(settings.DownloadFolder)) ofd.InitialDirectory = settings.DownloadFolder;
-                    if (ofd.ShowDialog(this) != DialogResult.OK) return;
-                    path = ofd.FileName;
-                }
+                path = FolderPicker.OpenFile(this, "Alege cartea de convertit", BookFilter, settings.DownloadFolder);
+                if (path == null) return;
             }
             if (!Converter.CanRead(path))
             {
@@ -65,8 +62,11 @@ namespace BookDownloader
                 var bInstall = new NeonButton("Instalează Calibre", GDownload, ButtonKind.Secondary);
                 var bPage = new NeonButton("Pagina oficială", GOpen, ButtonKind.Ghost);
                 var bBrowse = new NeonButton("Am Calibre portabil…", GFolder, ButtonKind.Ghost);
-                var bOcrRo = new NeonButton("Adaugă limba română la OCR", GDownload, ButtonKind.Secondary);
-                closeTips.SetToolTip(bOcrRo, "Componenta Windows pentru recunoașterea textului în limba română (câțiva MB). Windows cere permisiunea de administrator.");
+                string ocrRoText = Platform.IsLinux ? (PdfOcr.Available ? "Adaugă limba română la OCR" : "Instalează OCR-ul (Tesseract)") : "Adaugă limba română la OCR";
+                var bOcrRo = new NeonButton(ocrRoText, GDownload, ButtonKind.Secondary);
+                closeTips.SetToolTip(bOcrRo, Platform.IsLinux
+                    ? "Tesseract OCR și Poppler din depozitele distribuției (sistemul cere parola de administrator), plus limba română pentru Tesseract."
+                    : "Componenta Windows pentru recunoașterea textului în limba română (câțiva MB). Windows cere permisiunea de administrator.");
                 tools.Controls.AddRange(new Control[] { bInstall, bPage, bBrowse, bOcrRo });
 
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Bg, Padding = new Padding(0, S(8), 0, 0) };
@@ -99,11 +99,13 @@ namespace BookDownloader
                     else
                     {
                         engine.Text = calibre ? (calibreInstalling ? "Calibre se instalează acum; conversia pornește când e gata." : "Pentru acest format e nevoie de Calibre (gratuit, open source), care nu e instalat." +
-                                                         (Converter.CanInstallCalibre ? " Se poate instala de aici: se descarcă în câteva secunde, apoi Windows cere confirmarea ta." : ""))
-                                              : "DJVU → PDF are nevoie de DjVuLibre (gratuit), care nu e instalat.";
+                                                         (Converter.CanInstallCalibre ? (Platform.IsLinux ? " Se poate instala de aici: arhiva oficială se descarcă de pe GitHub și se despachetează în folderul aplicației." : " Se poate instala de aici: se descarcă în câteva secunde, apoi Windows cere confirmarea ta.") : ""))
+                                              : "DJVU → PDF are nevoie de DjVuLibre (gratuit), care nu e instalat." +
+                                                (Platform.IsLinux && LinuxPackages.TerminalCommand(LinuxPackages.Packages("djvulibre")) != null ? " Instalează-l cu: " + LinuxPackages.TerminalCommand(LinuxPackages.Packages("djvulibre")) : "");
                         engine.ForeColor = Theme.Warning;
                     }
-                    bool ocrRo = o.Engine == ConvertEngine.WindowsOcr && !PdfOcr.HasRomanian;
+                    bool ocrRo = (o.Engine == ConvertEngine.WindowsOcr && !PdfOcr.HasRomanian) ||
+                                 (Platform.IsLinux && !PdfOcr.Available && Converter.IsScannedPdf(path) && LinuxPackages.CanInstall);
                     tools.Visible = !o.Available || ocrRo;
                     bInstall.Visible = calibre && !o.Available && !calibreInstalling && Converter.CanInstallCalibre;
                     bBrowse.Visible = calibre && !o.Available;
@@ -121,12 +123,11 @@ namespace BookDownloader
                 };
                 bBrowse.Click += (s, e) =>
                 {
-                    using (var ofd = new OpenFileDialog { Title = "Alege ebook-convert.exe (din folderul Calibre)", Filter = "ebook-convert.exe|ebook-convert.exe", CheckFileExists = true })
-                    {
-                        if (ofd.ShowDialog(f) != DialogResult.OK) return;
-                        settings.CalibrePath = Converter.CalibreOverride = ofd.FileName;
-                        settings.Save();
-                    }
+                    string exe = Converter.CalibreExe;
+                    string picked = FolderPicker.OpenFile(f, "Alege " + exe + " (din folderul Calibre)", exe + "|" + exe, null);
+                    if (picked == null) return;
+                    settings.CalibrePath = Converter.CalibreOverride = picked;
+                    settings.Save();
                     fill();
                     refresh();
                 };
@@ -154,7 +155,7 @@ namespace BookDownloader
                     {
                         if (f.IsDisposed) return;
                         bOcrRo.Enabled = true;
-                        bOcrRo.Text = "Adaugă limba română la OCR";
+                        bOcrRo.Text = Platform.IsLinux && !PdfOcr.Available ? "Instalează OCR-ul (Tesseract)" : "Adaugă limba română la OCR";
                         bOcrRo.Fit();
                         if (t.Result != null) MessageBox.Show(f, t.Result, "OCR în limba română", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         fill();
@@ -189,6 +190,16 @@ namespace BookDownloader
         /// </summary>
         static string AddRomanianOcr()
         {
+            if (Platform.IsLinux)
+            {
+                try
+                {
+                    string err = LanguagePacks.InstallLinuxOcr(new[] { "ro" }, null, CancellationToken.None).GetAwaiter().GetResult();
+                    if (err != null) return err;
+                    return PdfOcr.HasRomanian ? null : "Tesseract s-a instalat, dar nu are limba română.";
+                }
+                catch (Exception ex) { return ex.Message; }
+            }
             try
             {
                 var psi = new System.Diagnostics.ProcessStartInfo(

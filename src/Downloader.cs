@@ -539,17 +539,17 @@ namespace BookDownloader
                     return false;
                 }
                 name = Path.GetFileNameWithoutExtension(name) + "." + ext;
-                SetStatus(item, "Scanez fișierul cu Microsoft Defender…");
+                SetStatus(item, "Scanez fișierul cu " + FileSafety.ScannerName + "…");
                 var clean = await FileSafety.ScanAsync(part, ct).ConfigureAwait(false);
                 if (clean == false)
                 {
-                    item.Log("Microsoft Defender a găsit o amenințare în fișierul de la " + host + ". Fișierul a fost șters.");
+                    item.Log(FileSafety.ScannerName + " a găsit o amenințare în fișierul de la " + host + ". Fișierul a fost șters.");
                     errors.Add(host + ": amenințare detectată de antivirus (fișier șters)");
                     ProviderStats.RecordFailure(host, "fișier periculos");
                     TryDelete(part);
                     return false;
                 }
-                item.Log(clean == true ? "Scanat cu Microsoft Defender: nicio amenințare." : "Scanarea cu Microsoft Defender nu a fost posibilă (antivirusul tău îl verifică la deschidere).");
+                item.Log(clean == true ? "Scanat cu " + FileSafety.ScannerName + ": nicio amenințare." : Platform.IsLinux && !FileSafety.ScannerInstalled ? "ClamAV nu e instalat: fișierul nu a fost scanat (tipul lui a fost verificat: e o carte)." : "Scanarea cu " + FileSafety.ScannerName + " nu a fost posibilă (antivirusul tău îl verifică la deschidere).");
             }
             string target = FileNames.Unique(item.Folder, name);
             File.Move(part, target);
