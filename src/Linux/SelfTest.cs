@@ -40,8 +40,8 @@ namespace BookDownloader
             {
                 // tastarea diacriticelor: X11 (aranjamentul tastaturii) → Mono → TextBox
                 Theme.Init();
-                LinuxKeyboard.Install();
                 var f = new Form { Text = "Book Downloader – test tastare", Size = new Size(700, 200), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40) };
+                LinuxKeyboard.Install();
                 var tb = new TextBox { Dock = DockStyle.Top, Font = new Font(FontFamily.GenericSansSerif, 14f) };
                 f.Controls.Add(tb);
                 string result = null;

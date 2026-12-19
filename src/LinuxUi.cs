@@ -339,7 +339,6 @@ namespace BookDownloader
 
         IntPtr display;
         object xlock;
-        int[] keyc2scan, keyc2vkey;
         MethodInfo wndProc;
         static LinuxKeyboard installed;
 
@@ -369,22 +368,13 @@ namespace BookDownloader
                 var flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
                 var disp = x11.GetField("DisplayHandle", flags);
                 var lk = x11.GetField("XlibLock", flags);
-                object inst = null;
-                var gi = x11.GetMethod("GetInstance", flags);
-                if (gi != null) inst = gi.Invoke(null, null);
-                if (inst == null) { var f = x11.GetField("Instance", flags); if (f != null) inst = f.GetValue(null); }
-                if (inst == null || disp == null) return false;
+                if (disp == null) return false;
                 display = (IntPtr)disp.GetValue(null);
                 xlock = lk != null ? lk.GetValue(null) : new object();
-                var kbField = x11.GetField("Keyboard", BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
-                var kb = kbField == null ? null : kbField.GetValue(kbField.IsStatic ? null : inst);
-                Log("display=" + display + " keyboard=" + (kb == null ? "—" : kb.GetType().Name));
-                if (kb == null || display == IntPtr.Zero) return false;
-                var kt = kb.GetType();
-                keyc2scan = kt.GetField("keyc2scan", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).GetValue(kb) as int[];
-                keyc2vkey = kt.GetField("keyc2vkey", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).GetValue(kb) as int[];
+                Log("display=" + display);
+                if (display == IntPtr.Zero) return false;
                 wndProc = typeof(Control).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
-                return keyc2scan != null && keyc2vkey != null && wndProc != null;
+                return wndProc != null;
             }
             catch (Exception ex) { Log("init: " + ex.Message); return false; }
         }
@@ -397,13 +387,8 @@ namespace BookDownloader
                 var mk = Control.ModifierKeys;
                 int vkey = (int)(long)m.WParam;
                 int scan = (int)(((long)m.LParam >> 16) & 0xFF);
-                int keycode = -1;
-                for (int k = 8; k < keyc2scan.Length && k < 256; k++)
-                {
-                    if ((keyc2scan[k] & 0xFF) != scan || scan == 0) continue;
-                    if (keycode < 0) keycode = k;
-                    if (k < keyc2vkey.Length && keyc2vkey[k] == vkey) { keycode = k; break; }
-                }
+                // Mono pune în lParam chiar codul tastei X11 (keycode-ul evdev, 8–255)
+                int keycode = scan >= 8 ? scan : -1;
                 if (keycode < 0) { Log("vkey=" + vkey + " scan=" + scan + ": tastă necunoscută"); return false; }
 
                 XkbStateRec st;
