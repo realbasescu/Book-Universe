@@ -29,7 +29,7 @@ jobs:
             mono-complete python3-fonttools dpkg-dev \
             xvfb xauth openbox imagemagick xdotool x11-utils x11-xkb-utils \
             tesseract-ocr tesseract-ocr-ron tesseract-ocr-eng poppler-utils hunspell-ro \
-            djvulibre-bin calibre zenity fonts-dejavu-core fonts-noto-core locales
+            djvulibre-bin calibre zenity fonts-dejavu-core fonts-noto-core locales python3-xlib
           sudo locale-gen en_US.UTF-8 ro_RO.UTF-8
 
       - name: Construire (.deb și .tar.gz)
@@ -57,26 +57,35 @@ jobs:
           cp out/selftest/*.pdf out/tour/ 2>/dev/null || true
           xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --tour "$PWD/out/tour"'
 
-      - name: Tastarea diacriticelor (aranjamentele ro și us, modurile XIM)
+      - name: Temele Mono (clearlooks, nice) pentru comparație
+        if: always()
+        run: |
+          for t in clearlooks nice; do
+            mkdir -p out/tour-$t
+            cp out/selftest/*.pdf out/tour-$t/ 2>/dev/null || true
+            MONO_THEME=$t xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --tour "$PWD/out/tour-'$t'"' || true
+          done
+
+      - name: Tastarea diacriticelor (taste fizice pe aranjamentul românesc)
         if: always()
         run: |
           mkdir -p out
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
             openbox >/dev/null 2>&1 & sleep 1
-            for L in ro_RO.UTF-8 en_US.UTF-8 C.UTF-8; do
-              for x in disabled over-the-spot on-the-spot; do
-                for im in none ibus; do
-                  echo "== LANG=$L XIM=$x XMODIFIERS=@im=$im"
-                  LANG=$L LC_ALL=$L XMODIFIERS=@im=$im MONO_WINFORMS_XIM_STYLE=$x book-downloader --typing || true
+            setxkbmap ro -variant std
+            export BOOKDOWNLOADER_TYPE_CMD="python3 $PWD/.github/ci/romanian-keys.py"
+            for L in ro_RO.UTF-8 en_US.UTF-8; do
+              for x in disabled over-the-spot; do
+                for nofix in 1 0; do
+                  echo "== LANG=$L XIM=$x fără_filtru=$nofix"
+                  BOOKDOWNLOADER_NO_KEYFIX=$nofix LANG=$L LC_ALL=$L XMODIFIERS=@im=none MONO_WINFORMS_XIM_STYLE=$x book-downloader --typing || true
                 done
               done
             done
-            echo "== implicit (lansatorul), LANG=ro_RO.UTF-8"
-            LANG=ro_RO.UTF-8 LC_ALL=ro_RO.UTF-8 book-downloader --typing || true
-            setxkbmap ro -variant std
-            echo "== aranjament ro, implicit"
-            LANG=ro_RO.UTF-8 LC_ALL=ro_RO.UTF-8 book-downloader --typing || true
+            echo "== implicit (lansatorul), ro_RO.UTF-8"
+            LANG=ro_RO.UTF-8 LC_ALL=ro_RO.UTF-8 book-downloader --typing
           ' 2>&1 | grep -v "^Gtk not found" | tee out/tastare.txt
+          tail -n 1 out/tastare.txt | grep -q "· OK"
 
       - name: Instalarea Calibre din arhiva oficială (ca din aplicație)
         if: always()

@@ -40,6 +40,7 @@ namespace BookDownloader
             {
                 // tastarea diacriticelor: X11 (aranjamentul tastaturii) → Mono → TextBox
                 Theme.Init();
+                LinuxKeyboard.Install();
                 var f = new Form { Text = "Book Downloader – test tastare", Size = new Size(700, 200), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40) };
                 var tb = new TextBox { Dock = DockStyle.Top, Font = new Font(FontFamily.GenericSansSerif, 14f) };
                 f.Controls.Add(tb);
@@ -121,6 +122,9 @@ namespace BookDownloader
             rep.Check("Fonturi", () =>
             {
                 rep.Line("    UI: " + Theme.UI.Name + " · titluri: " + Theme.H1.Name + " · mono: " + Theme.Mono.Name + " · iconițe: " + Theme.Icons.Name);
+                LinuxMonoColors.Apply();
+                rep.Line("    culori Mono: Control=" + SystemColors.Control.ToArgb().ToString("X8") + " ScrollBar=" + SystemColors.ScrollBar.ToArgb().ToString("X8") +
+                    " (tema: " + Theme.Surface2.ToArgb().ToString("X8") + ", " + Theme.Bg.ToArgb().ToString("X8") + ")");
                 return Theme.Icons.Name == "Book Downloader Icons" ? null : Fail("fontul de iconițe nu e instalat (" + Theme.Icons.Name + ")");
             });
 
@@ -157,6 +161,12 @@ namespace BookDownloader
                 return lt.Contains("călinescu") && lt.Contains("bucurești") && lt.Contains("sfinții") && lt.Contains("seară") ? null : Fail("lipsesc diacriticele / cuvintele așteptate");
             });
 
+            if (SpellLexicon.SystemDictionary("ro") == null && !LanguagePacks.DictInstalled("ro"))
+                rep.Check("Dicționar ro descărcat (distribuția nu are hunspell-ro; ca „Instalează din sistem”)", () =>
+                {
+                    LanguagePacks.DownloadDictionary("ro", null, CancellationToken.None).Wait();
+                    return LanguagePacks.DictInstalled("ro") ? null : Fail("nu s-a descărcat");
+                });
             rep.Check("Detectarea datelor cărții (OCR + analiză)", () =>
             {
                 using (var w = new WinRtPdfOcrWorker())
@@ -168,11 +178,11 @@ namespace BookDownloader
                 }
             });
 
-            rep.Check("Dicționar Hunspell din sistem (ro)", () =>
+            rep.Check("Dicționar Hunspell ro (din sistem sau descărcat)", () =>
             {
                 string aff = SpellLexicon.SystemDictionary("ro");
-                rep.Line("    " + (aff ?? "—"));
-                if (aff == null) return Fail("hunspell-ro nu e găsit");
+                rep.Line("    " + (aff ?? "descărcat: " + LanguagePacks.DictInstalled("ro")));
+                if (aff == null && !LanguagePacks.DictInstalled("ro")) return Fail("lipsește dicționarul ro");
                 return SpellLexicon.IsCorrect("ro", "carte") == true && SpellLexicon.IsCorrect("ro", "cartee") == false ? null : Fail("verificarea cuvintelor nu merge");
             });
 
@@ -352,12 +362,16 @@ namespace BookDownloader
             box.Text = "";
             await Task.Delay(500);
             string o = null;
-            int code = await Task.Run(() => Platform.Run("xdotool", "type --delay 120 " + Platform.Quote(want), out o, 40000));
+            // BOOKDOWNLOADER_TYPE_CMD: comanda care apasă tastele (ex. tastele fizice cu XTest, pe aranjamentul românesc)
+            string cmd = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_TYPE_CMD");
+            int code = await Task.Run(() => string.IsNullOrEmpty(cmd)
+                ? Platform.Run("xdotool", "type --delay 120 " + Platform.Quote(want), out o, 40000)
+                : Platform.Run("sh", "-c " + Platform.Quote(cmd), out o, 40000));
             await Task.Delay(1000);
             Application.DoEvents();
             string got = box.Text;
-            if (got == want) return "OK (" + got + ")";
-            return "DIFERIT — primit „" + got + "” [" + string.Join(" ", got.Select(c => ((int)c).ToString("X4"))) + "] xdotool " + code + " " + (o ?? "").Trim();
+            if (got == want) return "OK (" + got + ", filtru: " + LinuxKeyboard.Inserted + ")";
+            return "DIFERIT (filtru: " + LinuxKeyboard.Inserted + ") — primit „" + got + "” [" + string.Join(" ", got.Select(c => ((int)c).ToString("X4"))) + "] xdotool " + code + " " + (o ?? "").Trim();
         }
 
         static string CheckZip(string file, string entry, string mustContain)
@@ -474,6 +488,7 @@ namespace BookDownloader
             Func<string, object> field = n => { var f = t.GetField(n, BindingFlags.NonPublic | BindingFlags.Instance); return f == null ? null : f.GetValue(main); };
             var showPage = t.GetMethod("ShowPage", BindingFlags.NonPublic | BindingFlags.Instance);
             LinuxWindow.SetClass(main);
+            LinuxKeyboard.Install();
             int shot = 0;
             Func<string, Task> capture = async name =>
             {

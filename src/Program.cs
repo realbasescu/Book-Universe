@@ -48,6 +48,7 @@ namespace BookDownloader
                 ProviderStats.Load();
                 var main = new MainForm(settings);
                 LinuxWindow.SetClass(main);
+                LinuxKeyboard.Install();
                 Application.Run(main);
                 ProviderStats.Save(true);
             }

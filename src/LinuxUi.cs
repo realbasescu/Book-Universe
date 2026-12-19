@@ -190,7 +190,7 @@ namespace BookDownloader
         public static void SetClass(Form f)
         {
             if (!Platform.IsLinux || f == null) return;
-            if (f.IsHandleCreated) Apply(f); else f.HandleCreated += (s, e) => Apply(f);
+            if (f.IsHandleCreated) Apply(f); else f.HandleCreated += (s, e) => { LinuxMonoColors.Apply(); Apply(f); };
         }
 
         static void Apply(Form f)
@@ -230,10 +230,28 @@ namespace BookDownloader
     /// </summary>
     public static class LinuxMonoColors
     {
+        static FieldInfo vScroll;
+
+        /// <summary>În Mono, ClientSize-ul unei liste include și bara de derulare verticală (pe Windows nu): lățimea ei, dacă se vede.</summary>
+        public static int VerticalScrollWidth(ListView lv)
+        {
+            try
+            {
+                if (vScroll == null) vScroll = typeof(ListView).GetField("v_scroll", BindingFlags.NonPublic | BindingFlags.Instance);
+                var sb = vScroll == null ? null : vScroll.GetValue(lv) as Control;
+                return sb != null && sb.Visible ? sb.Width : 0;
+            }
+            catch { return 0; }
+        }
+
         public static void Apply()
         {
             try
             {
+                // motorul de teme al lui Mono își pune culorile la prima folosire: îl pornim înainte, ca să nu le suprascrie pe ale noastre
+                var te = typeof(Form).Assembly.GetType("System.Windows.Forms.ThemeEngine");
+                var cur = te == null ? null : te.GetProperty("Current", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (cur != null) cur.GetValue(null, null);
                 var kc = typeof(Color).Assembly.GetType("System.Drawing.KnownColors");
                 var upd = kc == null ? null : kc.GetMethod("Update", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 if (upd == null) return;
@@ -259,6 +277,133 @@ namespace BookDownloader
                 set(KnownColor.MenuText, Theme.Text);
             }
             catch { }
+        }
+    }
+
+    /// <summary>
+    /// Tastarea diacriticelor în Mono: fără XIM, Mono transformă tastele doar în caractere Latin-1/ASCII, așa că ă, ș, ț
+    /// (și altele din afara Latin-1) nu ajung în câmpuri; cu XIM, unele versiuni Mono cad. Pentru tastele care dau un
+    /// caracter non-ASCII, citim caracterul din aranjamentul tastaturii X11 (XKB) și îl trimitem noi câmpului.
+    /// </summary>
+    public sealed class LinuxKeyboard : IMessageFilter
+    {
+        const int WM_KEYDOWN = 0x100, WM_CHAR = 0x102;
+        const string Latin2 = "\u0104\u02D8\u0141\u00A4\u013D\u015A\u00A7\u00A8\u0160\u015E\u0164\u0179\u00AD\u017D\u017B\u00B0\u0105\u02DB\u0142\u00B4\u013E\u015B\u02C7\u00B8\u0161\u015F\u0165\u017A\u02DD\u017E\u017C\u0154\u00C1\u00C2\u0102\u00C4\u0139\u0106\u00C7\u010C\u00C9\u0118\u00CB\u011A\u00CD\u00CE\u010E\u0110\u0143\u0147\u00D3\u00D4\u0150\u00D6\u00D7\u0158\u016E\u00DA\u0170\u00DC\u00DD\u0162\u00DF\u0155\u00E1\u00E2\u0103\u00E4\u013A\u0107\u00E7\u010D\u00E9\u0119\u00EB\u011B\u00ED\u00EE\u010F\u0111\u0144\u0148\u00F3\u00F4\u0151\u00F6\u00F7\u0159\u016F\u00FA\u0171\u00FC\u00FD\u0163\u02D9";
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct XkbStateRec
+        {
+            public byte group, locked_group;
+            public short base_group, latched_group;
+            public byte mods, base_mods, latched_mods, locked_mods, compat_state, grab_mods, compat_grab_mods, lookup_mods, compat_lookup_mods;
+            public ushort ptr_buttons;
+        }
+
+        [DllImport("libX11.so.6")] static extern int XkbGetState(IntPtr display, uint deviceSpec, out XkbStateRec state);
+        [DllImport("libX11.so.6")] static extern IntPtr XkbKeycodeToKeysym(IntPtr display, uint keycode, int group, int level);
+
+        IntPtr display;
+        object xlock;
+        int[] keyc2scan, keyc2vkey;
+        MethodInfo wndProc;
+        static LinuxKeyboard installed;
+
+        /// <summary>Câte caractere a introdus filtrul (pentru teste).</summary>
+        public static int Inserted;
+
+        public static void Install()
+        {
+            if (!Platform.IsLinux || installed != null || Environment.GetEnvironmentVariable("BOOKDOWNLOADER_NO_KEYFIX") == "1") return;
+            var k = new LinuxKeyboard();
+            if (!k.Init()) return;
+            installed = k;
+            Application.AddMessageFilter(k);
+        }
+
+        bool Init()
+        {
+            try
+            {
+                var asm = typeof(Form).Assembly;
+                var x11 = asm.GetType("System.Windows.Forms.XplatUIX11");
+                if (x11 == null) return false;
+                var flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+                var disp = x11.GetField("DisplayHandle", flags);
+                var lk = x11.GetField("XlibLock", flags);
+                object inst = null;
+                var gi = x11.GetMethod("GetInstance", flags);
+                if (gi != null) inst = gi.Invoke(null, null);
+                if (inst == null) { var f = x11.GetField("Instance", flags); if (f != null) inst = f.GetValue(null); }
+                if (inst == null || disp == null) return false;
+                display = (IntPtr)disp.GetValue(null);
+                xlock = lk != null ? lk.GetValue(null) : new object();
+                var kbField = x11.GetField("Keyboard", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                var kb = kbField == null ? null : kbField.GetValue(inst);
+                if (kb == null || display == IntPtr.Zero) return false;
+                var kt = kb.GetType();
+                keyc2scan = kt.GetField("keyc2scan", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).GetValue(kb) as int[];
+                keyc2vkey = kt.GetField("keyc2vkey", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).GetValue(kb) as int[];
+                wndProc = typeof(Control).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
+                return keyc2scan != null && keyc2vkey != null && wndProc != null;
+            }
+            catch { return false; }
+        }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WM_KEYDOWN) return false;
+            try
+            {
+                var mk = Control.ModifierKeys;
+                int vkey = (int)(long)m.WParam;
+                int scan = (int)(((long)m.LParam >> 16) & 0xFF);
+                int keycode = -1;
+                for (int k = 8; k < keyc2scan.Length && k < 256; k++)
+                {
+                    if ((keyc2scan[k] & 0xFF) != scan || scan == 0) continue;
+                    if (keycode < 0) keycode = k;
+                    if (k < keyc2vkey.Length && keyc2vkey[k] == vkey) { keycode = k; break; }
+                }
+                if (keycode < 0) return false;
+
+                XkbStateRec st;
+                long sym;
+                lock (xlock)
+                {
+                    if (XkbGetState(display, 0x100, out st) != 0) return false;
+                    bool level3 = (st.mods & 0x80) != 0;   // AltGr (ISO_Level3_Shift → Mod5)
+                    bool shift = (mk & Keys.Shift) != 0;
+                    if ((mk & (Keys.Control | Keys.Alt)) != 0 && !level3) return false;   // scurtături (Ctrl+…, Alt+…)
+                    int level = (shift ? 1 : 0) + (level3 ? 2 : 0);
+                    sym = (long)XkbKeycodeToKeysym(display, (uint)keycode, st.group, level);
+                    if (sym == 0 && level > 0) sym = (long)XkbKeycodeToKeysym(display, (uint)keycode, st.group, level & 2);
+                }
+                char ch = KeysymToChar(sym);
+                if (ch < 0x80) return false;   // ASCII: Mono se descurcă singur
+                bool caps = (st.locked_mods & 0x02) != 0;
+                if (caps && char.IsLetter(ch)) ch = (mk & Keys.Shift) != 0 ? char.ToLowerInvariant(ch) : char.ToUpperInvariant(ch);
+
+                var c = Control.FromHandle(m.HWnd) ?? Control.FromChildHandle(m.HWnd);
+                if (c == null) return false;
+                var msg = Message.Create(m.HWnd, WM_CHAR, (IntPtr)ch, m.LParam);
+                wndProc.Invoke(c, new object[] { msg });
+                Inserted++;
+                return true;   // Mono nu mai traduce tasta (nu ar ieși caracterul bun, iar așa nu apare de două ori)
+            }
+            catch { return false; }
+        }
+
+        static char KeysymToChar(long sym)
+        {
+            if (sym <= 0) return '\0';
+            if ((sym & 0xFF000000L) == 0x01000000L) { long u = sym & 0xFFFFFF; return u < 0x10000 ? (char)u : '\0'; }
+            if ((sym >= 0x20 && sym <= 0x7E) || (sym >= 0xA0 && sym <= 0xFF)) return (char)sym;
+            if (sym >= 0x1A1 && sym <= 0x1FF) return Latin2[(int)sym - 0x1A1];
+            if (sym == 0x13BC) return '\u0152';
+            if (sym == 0x13BD) return '\u0153';
+            if (sym == 0x13BE) return '\u0178';
+            if (sym == 0x20AC) return '\u20AC';
+            return '\0';
         }
     }
 }

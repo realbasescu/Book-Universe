@@ -1262,7 +1262,7 @@ namespace BookDownloader
                 try { MeasureContentMetrics(); }
                 catch (Exception) { metricsDirty = true; return; }   // lista se reconstruiește chiar acum: reîncercăm la următoarea redimensionare
             }
-            int W = Math.Max(0, ClientSize.Width - 2);
+            int W = Math.Max(0, ClientSize.Width - 2 - (Platform.IsLinux ? LinuxMonoColors.VerticalScrollWidth(this) : 0));
             int[] widths = ComputeColumnWidths(W);
             ApplyColumnWidths(widths);
         }
