@@ -144,8 +144,8 @@ namespace BookDownloader
             });
             rep.Check("PdfOcr.Available + HasRomanian", () => PdfOcr.Available && PdfOcr.HasRomanian ? null : Fail("Available=" + PdfOcr.Available + " ro=" + PdfOcr.HasRomanian));
 
-            rep.Check("Conversie OCR: PDF scanat → DOCX", () => { string o; return Convert(pdf, "docx", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, "word/document.xml", "otiliei"); });
-            rep.Check("Conversie OCR: PDF scanat → EPUB", () => { string o; return Convert(pdf, "epub", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, null, "otiliei"); });
+            rep.Check("Conversie OCR: PDF scanat → DOCX", () => { string o; return Convert(pdf, "docx", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, "word/document.xml", "apostoli"); });
+            rep.Check("Conversie OCR: PDF scanat → EPUB", () => { string o; return Convert(pdf, "epub", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, null, "apostoli"); });
             rep.Check("Conversie OCR: PDF scanat → TXT (diacritice)", () =>
             {
                 string o;
@@ -322,7 +322,7 @@ namespace BookDownloader
                         string shot = Path.Combine(dir, "harta-chromium.png");
                         string o = "";
                         int code = await Task.Run(() => Platform.Run(PageRenderer.Browser, "--headless=new --disable-gpu --no-first-run --hide-scrollbars --window-size=1280,860 " +
-                            "--user-data-dir=" + Platform.Quote(Path.Combine(dir, "chromium-harta")) + " --virtual-time-budget=15000 --screenshot=" + Platform.Quote(shot) + " " + Platform.Quote(map.Url), out o, 90000));
+                            "--user-data-dir=" + Platform.Quote(Path.Combine(dir, "chromium-harta")) + " --timeout=30000 --screenshot=" + Platform.Quote(shot) + " " + Platform.Quote(map.Url), out o, 90000));
                         rep.Check("Harta desenată în browser (captură)", () => File.Exists(shot) ? null : Fail("cod " + code + ": " + o.Trim().Split('\n').LastOrDefault()), false);
                     }
                 }
@@ -543,13 +543,16 @@ namespace BookDownloader
                     if (pdf != null) dialog("converteste", () => t.GetMethod("ShowConvertDialog", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(main, new object[] { pdf }));
                     await Task.Delay(2500);
                     // alte teme
-                    foreach (var key in new[] { "academic", "neon", "terminal" })
+                    // ca butonul „Temă” din aplicație (recolorează și controalele existente)
+                    var applyTheme = t.GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance);
+                    string firstTheme = Theme.Current.Key;
+                    foreach (var key in new[] { "scihub", "neon", "terminal" })
                     {
-                        Theme.Apply(key, true);
+                        applyTheme.Invoke(main, new object[] { key });
                         showPage.Invoke(main, new[] { field("pageBooks"), field("navBooks") });
                         await capture("tema-" + key);
                     }
-                    Theme.Apply(settings.Theme, true);
+                    applyTheme.Invoke(main, new object[] { firstTheme });
                     var map = field("mapView") as MapView;
                     say("harta: " + (map != null ? (map.Url ?? "nepornită") + (map.Error != null ? " eroare " + map.Error : "") : "—"));
                 }
