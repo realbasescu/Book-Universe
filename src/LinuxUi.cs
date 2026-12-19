@@ -252,32 +252,35 @@ namespace BookDownloader
         {
             var asm = typeof(Color).Assembly;
             SystemColors.Control.ToArgb();   // tabelele se creează la prima folosire
+            Action<KnownColor, Color> all = null;
+            var used = new List<string>();
+            var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
             foreach (var tn in new[] { "System.Drawing.KnownColors", "System.Drawing.KnownColorTable" })
             {
                 var t = asm.GetType(tn);
                 if (t == null) continue;
-                var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
                 // Mono vechi: KnownColors.Update(int knownColor, int argb), pe care îl folosește și tema din Windows Forms
                 foreach (var m in t.GetMethods(flags))
                 {
                     var ps = m.GetParameters();
                     if (!m.Name.StartsWith("Update", StringComparison.Ordinal) || ps.Length != 2 || ps[0].ParameterType != typeof(int) || ps[1].ParameterType != typeof(int)) continue;
                     var mm = m;
-                    Method = tn + "." + m.Name;
-                    return (k, c) => mm.Invoke(null, new object[] { (int)k, c.ToArgb() });
+                    used.Add(tn + "." + m.Name);
+                    all += (k, c) => mm.Invoke(null, new object[] { (int)k, c.ToArgb() });
                 }
-                // altfel: tabelul static cu valorile ARGB ale culorilor cunoscute
+                // Mono 6 (codul din corefx): SystemColors citesc tabelul static cu valorile ARGB
                 foreach (var f in t.GetFields(flags))
                 {
                     string fn = f.Name.ToLowerInvariant();
                     if (!(fn.Contains("argb") || fn.Contains("color")) || fn.Contains("kind") || fn.Contains("name")) continue;
                     var arr = f.GetValue(null) as Array;
                     if (arr == null || arr.Length <= (int)KnownColor.WindowText) continue;
-                    if (f.FieldType == typeof(uint[])) { var a = (uint[])arr; Method = tn + "." + f.Name; return (k, c) => a[(int)k] = (uint)c.ToArgb(); }
-                    if (f.FieldType == typeof(int[])) { var a = (int[])arr; Method = tn + "." + f.Name; return (k, c) => a[(int)k] = c.ToArgb(); }
+                    if (f.FieldType == typeof(uint[])) { var a = (uint[])arr; used.Add(tn + "." + f.Name); all += (k, c) => a[(int)k] = (uint)c.ToArgb(); }
+                    else if (f.FieldType == typeof(int[])) { var a = (int[])arr; used.Add(tn + "." + f.Name); all += (k, c) => a[(int)k] = c.ToArgb(); }
                 }
             }
-            return null;
+            Method = used.Count == 0 ? "—" : string.Join(" + ", used);
+            return all;
         }
 
         public static void Apply()
