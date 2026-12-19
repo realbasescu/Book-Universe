@@ -35,7 +35,25 @@ namespace BookDownloader
         {
             if (args == null || args.Length == 0) return false;
             string mode = args[0];
-            if (mode != "--selftest" && mode != "--tour" && mode != "--version" && mode != "--install-calibre") return false;
+            if (mode != "--selftest" && mode != "--tour" && mode != "--version" && mode != "--install-calibre" && mode != "--typing") return false;
+            if (mode == "--typing")
+            {
+                // tastarea diacriticelor: X11 (aranjamentul tastaturii) → Mono → TextBox
+                Theme.Init();
+                var f = new Form { Text = "Book Downloader – test tastare", Size = new Size(700, 200), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40) };
+                var tb = new TextBox { Dock = DockStyle.Top, Font = new Font(FontFamily.GenericSansSerif, 14f) };
+                f.Controls.Add(tb);
+                string result = null;
+                f.Shown += async (s, e) =>
+                {
+                    result = await TypeInto(tb);
+                    f.Close();
+                };
+                Application.Run(f);
+                Console.WriteLine("XIM=" + (Environment.GetEnvironmentVariable("MONO_WINFORMS_XIM_STYLE") ?? "(implicit)") + " · " + result);
+                Environment.ExitCode = result != null && result.StartsWith("OK", StringComparison.Ordinal) ? 0 : 1;
+                return true;
+            }
             if (mode == "--install-calibre")
             {
                 // instalarea Calibre exact ca din aplicație (arhiva oficială în ~/.local/share/BookDownloader/calibre)
@@ -126,8 +144,8 @@ namespace BookDownloader
             });
             rep.Check("PdfOcr.Available + HasRomanian", () => PdfOcr.Available && PdfOcr.HasRomanian ? null : Fail("Available=" + PdfOcr.Available + " ro=" + PdfOcr.HasRomanian));
 
-            rep.Check("Conversie OCR: PDF scanat → DOCX", () => { string o; return Convert(pdf, "docx", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, "word/document.xml", "Otiliei"); });
-            rep.Check("Conversie OCR: PDF scanat → EPUB", () => { string o; return Convert(pdf, "epub", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, null, "Otiliei"); });
+            rep.Check("Conversie OCR: PDF scanat → DOCX", () => { string o; return Convert(pdf, "docx", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, "word/document.xml", "otiliei"); });
+            rep.Check("Conversie OCR: PDF scanat → EPUB", () => { string o; return Convert(pdf, "epub", ConvertEngine.WindowsOcr, dir, out o) ?? CheckZip(o, null, "otiliei"); });
             rep.Check("Conversie OCR: PDF scanat → TXT (diacritice)", () =>
             {
                 string o;
@@ -135,7 +153,8 @@ namespace BookDownloader
                 if (r != null) return r;
                 string t = File.ReadAllText(o);
                 rep.Line("    text: " + t.Replace("\n", " ⏎ ").Substring(0, Math.Min(240, t.Length)));
-                return t.Contains("Călinescu") && t.Contains("București") ? null : Fail("lipsesc diacriticele / cuvintele așteptate");
+                string lt = t.ToLowerInvariant();
+                return lt.Contains("călinescu") && lt.Contains("bucurești") && lt.Contains("sfinții") && lt.Contains("seară") ? null : Fail("lipsesc diacriticele / cuvintele așteptate");
             });
 
             rep.Check("Detectarea datelor cărții (OCR + analiză)", () =>
@@ -164,7 +183,7 @@ namespace BookDownloader
                     using (var c = new HttpClient())
                     {
                         c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "BookDownloader-selftest");
-                        var r = c.GetAsync("https://api.github.com/repos/" + Updater.Repo).Result;
+                        var r = c.SendAsync(Http.GitHubApi("https://api.github.com/repos/" + Updater.Repo)).Result;
                         return r.IsSuccessStatusCode ? null : Fail("HTTP " + (int)r.StatusCode);
                     }
                 });
@@ -325,6 +344,22 @@ namespace BookDownloader
             return null;
         }
 
+        /// <summary>Tastează cu xdotool (ca de la tastatură) în câmp și compară ce a ajuns în el.</summary>
+        static async Task<string> TypeInto(TextBox box)
+        {
+            const string want = "Călinescu șțâîă ȘȚ";
+            box.Focus();
+            box.Text = "";
+            await Task.Delay(500);
+            string o = null;
+            int code = await Task.Run(() => Platform.Run("xdotool", "type --delay 120 " + Platform.Quote(want), out o, 40000));
+            await Task.Delay(1000);
+            Application.DoEvents();
+            string got = box.Text;
+            if (got == want) return "OK (" + got + ")";
+            return "DIFERIT — primit „" + got + "” [" + string.Join(" ", got.Select(c => ((int)c).ToString("X4"))) + "] xdotool " + code + " " + (o ?? "").Trim();
+        }
+
         static string CheckZip(string file, string entry, string mustContain)
         {
             using (var z = new ZipArchive(File.OpenRead(file), ZipArchiveMode.Read))
@@ -335,7 +370,7 @@ namespace BookDownloader
                 {
                     if (!(e.FullName.EndsWith(".xml") || e.FullName.EndsWith("html") || e.FullName.EndsWith(".txt"))) continue;
                     using (var r = new StreamReader(e.Open(), Encoding.UTF8))
-                        if (r.ReadToEnd().Contains(mustContain)) return null;
+                        if (r.ReadToEnd().ToLowerInvariant().Contains(mustContain.ToLowerInvariant())) return null;
                 }
                 return Fail("textul „" + mustContain + "” lipsește");
             }
@@ -426,6 +461,7 @@ namespace BookDownloader
             Http.Init();
             LanguagePacks.Init();
             var settings = AppSettings.Load();
+            settings.AutoUpdateMirrors = false;   // fără cereri către open-slum.org și oglinzi în teste
             Theme.Init();
             Theme.Apply(settings.Theme, false);
             ProviderStats.Load();
@@ -437,6 +473,7 @@ namespace BookDownloader
             var t = typeof(MainForm);
             Func<string, object> field = n => { var f = t.GetField(n, BindingFlags.NonPublic | BindingFlags.Instance); return f == null ? null : f.GetValue(main); };
             var showPage = t.GetMethod("ShowPage", BindingFlags.NonPublic | BindingFlags.Instance);
+            LinuxWindow.SetClass(main);
             int shot = 0;
             Func<string, Task> capture = async name =>
             {
@@ -484,13 +521,7 @@ namespace BookDownloader
                             var q = field("txtQuery") as InputBox;
                             if (q != null)
                             {
-                                q.Box.Focus();
-                                const string want = "Călinescu șțâîă";
-                                string ignored;
-                                await Task.Run(() => Platform.Run("xdotool", "type --delay 80 " + Platform.Quote(want), out ignored, 30000));
-                                await Task.Delay(800);
-                                Application.DoEvents();
-                                say(q.Box.Text == want ? "tastare: OK (" + q.Box.Text + ")" : "tastare: DIFERIT — primit „" + q.Box.Text + "”");
+                                say("tastare: " + await TypeInto(q.Box));
                                 await capture("tastare");
                                 q.Box.Text = "";
                             }

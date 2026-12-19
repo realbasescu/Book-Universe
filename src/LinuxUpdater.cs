@@ -34,7 +34,7 @@ namespace BookDownloader
             using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 cts.CancelAfter(TimeSpan.FromSeconds(20));
-                var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/" + Updater.Repo + "/releases?per_page=40");
+                var req = Http.GitHubApi("https://api.github.com/repos/" + Updater.Repo + "/releases?per_page=40");
                 req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
                 using (var resp = await client.SendAsync(req, cts.Token))
                 {

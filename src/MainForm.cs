@@ -2575,7 +2575,7 @@ namespace BookDownloader
                        "Verifică disponibilitatea în librăriile și anticariatele din România și din străinătate.\n\n" +
                        "Bazat pe ideea și logica proiectului open-source totallynotdavid/books (licență MIT). " +
                        "Respectă drepturile de autor și legislația din țara ta: descarcă doar ce ai dreptul să descarci.\n" +
-                       "Setările sunt salvate în %APPDATA%\\BookDownloader."
+                       "Setările sunt salvate în " + (Platform.IsLinux ? AppSettings.Dir.Replace(Platform.Home, "~") : "%APPDATA%\\BookDownloader") + "."
             };
             var link = new LinkLabel { Text = "github.com/totallynotdavid/books", Dock = DockStyle.Top, Height = S(26), LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent2, VisitedLinkColor = Theme.Accent, BackColor = Theme.Surface, LinkBehavior = LinkBehavior.HoverUnderline };
             link.LinkClicked += (s, e) => OpenUrl("https://github.com/totallynotdavid/books");

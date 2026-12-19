@@ -1,6 +1,6 @@
 # Book Downloader
 
-Aplicație Windows (cu installer) care caută și descarcă:
+Aplicație Windows (cu installer), cu versiuni pentru [Linux](#linux) și [Android](#android), care caută și descarcă:
 
 - **cărți** din bibliotecile online (Library Genesis, Memory of the World, Randombook, Anna's Archive, Internet Archive, Project Gutenberg, Open Library, Wikisource, Google Books), după titlu, autor, ISBN, serie sau editură (logica LibGen e preluată din [totallynotdavid/books](https://github.com/totallynotdavid/books), licență MIT);
 - **cărți și articole pe o temă**: tema scrisă în română se traduce automat în limbile alese (engleză, germană, franceză…) și se caută în cataloage și indexuri academice (Crossref, Google Books, Open Library, archive.org, OpenAlex, CORE, DOAJ);
@@ -109,6 +109,31 @@ powershell -ExecutionPolicy Bypass -File android\release-android.ps1 -NotesFile 
 ```
 
 Versiunea e în `android/version.properties` (`versionName` și `versionCode`, ambele mărite la fiecare release). APK-ul se semnează cu cheia din `android/signing/` (`release.jks` + `keystore.properties`), care **nu e în git**: păstrează o copie de siguranță. Fără aceeași cheie, telefoanele refuză actualizarea și aplicația trebuie dezinstalată și reinstalată. Harta din `android/app/src/main/assets/map/map.html` se generează din cea pentru Windows cu `python android/tools/patch-map.py`.
+
+## Linux
+
+Aceeași aplicație ca pe Windows, pentru Linux (release-urile `linux-vX.Y.Z`, începând cu 1.0.0, făcută din versiunea Windows 1.8.0). Merge pe Ubuntu, Debian, Linux Mint, Pop!_OS, Zorin, Fedora, Arch/Manjaro, openSUSE.
+
+**Instalare:** de pe pagina [Releases](../../releases) descarcă din ultimul release `linux-v…`:
+
+- Ubuntu, Debian, Mint și derivatele lor: `book-downloader_<versiune>_all.deb`, apoi `sudo apt install ./book-downloader_<versiune>_all.deb` (sau dublu-clic pe fișier);
+- orice altă distribuție: `BookDownloader-Linux-<versiune>.tar.gz`, dezarhivează-l și rulează `./install.sh` în folderul obținut. Scriptul instalează programele necesare din depozitul distribuției (cere parola) și pune aplicația în `~/.local/share/book-downloader`, cu scurtătură în meniul de aplicații.
+
+Aplicația pornește din meniu sau din terminal cu `book-downloader`.
+
+**Ce e diferit față de Windows:**
+
+- **OCR:** recunoașterea textului din cărțile scanate se face cu **Tesseract** (cu Poppler pentru paginile PDF). Nu mai e nevoie de pachetele de limbi ale Windows: Setări → Limbi instalează limbile din distribuție (`tesseract-ocr-ron` etc.) sau, dacă distribuția nu le are, le descarcă de la proiectul Tesseract. Chiar dacă pe același calculator există și Windows, OCR-ul și dicționarele lui nu pot fi folosite din Linux (sunt componente ale sistemului Windows, nu fișiere de sine stătătoare), iar Tesseract dă rezultate la fel de bune pentru română.
+- **Dicționarele** pentru corectarea textului recunoscut: Hunspell (`hunspell-ro` etc.) sau dicționarele LibreOffice descărcate de aplicație.
+- **Calibre** (conversiile MOBI, AZW3, FB2…): aplicația îl instalează singură, din arhiva oficială de pe GitHub (verificată după SHA-256), în folderul ei, fără drepturi de administrator; rezerva e pachetul distribuției. **DjVuLibre** pentru cărțile DJVU vine din distribuție.
+- **Harta** se deschide în browserul tău, de la o adresă locală (doar pe calculatorul tău); cu aplicația schimbă mesaje la fel ca pe Windows (căutare, locuri verzi după Disponibilitate, adăugarea unui loc).
+- **Browserul intern ascuns** pentru paginile de librării care au nevoie de JavaScript: Chromium, Google Chrome, Edge, Brave sau Vivaldi, dacă unul e instalat.
+- **Scanarea antivirus:** ClamAV (dacă e instalat) în loc de Microsoft Defender; fișierele descărcate primesc adresa de proveniență ca atribut (ca în Firefox/Chrome).
+- Setările sunt în `~/.config/BookDownloader`, cărțile implicit în `~/Descărcări/Book Downloader` (folderul Descărcări al sistemului).
+
+**Actualizări:** aplicația caută cel mai nou release `linux-vX.Y.Z` și se actualizează singură (pachetul .deb cu `apt`, după parola de administrator, sau arhiva .tar.gz în folderul ei), după verificarea SHA-256. Release-urile Linux sunt marcate „nu cel mai recent”, ca aplicația Windows să-și găsească în continuare versiunile ei.
+
+**Build** (pe Linux, cu `mono-complete`, `dpkg-dev`, `python3-fonttools`): `sh linux/build.sh` → `dist/linux/`. Codul e același cu cel pentru Windows (`src/*.cs`, compilat cu simbolul `LINUX`), plus `src/Linux/` (harta, browserul intern, autotestul). Testele rulează pe GitHub Actions (`.github/workflows/linux.yml`): autotest (OCR, conversii, dicționare, hartă), tur cu capturi de ecran și instalarea pe Debian, Ubuntu, Fedora, Arch și openSUSE. Versiunea Linux e în `src/Linux/SelfTest.cs` (`AssemblyVersion`). Iconițele vin din Material Icons (licența Apache 2.0), puse în fontul `BookDownloaderIcons.ttf` cu `linux/make-icon-font.py`.
 
 ## Build
 

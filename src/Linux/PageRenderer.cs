@@ -24,7 +24,8 @@ namespace BookDownloader
         /// <summary>Câte pagini se încarcă în paralel (fiecare e un proces de browser).</summary>
         public const int Slots = 3;
 
-        static readonly string browser = FindBrowser();
+        static readonly List<string> candidates = FindBrowsers();
+        static volatile string browser = candidates.FirstOrDefault();
         static readonly SemaphoreSlim gate = new SemaphoreSlim(Slots);
         static readonly ConcurrentBag<int> freeProfiles = new ConcurrentBag<int>(Enumerable.Range(0, Slots));
 
@@ -40,16 +41,29 @@ namespace BookDownloader
 
         internal static void Fail() { failed = true; }
 
-        static string FindBrowser()
+        static List<string> FindBrowsers()
         {
+            var list = new List<string>();
             string custom = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_CHROMIUM");
-            if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) return custom;
+            if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) list.Add(custom);
             foreach (var n in new[] { "chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "microsoft-edge-stable", "microsoft-edge", "brave-browser", "vivaldi-stable" })
             {
                 string p = Platform.Which(n);
-                if (p != null) return p;
+                if (p == null) continue;
+                if (!list.Contains(p)) list.Add(p);
             }
-            return null;
+            return list;
+        }
+
+        /// <summary>Browserul curent nu poate porni (ex. sandbox-ul lui e blocat de sistem): trecem la următorul instalat.</summary>
+        static bool NextBrowser(string bad)
+        {
+            lock (candidates)
+            {
+                candidates.Remove(bad);
+                browser = candidates.FirstOrDefault();
+                return browser != null;
+            }
         }
 
         static string ProfileDir(int slot)
@@ -73,7 +87,19 @@ namespace BookDownloader
             if (!freeProfiles.TryTake(out slot)) slot = 0;
             try
             {
-                return await Task.Run(() => RenderCore(url, slot, ct, timeout), ct).ConfigureAwait(false);
+                return await Task.Run(() =>
+                {
+                    string used = browser;
+                    bool broken;
+                    var r = RenderCore(used, url, slot, ct, timeout, out broken);
+                    // un browser care se oprește imediat (cod de eroare, nimic întors) nu e folosit mai departe
+                    while (broken && NextBrowser(used))
+                    {
+                        used = browser;
+                        r = RenderCore(used, url, slot, ct, timeout, out broken);
+                    }
+                    return r;
+                }, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -82,14 +108,15 @@ namespace BookDownloader
             }
         }
 
-        static HttpResult RenderCore(string url, int slot, CancellationToken ct, TimeSpan timeout)
+        static HttpResult RenderCore(string exe, string url, int slot, CancellationToken ct, TimeSpan timeout, out bool broken)
         {
+            broken = false;
             int budget = (int)Math.Max(3000, Math.Min(12000, timeout.TotalMilliseconds - 4000));
             string args = "--headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --disable-sync " +
                           "--disable-background-networking --mute-audio --hide-scrollbars --blink-settings=imagesEnabled=false " +
                           "--user-agent=" + Platform.Quote(Http.UserAgent) + " --user-data-dir=" + Platform.Quote(ProfileDir(slot)) +
                           " --virtual-time-budget=" + budget + " --dump-dom " + Platform.Quote(url);
-            var psi = new ProcessStartInfo(browser, args)
+            var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8
@@ -99,7 +126,8 @@ namespace BookDownloader
                 using (var p = Process.Start(psi))
                 {
                     var o = p.StandardOutput.ReadToEndAsync();
-                    p.StandardError.ReadToEndAsync();
+                    var err = p.StandardError.ReadToEndAsync();
+                    var started = DateTime.UtcNow;
                     var end = DateTime.UtcNow + timeout;
                     while (!p.WaitForExit(200))
                     {
@@ -112,7 +140,15 @@ namespace BookDownloader
                     }
                     p.WaitForExit();
                     string html = o.Result ?? "";
-                    if (html.Trim().Length == 0) return new HttpResult { Error = "browserul nu a întors pagina (cod " + p.ExitCode + ")" };
+                    if (html.Trim().Length == 0)
+                    {
+                        string e = (err.Result ?? "").Trim();
+                        string last = e.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0 && !l.StartsWith("[end of stack", StringComparison.Ordinal)
+                            && !l.StartsWith("#", StringComparison.Ordinal)) ?? "";
+                        foreach (var l in e.Split('\n')) if (l.Contains("FATAL") || l.Contains("sandbox")) { last = l.Trim(); break; }
+                        broken = p.ExitCode != 0 && (DateTime.UtcNow - started).TotalSeconds < 15;
+                        return new HttpResult { Error = "browserul " + Path.GetFileName(exe) + " nu a întors pagina (cod " + p.ExitCode + ")" + (last.Length > 0 ? ": " + (last.Length > 220 ? last.Substring(0, 220) : last) : "") };
+                    }
                     return new HttpResult { Status = 200, Body = html, FinalUrl = url };
                 }
             }

@@ -10,4 +10,4 @@ Terminal=false
 Categories=Office;Education;Literature;
 Keywords=carte;cărți;ebook;epub;pdf;articol;bibliotecă;librărie;OCR;
 StartupNotify=true
-StartupWMClass=BookDownloader.exe
+StartupWMClass=BookDownloader

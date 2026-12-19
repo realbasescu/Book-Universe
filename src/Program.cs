@@ -46,7 +46,9 @@ namespace BookDownloader
                 foreach (var custom in CustomSpec.ParseAll(settings.CustomTheme)) Theme.SetCustom(custom);
                 Theme.Apply(settings.Theme, false);
                 ProviderStats.Load();
-                Application.Run(new MainForm(settings));
+                var main = new MainForm(settings);
+                LinuxWindow.SetClass(main);
+                Application.Run(main);
                 ProviderStats.Save(true);
             }
         }

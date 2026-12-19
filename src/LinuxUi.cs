@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -168,6 +170,95 @@ namespace BookDownloader
                 args = "--file-selection --save --confirm-overwrite --title=" + Platform.Quote(title) + " --filename=" + Platform.Quote(start) +
                        string.Concat(f.Select(x => " --file-filter=" + Platform.Quote(x.Key + " | " + string.Join(" ", x.Value))));
             return RunDialog(t, args, out result);
+        }
+    }
+
+    /// <summary>
+    /// Clasa ferestrei X11 (WM_CLASS): Mono nu o pune, iar fără ea meniul și bara de activități nu leagă fereastra
+    /// de scurtătura book-downloader.desktop (apare cu iconiță generică, separat de scurtătură).
+    /// </summary>
+    public static class LinuxWindow
+    {
+        public const string ResName = "book-downloader", ResClass = "BookDownloader";
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct XClassHint { public IntPtr res_name, res_class; }
+
+        [DllImport("libX11.so.6")] static extern int XSetClassHint(IntPtr display, IntPtr w, ref XClassHint hint);
+        [DllImport("libX11.so.6")] static extern int XFlush(IntPtr display);
+
+        public static void SetClass(Form f)
+        {
+            if (!Platform.IsLinux || f == null) return;
+            if (f.IsHandleCreated) Apply(f); else f.HandleCreated += (s, e) => Apply(f);
+        }
+
+        static void Apply(Form f)
+        {
+            try
+            {
+                var asm = typeof(Form).Assembly;
+                var x11 = asm.GetType("System.Windows.Forms.XplatUIX11");
+                var hwndType = asm.GetType("System.Windows.Forms.Hwnd");
+                if (x11 == null || hwndType == null) return;
+                var dispField = x11.GetField("DisplayHandle", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
+                if (dispField == null) return;
+                IntPtr display = (IntPtr)dispField.GetValue(null);
+                var hwnd = hwndType.GetMethod("ObjectFromHandle", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { f.Handle });
+                if (display == IntPtr.Zero || hwnd == null) return;
+                var hint = new XClassHint { res_name = Marshal.StringToHGlobalAnsi(ResName), res_class = Marshal.StringToHGlobalAnsi(ResClass) };
+                try
+                {
+                    foreach (var name in new[] { "whole_window", "client_window" })
+                    {
+                        var fld = hwndType.GetField(name, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                        if (fld == null) continue;
+                        IntPtr w = (IntPtr)fld.GetValue(hwnd);
+                        if (w != IntPtr.Zero) XSetClassHint(display, w, ref hint);
+                    }
+                    XFlush(display);
+                }
+                finally { Marshal.FreeHGlobal(hint.res_name); Marshal.FreeHGlobal(hint.res_class); }
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Culorile sistemului pentru Mono: barele de derulare, casetele de mesaje și controalele fără culori proprii
+    /// le iau din SystemColors (pe Windows le desenează sistemul, cu tema întunecată). Le punem culorile temei.
+    /// </summary>
+    public static class LinuxMonoColors
+    {
+        public static void Apply()
+        {
+            try
+            {
+                var kc = typeof(Color).Assembly.GetType("System.Drawing.KnownColors");
+                var upd = kc == null ? null : kc.GetMethod("Update", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (upd == null) return;
+                Action<KnownColor, Color> set = (k, c) => upd.Invoke(null, new object[] { (int)k, c.ToArgb() });
+                set(KnownColor.ScrollBar, Theme.Bg);
+                set(KnownColor.Control, Theme.Surface2);
+                set(KnownColor.ButtonFace, Theme.Surface2);
+                set(KnownColor.ControlLight, Theme.Mix(Theme.Surface2, Theme.Text, 0.12f));
+                set(KnownColor.ControlLightLight, Theme.Mix(Theme.Surface2, Theme.Text, 0.22f));
+                set(KnownColor.ButtonHighlight, Theme.Mix(Theme.Surface2, Theme.Text, 0.22f));
+                set(KnownColor.ControlDark, Theme.Border);
+                set(KnownColor.ButtonShadow, Theme.Border);
+                set(KnownColor.ControlDarkDark, Theme.Mix(Theme.Bg, Color.Black, 0.3f));
+                set(KnownColor.ControlText, Theme.Text);
+                set(KnownColor.Window, Theme.Surface);
+                set(KnownColor.WindowText, Theme.Text);
+                set(KnownColor.Highlight, Theme.Selection);
+                set(KnownColor.HighlightText, Theme.Text);
+                set(KnownColor.GrayText, Theme.Muted);
+                set(KnownColor.Info, Theme.Surface2);
+                set(KnownColor.InfoText, Theme.Text);
+                set(KnownColor.Menu, Theme.Surface);
+                set(KnownColor.MenuText, Theme.Text);
+            }
+            catch { }
         }
     }
 }

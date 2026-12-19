@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # doar pentru teste: limita API-ului GitHub fără token e comună tuturor mașinilor GitHub Actions
+  BOOKDOWNLOADER_GITHUB_TOKEN: ${{ github.token }}
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -23,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             mono-complete python3-fonttools dpkg-dev \
-            xvfb xauth openbox imagemagick xdotool x11-utils \
+            xvfb xauth openbox imagemagick xdotool x11-utils x11-xkb-utils \
             tesseract-ocr tesseract-ocr-ron tesseract-ocr-eng poppler-utils hunspell-ro \
             djvulibre-bin calibre zenity fonts-dejavu-core fonts-noto-core
 
@@ -42,6 +46,7 @@ jobs:
           convert -size 1240x1754 xc:white -font DejaVu-Serif -pointsize 56 -annotate +150+300 "Carte de test DjVu" \
             -pointsize 36 -annotate +150+420 "Pagina unu" -monochrome out/selftest/page.pbm
           cjb2 out/selftest/page.pbm out/selftest/test.djvu
+          for b in chromium google-chrome; do echo "== $b"; timeout 60 $b --headless=new --disable-gpu --dump-dom about:blank 2>&1 | tail -n 4 || true; done
           xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --selftest "$PWD/out/selftest" --net'
 
       - name: Turul aplicației (capturi de ecran)
@@ -50,6 +55,18 @@ jobs:
           mkdir -p out/tour
           cp out/selftest/*.pdf out/tour/ 2>/dev/null || true
           xvfb-run -a -s "-screen 0 1440x900x24" sh -c 'openbox >/dev/null 2>&1 & sleep 1; book-downloader --tour "$PWD/out/tour"'
+
+      - name: Tastarea diacriticelor (aranjamentele ro și us, modurile XIM)
+        if: always()
+        run: |
+          mkdir -p out
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
+            openbox >/dev/null 2>&1 & sleep 1
+            setxkbmap ro -variant std
+            for x in disabled over-the-spot on-the-spot root; do echo "== ro/$x"; MONO_WINFORMS_XIM_STYLE=$x book-downloader --typing || true; done
+            setxkbmap us
+            for x in disabled over-the-spot; do echo "== us/$x"; MONO_WINFORMS_XIM_STYLE=$x book-downloader --typing || true; done
+          ' 2>&1 | grep -v "^Gtk not found" | tee out/tastare.txt
 
       - name: Instalarea Calibre din arhiva oficială (ca din aplicație)
         if: always()

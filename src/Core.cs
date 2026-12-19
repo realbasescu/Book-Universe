@@ -320,6 +320,17 @@ namespace BookDownloader
             return (enc ?? Encoding.UTF8).GetString(bytes);
         }
 
+        /// <summary>O cerere către API-ul GitHub. Cu token doar dacă e dat în BOOKDOWNLOADER_GITHUB_TOKEN
+        /// (testele automate, unde limita de cereri fără token e comună tuturor); altfel ca până acum.</summary>
+        public static HttpRequestMessage GitHubApi(string url)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            string token = Environment.GetEnvironmentVariable("BOOKDOWNLOADER_GITHUB_TOKEN");
+            if (!string.IsNullOrEmpty(token) && url.StartsWith("https://api.github.com/", StringComparison.Ordinal))
+                req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            return req;
+        }
+
         public static Exception Inner(Exception ex)
         {
             while (ex.InnerException != null) ex = ex.InnerException;

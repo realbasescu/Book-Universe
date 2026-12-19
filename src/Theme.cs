@@ -286,6 +286,7 @@ namespace BookDownloader
             TextSoft = Hex(p.TextSoft); Muted = Hex(p.Muted); Accent = Hex(p.Accent); Accent2 = Hex(p.Accent2);
             Selection = Hex(p.Selection); Success = Hex(p.Success); Warning = Hex(p.Warning); Danger = Hex(p.Danger);
             OnAccent = Hex(p.OnAccent);
+            if (Platform.IsLinux) LinuxMonoColors.Apply();
             RadiusScale = p.Radius;
             float u = p.UiSize;
             UI = Pick(u, FontStyle.Regular, p.UiFonts);
