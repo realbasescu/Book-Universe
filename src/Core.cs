@@ -44,6 +44,7 @@ namespace BookDownloader
         public string LibraryCustomSpec = "";     // JSON pe o linie pentru modul de organizare personalizat („custom”)
         public string LibraryGroup = "author";
         public string DictNoticeOff = "";         // limbile pentru care anunțul „lipsește dicționarul” nu se mai arată (ro,fr,...)    // gruparea în tab-ul Descărcări (author, folder, none)
+        public int LibraryRepair;                 // ultima reparație automată a bibliotecii rulată (1 = titlurile articolelor JSTOR)
         public string LibrarySort = "date_desc";  // ordonarea implicită în tab-ul Descărcări (date_desc, date_asc, org, title, author, size)
 
         public static string Dir
@@ -110,6 +111,7 @@ namespace BookDownloader
                         else if (k == "LibrarySort" && v.Length > 0) s.LibrarySort = v;
                         else if (k == "LibraryGroup" && v.Length > 0) s.LibraryGroup = v;
                         else if (k == "DictNoticeOff") s.DictNoticeOff = v;
+                        else if (k == "LibraryRepair") int.TryParse(v, out s.LibraryRepair);
                         else if (k == "MaxParallelDownloads")
                         {
                             int n;
@@ -181,6 +183,7 @@ namespace BookDownloader
                 sb.AppendLine("LibrarySort=" + (LibrarySort ?? "date_desc"));
                 sb.AppendLine("LibraryGroup=" + (LibraryGroup ?? "author"));
                 sb.AppendLine("DictNoticeOff=" + (DictNoticeOff ?? ""));
+                sb.AppendLine("LibraryRepair=" + LibraryRepair);
                 // scriere sigură: întâi într-un fișier temporar, apoi înlocuire (o întrerupere nu lasă setările pe jumătate)
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);

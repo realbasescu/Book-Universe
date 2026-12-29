@@ -85,6 +85,9 @@ namespace MetadataDetector
         public string Extension = "";
         public long FileSize;
         public string FileDate = "";
+        /// <summary>Numele cu care a fost descărcat fișierul și adresa lui, dacă le știm (folosite doar la documentele JSTOR).</summary>
+        public string OriginalFileName = "";
+        public string SourceUrl = "";
         public int ExactPageCount;
         public string PageCountSource = "";
         public int PageCountConfidence;

@@ -68,6 +68,11 @@ namespace MetadataDetector
             if (doc.UsedOcr)
                 res.Trace.Add("[OCR] Folosit pe pagini selectate (" + doc.OcrLanguage + "), extrase " + doc.Pages.Count + " zone/pagini.");
 
+            // 0. Foaia de gardă JSTOR: îi citim datele și o scoatem din pagini (nu e pagina de titlu a lucrării)
+            JstorInfo jstor = null;
+            try { jstor = JstorCover.Extract(doc, s => IsPlausiblePersonName(s, true), res.Trace); }
+            catch (Exception ex) { res.Trace.Add("[JSTOR] " + ex.Message); }
+
             // 1. Clasificarea rolului fiecărei pagini
             ClassifyPages(doc.Pages);
             foreach (var p in doc.Pages)
@@ -106,9 +111,41 @@ namespace MetadataDetector
                     + "\", An=" + (cip.Year.HasValue ? cip.Year.Value.ToString() : "?") + ", Editura=\"" + cip.Publisher + "\"");
             }
 
+            // 5b. Early Journal Content: titlul și autorul din paginile articolului sau din numele original al fișierului
+            if (jstor != null && (!jstor.HasTitle || jstor.Authors.Count == 0))
+            {
+                string jl = DetectLanguageCode(allDocText, doc.Embedded, null);
+                JstorCover.FillFromArticlePages(jstor, doc.Pages, jl, s => IsPlausiblePersonName(s, true), res.Trace);
+                if (!string.IsNullOrEmpty(doc.OriginalFileName))
+                {
+                    var ofn = ParseFilename(doc.OriginalFileName);
+                    if (!jstor.HasTitle && !ofn.IsOpaqueSlug && IsGoodTitle(ofn.Title)) jstor.Title = ofn.Title;
+                    if (jstor.Authors.Count == 0 && ofn.Authors.Count > 0) { jstor.Authors.AddRange(ofn.Authors); jstor.AuthorSource = "Nume original"; }
+                    if (!jstor.Year.HasValue && ofn.Year.HasValue) jstor.Year = ofn.Year;
+                }
+                JstorCover.FillJournalFromHeaders(jstor, doc.Pages);
+                JstorCover.FillAuthorFromSignature(jstor, doc.Pages, jl, s => IsPlausiblePersonName(s, false), res.Trace);
+            }
+
             // 6. Căutare online autoritativă (DOI / ISBN / verificare candidat)
             OnlineBookHit onlineHit = null;
-            if (online != null)
+            if (online != null && jstor != null)
+            {
+                // DOI-ul articolelor JSTOR se deduce din numărul lor; îl păstrăm doar dacă răspunsul descrie chiar articolul
+                string jd = !string.IsNullOrEmpty(jstor.Doi) ? jstor.Doi : res.Doi;
+                if (!string.IsNullOrEmpty(jd) && !jstor.IsChapter)
+                {
+                    var hit = online.LookupByDoi(jd);
+                    if (JstorCover.Matches(hit, jstor, new HashSet<string>(TextUtil.ContentWords(allDocText), StringComparer.Ordinal)))
+                    {
+                        onlineHit = hit;
+                        res.Doi = jd;
+                        res.Trace.Add("[Online DOI JSTOR] " + hit.Source + ": \"" + hit.Title + "\" | " + string.Join(", ", hit.Authors) + " (" + hit.Year + ")");
+                    }
+                    else res.Trace.Add("[Online DOI JSTOR] " + jd + (hit == null ? ": fără răspuns." : ": alt articol (\"" + hit.Title + "\"), ignorat."));
+                }
+            }
+            else if (online != null)
             {
                 if (!string.IsNullOrEmpty(res.Doi))
                 {
@@ -167,7 +204,7 @@ namespace MetadataDetector
             CleanAuthorList(rhAuthors, repairCtx);
 
             // Verificare online pe bază de candidat (când lipsește ISBN/DOI și avem titlu + autor/doc)
-            if (online != null && onlineHit == null)
+            if (online != null && onlineHit == null && jstor == null)
             {
                 string candT = !string.IsNullOrEmpty(layoutTitle) ? layoutTitle
                              : (cip != null && !string.IsNullOrEmpty(cip.Title)) ? cip.Title
@@ -237,6 +274,22 @@ namespace MetadataDetector
 
             foreach (var ts in titleSignals) ts.Value = MetaTextRepair.SanitizeChars(ts.Value);
             var bestTitle = PickBestTitle(titleSignals, fn, onlineHit, cip, res.Trace);
+            if (jstor != null)
+            {
+                // titlul tipărit pe foaia JSTOR e exact; la foile scanate (OCR) sau fără date preferăm forma verificată online
+                bool preferOnline = onlineHit != null && IsGoodTitle(onlineHit.Title) && (!jstor.TitleFromCover || jstor.FromOcr);
+                string jt = preferOnline ? onlineHit.Title : jstor.Title;
+                if (IsGoodTitle(jt) || (jstor.TitleFromCover && jt.Length >= 3))
+                {
+                    bestTitle = new Signal<string>
+                    {
+                        Value = TextUtil.NormalizeHeadingCase(MetaTextRepair.SanitizeChars(jt)),
+                        Confidence = preferOnline || jstor.TitleFromCover ? 97 : 86,
+                        Source = preferOnline ? "Online:" + onlineHit.Source : jstor.TitleFromCover ? "Foaie JSTOR" : "Prima pagină (JSTOR)"
+                    };
+                    res.Trace.Add("[Fusion Title] JSTOR: \"" + bestTitle.Value + "\" (" + bestTitle.Source + ").");
+                }
+            }
             if (bestTitle != null)
             {
                 res.Title = bestTitle.Value;
@@ -289,6 +342,19 @@ namespace MetadataDetector
             foreach (var asg in authorSignals) { asg.Value = new List<string>(asg.Value); CleanAuthorList(asg.Value, repairCtx); }
             authorSignals.RemoveAll(a => a.Value.Count == 0);
             var bestAuth = PickBestAuthors(authorSignals, res.Title, res.Trace);
+            if (jstor != null)
+            {
+                bool cover = jstor.TitleFromCover && jstor.Authors.Count > 0;
+                var ja = cover || onlineHit == null || onlineHit.Authors.Count == 0 ? jstor.Authors : onlineHit.Authors;
+                var names = ja.Select(a => NormalizeDisplayAuthor(a)).Where(a => a.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (names.Count > 0)
+                    bestAuth = new Signal<List<string>>
+                    {
+                        Value = names,
+                        Confidence = cover || ja != jstor.Authors ? 97 : 84,
+                        Source = ja != jstor.Authors ? "Online:" + onlineHit.Source : cover ? "Foaie JSTOR" : jstor.AuthorSource
+                    };
+            }
             if (bestAuth != null)
             {
                 res.Authors.AddRange(bestAuth.Value);
@@ -303,7 +369,9 @@ namespace MetadataDetector
 
             // Curățăm titlul dacă cumva include numele autorului la început ("Platon - Phaidon" sau "Karl Popper ...")
             res.Title = StripRedundantAuthorFromTitle(res.Title, res.Authors);
-            res.Title = RepairTitleSafe(res.Title, repairCtx, res.Trace);
+            // titlul scris digital pe foaia JSTOR nu are greșeli de scanare; corectura ar strica nume străine („Plotin” → „Plot”)
+            if (jstor == null || jstor.FromOcr || !jstor.TitleFromCover)
+                res.Title = RepairTitleSafe(res.Title, repairCtx, res.Trace);
             if (!string.IsNullOrEmpty(res.Title) && char.IsLower(res.Title[0]))
                 res.Title = char.ToUpper(res.Title[0], CultureInfo.GetCultureInfo("ro-RO")) + res.Title.Substring(1);
 
@@ -329,6 +397,10 @@ namespace MetadataDetector
                     yearSignals.Add(new Signal<int?> { Value = emb.Year, Confidence = c, Source = emb.Source });
                 }
             }
+            // data PDF-ului JSTOR e data descărcării, nu a apariției: fără an sigur mai bine lipsește
+            if (jstor != null) yearSignals.RemoveAll(s => !s.Source.StartsWith("Online", StringComparison.Ordinal));
+            if (jstor != null && jstor.Year.HasValue)
+                yearSignals.Add(new Signal<int?> { Value = jstor.Year, Confidence = 97, Source = jstor.TitleFromCover ? "Foaie JSTOR" : "Nume original" });
             var bestYear = yearSignals.OrderByDescending(s => s.Confidence).FirstOrDefault();
             if (bestYear != null)
             {
@@ -353,11 +425,26 @@ namespace MetadataDetector
                 fn.Publisher,
                 embPublisher));
             bool bookHasIsbnPages = !string.IsNullOrEmpty(res.Isbn) && res.PageCount >= 80;
-            res.IsArticle = !bookHasIsbnPages && (!string.IsNullOrEmpty(res.Doi) || (onlineHit != null && onlineHit.IsArticle)
+            if (jstor != null)
+            {
+                // la articole „editura” afișată e revista, ca la rezultatele Crossref
+                string jp = FirstNonEmpty(jstor.Journal, onlineHit != null ? onlineHit.Publisher : "", jstor.Publisher);
+                if (jp.Length > 0) res.Publisher = jp;
+            }
+            res.IsArticle = jstor != null ? !jstor.IsChapter : !bookHasIsbnPages && (!string.IsNullOrEmpty(res.Doi) || (onlineHit != null && onlineHit.IsArticle)
                 || doc.Pages.Any(p => p.Role == PageRole.ArticleFirst));
 
             // 12b. Câmpuri bibliografice extinse (editură, oraș, traducător, editor, ediție, volum, serie, limbă, an original, CDU, subiecte, subtitlu, tip)
             ExtractRichBookFields(doc, res, cip, fn, onlineHit, allDocText);
+            if (jstor != null)
+            {
+                if (jstor.Volume.Length > 0) res.Volume = jstor.Volume;
+                res.OriginalYear = null;   // anii din note nu sunt „ediția originală” a articolului
+                res.Edition = "";
+                res.Translators.Clear();
+                res.Editors.Clear();
+                if (jstor.IsChapter) res.DocumentType = "Capitol / Extras";
+            }
             try { res.Publisher = MetaTextRepair.RepairPublisher(res.Publisher, repairCtx); } catch { res.Publisher = MetaTextRepair.SanitizeChars(res.Publisher ?? ""); }
 
             // 13. Scor global de încredere și nume propus
@@ -1897,6 +1984,7 @@ namespace MetadataDetector
             string c = CleanTitleString(t);
             if (c.Length < 3) return false;
             if (MetaTextRepair.LooksLikeProse(c)) return false;
+            if (JstorCover.IsBoilerplate(c)) return false;
             // foaia de gardă JSTOR / date de revistă, nu titlul lucrării („Source: The Philosophical Review, Vol. 71, No. 1 ...”)
             if (Regex.IsMatch(c, @"^(?:Source|Author\(s\)|Reviewed works?\(s\)|Published by|Stable URL|Accessed|Your use of)\s*:", RegexOptions.IgnoreCase)) return false;
             if (Regex.IsMatch(c, @"\bVol(?:ume)?\.?\s*\d+\s*,\s*(?:No|Nr|Issue)\.?\s*\d+", RegexOptions.IgnoreCase)) return false;

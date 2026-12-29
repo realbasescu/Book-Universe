@@ -334,6 +334,96 @@ namespace BookDownloader
                     BeginInvokeSafe(() => RebuildLibraryList());
             });
             RebuildLibraryList();
+            RepairJstorEntriesOnce();
+        }
+
+        static MetadataDetector.DetectedMetadata DetectEntryMetadata(LibraryEntry entry, string full,
+            MetadataDetector.OcrMode ocrMode, MetadataDetector.WinRtPdfOcrWorker ocrWorker, MetadataDetector.OnlineLookup online)
+        {
+            var extract = MetadataDetector.DocumentReader.Read(full, ocrMode, ocrWorker, 8, 2);
+            // numele original și adresa spun autorul și numărul JSTOR când foaia de gardă nu le are
+            extract.OriginalFileName = Path.GetFileName(entry.OriginalRelPath ?? "");
+            extract.SourceUrl = entry.BrowserUrl ?? "";
+            return MetadataDetector.MetadataAnalyzer.Analyze(extract, online, null);
+        }
+
+        const string ManualMeta = "editat manual";
+        bool jstorRepairRunning;
+
+        /// <summary>Titlul și autorul sunt încă cele puse de detecția automată? (până la 1.8 o editare de mână nu lăsa semn, dar numele propus rămânea cel vechi)</summary>
+        static bool MetadataUntouched(LibraryEntry e)
+        {
+            if (e.MetaSources == ManualMeta) return false;
+            Func<string, string> compact = x => Regex.Replace(MetadataDetector.TextUtil.Fold(x ?? ""), "[^a-z0-9]", "");
+            string sug = compact(e.SuggestedFileName), title = compact(e.Title);
+            if (sug.Length == 0 || title.Length == 0) return true;
+            if (sug.IndexOf(title.Substring(0, Math.Min(40, title.Length)), StringComparison.Ordinal) < 0) return false;
+            // numele propus fără autor („Titlu (2008, 12 pag.)”) nu spune nimic despre autorul scris între timp
+            return e.Authors.Count == 0 || (e.SuggestedFileName ?? "").IndexOf(" - ", StringComparison.Ordinal) < 0
+                || sug.IndexOf(compact(e.Authors[0]), StringComparison.Ordinal) >= 0;
+        }
+
+        /// <summary>
+        /// Versiunile până la 1.8 luau titlul articolelor JSTOR de pe foaia adăugată de JSTOR („Early Journal Content on JSTOR…”).
+        /// O singură dată, în fundal, recitim lucrările detectate automat și le corectăm pe cele care au o asemenea foaie.
+        /// </summary>
+        void RepairJstorEntriesOnce()
+        {
+            if (settings.LibraryRepair >= 1 || jstorRepairRunning) return;
+            jstorRepairRunning = true;
+            string root = settings.DownloadFolder, mode = settings.LibraryOrganization;
+            Task.Run(() =>
+            {
+                int repaired = 0;
+                string lastTitle = "", lastPath = "";
+                try
+                {
+                    Thread.Sleep(6000);   // întâi pornește aplicația
+                    var cands = LibraryStore.Snapshot().Where(e => e.MetaDetected && MetadataUntouched(e) && (e.PageCount <= 0 || e.PageCount <= 150)
+                        && (e.CurrentRelPath ?? "").EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                        && (e.MetaSources ?? "").IndexOf("JSTOR", StringComparison.Ordinal) < 0).ToList();
+                    var online = new MetadataDetector.OnlineLookup(Path.Combine(AppSettings.Dir, "metadata-cache"));
+                    using (var ocr = new MetadataDetector.WinRtPdfOcrWorker())
+                        foreach (var entry in cands)
+                        {
+                            if (IsDisposed || !string.Equals(root, settings.DownloadFolder, StringComparison.OrdinalIgnoreCase)) return;
+                            string full = LibraryStore.FullPathOf(root, entry);
+                            if (string.IsNullOrEmpty(full) || !File.Exists(full)) continue;
+                            try
+                            {
+                                if (!MetadataDetector.JstorCover.HasCover(MetadataDetector.DocumentReader.Read(full, MetadataDetector.OcrMode.Auto, ocr, 1, 0))) continue;
+                                string oldTitle = entry.Title, oldStem = Path.GetFileNameWithoutExtension(entry.SuggestedFileName ?? "");
+                                var det = DetectEntryMetadata(entry, full, MetadataDetector.OcrMode.Auto, ocr, online);
+                                if (det.TitleConfidence < 80 || string.IsNullOrWhiteSpace(det.Title)) continue;
+                                entry.ApplyDetectedMetadata(det);
+                                // fișierul se redenumește doar dacă numele lui a fost pus tot de aplicație
+                                string stem = Path.GetFileNameWithoutExtension(full);
+                                string err;
+                                if ((!string.IsNullOrEmpty(mode) && mode != "none")
+                                    || (oldStem.Length > 3 && string.Equals(LibraryOrganizer.SafeSegment(oldStem, 200), stem, StringComparison.OrdinalIgnoreCase)))
+                                    LibraryStore.RenameEntryToSuggested(root, entry, mode, out err);
+                                if (lastTitle.Length == 0 || oldTitle != entry.Title) lastTitle = entry.Title;
+                                lastPath = LibraryStore.FullPathOf(root, entry);
+                                repaired++;
+                                LibraryStore.Save();
+                            }
+                            catch { }
+                        }
+                    online.SaveCache();
+                    settings.LibraryRepair = 1;
+                    BeginInvokeSafe(() =>
+                    {
+                        settings.Save();
+                        if (repaired == 0) return;
+                        RebuildLibraryList();
+                        string what = repaired == 1 ? "Un articol JSTOR are acum titlul corect" : repaired + " articole JSTOR au acum titlul, autorul și anul corecte";
+                        SetStatus(what + ".", Tone.Success);
+                        ShowToast(GCheck, Theme.Success, what, repaired == 1 ? lastTitle : "De exemplu: " + lastTitle, lastPath);
+                    });
+                }
+                catch { }
+                finally { jstorRepairRunning = false; }
+            });
         }
 
         void RestartWatchers()
@@ -1005,6 +1095,7 @@ namespace BookDownloader
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 e.Title = tTitle.Text.Trim();
                 e.Authors = AuthorParser.Parse(tAuthors.Text.Trim(), "");
+                e.MetaSources = ManualMeta;   // corecturile automate nu mai ating o lucrare editată de mână
                 e.IsArticle = cmbKind.SelectedIndex == 1;
                 e.Venue = tVenue.Text.Trim();
                 e.City = tCity.Text.Trim();
@@ -1264,8 +1355,7 @@ namespace BookDownloader
 
                                     try
                                     {
-                                        var extract = MetadataDetector.DocumentReader.Read(full, ocrMode, ocrWorker, 8, 2);
-                                        var det = MetadataDetector.MetadataAnalyzer.Analyze(extract, online, null);
+                                        var det = DetectEntryMetadata(entry, full, ocrMode, ocrWorker, online);
                                         if (det.UsedOcr) ocrCount++;
                                         entry.ApplyDetectedMetadata(det);
                                         enriched++;
