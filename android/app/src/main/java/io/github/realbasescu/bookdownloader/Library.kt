@@ -612,11 +612,13 @@ object AndroidMetadataReader {
                 s = s.removeRange(mEd.range).trim()
                 changed = true
             }
-            val mYr = Regex("\\s*\\((\\d{4})\\)\\s*$").find(s)
+            // „(1919)” sau, cum scrie versiunea Windows, „(1919, 20 pag.)”
+            val mYr = Regex("\\s*\\((\\d{4})(,\\s*\\d+\\s*pag\\.?)?\\)\\s*$").find(s)
             if (mYr != null) {
                 val y = mYr.groupValues[1].toIntOrNull() ?: 0
                 if (y in 1450..2035) {
-                    if (yr == 0) yr = y
+                    // anul pus de aplicație în nume e al lucrării; cel din PDF poate fi al scanării
+                    if (yr == 0 || mYr.groupValues[2].isNotEmpty()) yr = y
                     s = s.removeRange(mYr.range).trim()
                     changed = true
                 }
@@ -798,7 +800,8 @@ object AndroidMetadataReader {
             val parsed = parseAuthorList(it)
             if (parsed.isNotEmpty()) meta.authors = parsed
         }
-        pdfInfo(all, "CreationDate")?.let { cd ->
+        // data creării PDF-ului e adesea cea a scanării: contează doar dacă numele fișierului nu spune anul
+        if (meta.year == 0) pdfInfo(all, "CreationDate")?.let { cd ->
             Regex("D:(19\\d\\d|20\\d\\d)").find(cd)?.groupValues?.get(1)?.toIntOrNull()?.let { meta.year = it }
         }
         if (meta.doi.isEmpty()) {
@@ -1537,7 +1540,7 @@ object LibraryStore {
             pageCount = meta?.optInt("pages") ?: 0, contentHash = sha256,
         )
         val (uri, name) = DownloadManager.publish(part, fileName)
-        val item = DownloadItem(name, from, isBook = !e.isArticle, meta = e).apply { total = size }
+        val item = DownloadItem(name, from, isBook = meta?.has("article") == true && !e.isArticle, meta = e).apply { total = size }
         registerFinishedDownload(item, uri, name)
         return PhoneReceiver.Received((item.meta ?: e).displayTitle(), already = false)
     }
