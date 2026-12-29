@@ -17,6 +17,16 @@
     <!-- Android 11+: acces direct la folderul Download al browserului fără restricția de subdosar (APK GitHub) -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
+    <!-- „Primește”: cărți trimise direct de pe calculator, prin rețeaua locală sau prin Bluetooth (se cere abia când e folosit) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+
     <!-- deschiderea fișierelor, a paginilor și a hărților în alte aplicații (Android 11+) -->
     <queries>
         <intent>

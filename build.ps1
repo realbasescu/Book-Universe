@@ -24,6 +24,11 @@ $sources = Get-ChildItem (Join-Path $root "src") -Filter *.cs | ForEach-Object {
 # harta (pagina Hartă): WebView2 (Microsoft, din NuGet Microsoft.Web.WebView2) + Leaflet + MapLibre, pagina și instantaneul OpenStreetMap, ca resurse în exe
 $wv2 = Join-Path $root "lib\WebView2"
 $mapAssets = @("map.html", "leaflet.js", "leaflet.css", "maplibre-gl.js", "maplibre-gl.css", "leaflet-maplibre-gl.js", "bookshops-osm.json")
+# panoul „Partajare” din Windows (WinShare.cs): descrierile WinRT aflate în orice Windows 10/11 și puntea lor din .NET Framework
+$fw = Split-Path $csc
+$winmd = Join-Path $env:WINDIR "System32\WinMetadata"
+$winrt = @("Windows.ApplicationModel.winmd", "Windows.Foundation.winmd", "Windows.Storage.winmd") | ForEach-Object { "/r:$(Join-Path $winmd $_)" }
+$winrt += @("System.Runtime.dll", "System.Runtime.InteropServices.WindowsRuntime.dll", "System.Runtime.WindowsRuntime.dll") | ForEach-Object { "/r:$(Join-Path $fw $_)" }
 $cscArgs = @(
     "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+", "/codepage:65001", "/utf8output",
     "/out:$exe",
@@ -31,9 +36,9 @@ $cscArgs = @(
     "/win32manifest:$(Join-Path $root 'assets\app.manifest')",
     "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
     "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll",
-    "/r:System.IO.Compression.dll", "/r:System.Xml.dll", "/r:System.Xml.Linq.dll",
+    "/r:System.IO.Compression.dll", "/r:System.Xml.dll", "/r:System.Xml.Linq.dll", "/r:System.Numerics.dll",
     "/r:$(Join-Path $wv2 'Microsoft.Web.WebView2.Core.dll')", "/r:$(Join-Path $wv2 'Microsoft.Web.WebView2.WinForms.dll')"
-) + ($mapAssets | ForEach-Object { "/resource:$(Join-Path $root "assets\map\$_"),$_" }) + $sources
+) + $winrt + ($mapAssets | ForEach-Object { "/resource:$(Join-Path $root "assets\map\$_"),$_" }) + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "Compilarea a eșuat." }
 Copy-Item (Join-Path $root "assets\app.config") (Join-Path $app "BookDownloader.exe.config") -Force

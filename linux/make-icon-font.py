@@ -24,6 +24,8 @@ MAP = {
     # din pagina hărții
     0xE70F: "edit", 0xE710: "add", 0xE738: "remove", 0xE715: "mail", 0xE717: "phone", 0xE80F: "home",
     0xE823: "schedule", 0xE8BD: "chat", 0xE8F0: "directions",
+    # trimiterea pe telefon
+    0xE702: "bluetooth", 0xE8EA: "smartphone",
 }
 
 FAMILY = "Book Downloader Icons"

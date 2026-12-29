@@ -74,6 +74,21 @@ Dacă nu se poate, aplicația oferă, doar la cerere, **rezerve** libere, descă
 
 Rezervele se pot șterge oricând din aceeași fereastră.
 
+### Trimiterea cărților și articolelor
+
+Clic dreapta pe una sau mai multe lucrări din Descărcări → **Trimite**:
+
+| Cale | Pentru cine |
+| --- | --- |
+| Pe telefon, în Book Downloader | Telefonul are aplicația: Descărcări → „Primește”. Merge prin rețeaua locală (cel mai rapid) sau, fără nicio rețea, prin Bluetooth. Lucrarea intră direct în biblioteca telefonului, cu titlul, autorul, anul și revista ei. |
+| Prin Bluetooth, către orice dispozitiv | Orice telefon Android sau calculator cu Bluetooth, fără nicio aplicație: apare întrebarea obișnuită „Accepți fișierul?”. Dacă telefonul refuză un tip de fișier (MOBI, DjVu…), acesta pleacă într-o arhivă .zip. iPhone-ul nu primește fișiere prin Bluetooth. |
+| Cu cod QR, prin Wi-Fi | Orice telefon (și iPhone) sau calculator din aceeași rețea: scanează codul cu camera și descarcă din browser. Pagina există doar cât e deschisă fereastra, la o adresă greu de ghicit. |
+| Prin altă aplicație | Panoul „Partajare” din Windows: WhatsApp, Partajare în apropiere, Phone Link etc. |
+| Prin e-mail | Mesaj nou cu fișierul atașat, în Outlook, Thunderbird etc. |
+| Copiază fișierul / pe un stick | Fișierul se lipește (Ctrl+V) în orice conversație sau se copiază în folderul ales. |
+
+Între aplicații, fișierele pleacă direct de pe un dispozitiv pe celălalt, fără internet și fără server la mijloc, criptate (Diffie-Hellman, AES-256, HMAC-SHA-256). Prima dată, ambele ecrane arată un cod de 4 cifre care trebuie să fie același; după aceea dispozitivele se recunosc singure.
+
 ### Avertizarea Windows la prima instalare
 
 Installerul nu e semnat digital, așa că la prima rulare Windows SmartScreen poate afișa „Windows a protejat computerul”: apasă „Mai multe informații” → „Rulează oricum”. Actualizările făcute din aplicație nu mai afișează avertizarea.
@@ -89,6 +104,8 @@ Aplicația există și pentru telefon (folderul `android/`, Kotlin + Jetpack Com
 **Instalare:** de pe pagina [Releases](../../releases) descarcă `BookDownloader-Android-<versiune>.apk` (release-urile `android-vX.Y.Z`) și deschide-l pe telefon. La prima instalare Android cere permisiunea „Instalează aplicații necunoscute” pentru browser sau managerul de fișiere.
 
 **Ce are:** fila **Bibliografie** (toată opera unui autor, cărți și articole, câte un card pe lucrare, cu limbile, formatele și sursele ei, ca în versiunea Windows); căutarea de cărți în trei moduri, ca în versiunea Windows: **precisă** (LibGen, Memory of the World, Randombook, Anna's Archive, Internet Archive, Gutenberg, Open Library, Wikisource în limbile alese, Google Books; corectează termenii scriși greșit), **tematică** (tema se traduce în limbile alese și se caută în Crossref, Google Books, Open Library, archive.org, LibGen, Gutenberg; pentru fișele fără fișier aplicația verifică singură LibGen) și **avansată** (pe tot internetul: textul integral de pe archive.org, Europeana, DuckDuckGo, cu fișierele verificate; jurnalul căutării și „Caută și în browser”). Aceeași carte din mai multe surse e un singur card, cu toate sursele (fișa ei arată exemplarele, ca să alegi); previzualizările (fragmentele de câteva pagini) sunt marcate separat. Filtre pentru **limba cărților** (cărțile fără limbă declarată sunt recunoscute după titlu), format, număr de rezultate și ordine. Fișa unei cărți: verificare în librării, căutare pe internet, WorldCat, copierea MD5. Fila **Librării**: **Disponibilitate** (aceleași anticariate, librării și edituri ca în versiunea Windows, cu orașe, ediție tipărită/electronică, stoc și preț) și **Hartă**. Articole după DOI și căutare de articole (Crossref, OpenAlex, CORE, DOAJ, cu limbile alese și traducerea temei; PDF liber → pagina articolului → Sci-Hub → biblioteci), oglinzile de pe open-slum.org, același motor de descărcare (viteze învățate, reluare cu HTTP Range, verificare MD5, verificarea tipului real al fișierului). Fișierele ajung în `Download/Book Downloader`. Descărcările continuă cu ecranul stins (serviciu în prim-plan); pe telefoanele care opresc agresiv aplicațiile din fundal, aplicația arată cum se scoate de la economisirea bateriei. Un DOI sau un titlu se poate trimite din browser: Partajează → Book Downloader.
+
+**Primește de pe calculator:** Descărcări → „Primește”, iar pe calculator clic dreapta pe lucrare → Trimite → „Pe telefon” (vezi [Trimiterea cărților și articolelor](#trimiterea-cărților-și-articolelor)). Pentru Bluetooth, prima dată apasă „Primește și prin Bluetooth” și acceptă ca telefonul să fie vizibil. Dacă rețeaua nu lasă calculatorul să găsească telefonul, scrie pe calculator adresa afișată pe telefon.
 
 **Harta:** harta detaliată nu vine în APK; se descarcă la cerere din Librării → Hartă (circa 65 MB, se poate șterge din Setări). După „Verifică disponibilitatea”, „Vezi pe hartă” arată cu verde locurile magazinelor care au cartea; din fișa unui magazin, „Vezi pe hartă unde se află” arată doar locurile lui.
 
@@ -112,7 +129,7 @@ Versiunea e în `android/version.properties` (`versionName` și `versionCode`, a
 
 ## Linux
 
-Aceeași aplicație ca pe Windows, pentru Linux (release-urile `linux-vX.Y.Z`, începând cu 1.0.0, făcută din versiunea Windows 1.8.0). Merge pe Ubuntu, Debian, Linux Mint, Pop!_OS, Zorin, Fedora, Arch/Manjaro, openSUSE.
+Aceeași aplicație ca pe Windows, pentru Linux (release-urile `linux-vX.Y.Z`, începând cu 1.0.0; 1.1.0 e făcută din versiunea Windows 1.9.0). Merge pe Ubuntu, Debian, Linux Mint, Pop!_OS, Zorin, Fedora, Arch/Manjaro, openSUSE.
 
 **Instalare:** de pe pagina [Releases](../../releases) descarcă din ultimul release `linux-v…`:
 
@@ -128,6 +145,7 @@ Aplicația pornește din meniu sau din terminal cu `book-downloader`.
 - **Calibre** (conversiile MOBI, AZW3, FB2…): aplicația îl instalează singură, din arhiva oficială de pe GitHub (verificată după SHA-256), în folderul ei, fără drepturi de administrator; rezerva e pachetul distribuției. **DjVuLibre** pentru cărțile DJVU vine din distribuție.
 - **Harta** se deschide în browserul tău, de la o adresă locală (doar pe calculatorul tău); cu aplicația schimbă mesaje la fel ca pe Windows (căutare, locuri verzi după Disponibilitate, adăugarea unui loc).
 - **Browserul intern ascuns** pentru paginile de librării care au nevoie de JavaScript: Chromium, Google Chrome, Edge, Brave sau Vivaldi, dacă unul e instalat.
+- **Trimiterea** pe telefon merge prin rețeaua locală și cu cod QR; Bluetooth folosește programul mediului de lucru (`gnome-bluetooth-sendto`, `blueman` sau `bluedevil`), iar e-mailul `xdg-email`.
 - **Scanarea antivirus:** ClamAV (dacă e instalat) în loc de Microsoft Defender; fișierele descărcate primesc adresa de proveniență ca atribut (ca în Firefox/Chrome).
 - Setările sunt în `~/.config/BookDownloader`, cărțile implicit în `~/Descărcări/Book Downloader` (folderul Descărcări al sistemului).
 

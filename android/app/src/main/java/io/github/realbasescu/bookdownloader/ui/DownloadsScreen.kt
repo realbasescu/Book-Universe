@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.MoveToInbox
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
@@ -165,6 +166,7 @@ fun DownloadsScreen() {
     var deleteFor by remember { mutableStateOf<LibraryEntry?>(null) }
     var showOrgDialog by remember { mutableStateOf(false) }
     var showDeviceScan by remember { mutableStateOf(false) }
+    var showReceive by remember { mutableStateOf(false) }
     var batteryTip by remember { mutableStateOf(!Settings.askedBattery && !ignoresBattery(ctx)) }
     var browserPermDismissed by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -226,7 +228,7 @@ fun DownloadsScreen() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Descărcări · Bibliotecă", style = MaterialTheme.typography.titleLarge)
+                    Text("Descărcări", style = MaterialTheme.typography.titleLarge)
                     Text(
                         buildString {
                             if (active > 0) append("$active în curs · ")
@@ -238,6 +240,11 @@ fun DownloadsScreen() {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                FilledTonalButton(onClick = { showReceive = true }, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    Icon(Icons.Outlined.MoveToInbox, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Primește")
                 }
                 IconButton(
                     onClick = {
@@ -262,11 +269,7 @@ fun DownloadsScreen() {
                     Icon(Icons.Outlined.Refresh, "Scanează folderul")
                 }
                 if (activeOrFailed.any { it.finished }) {
-                    TextButton(onClick = { DownloadManager.clearFinished() }) {
-                        Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Golește")
-                    }
+                    IconButton(onClick = { DownloadManager.clearFinished() }) { Icon(Icons.Outlined.DeleteSweep, "Golește descărcările încheiate") }
                 }
             }
 
@@ -439,6 +442,7 @@ fun DownloadsScreen() {
         )
     }
 
+    if (showReceive) ReceiveDialog(onDismiss = { showReceive = false })
     if (showDeviceScan) {
         DeviceScanDialog(onDismiss = { showDeviceScan = false })
     }

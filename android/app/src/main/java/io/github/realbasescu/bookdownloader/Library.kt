@@ -32,7 +32,7 @@ data class LibraryEntry(
     var uri: String = "",
     var currentRelPath: String = "",
     var originalRelPath: String = "",
-    var origin: String = "app", // "app" | "browser" | "manual" | "converted"
+    var origin: String = "app", // "app" | "browser" | "manual" | "converted" | "received"
     var source: String = "",
     var isArticle: Boolean = false,
     var title: String = "",
@@ -79,6 +79,7 @@ data class LibraryEntry(
         "browser" -> "descărcat în browser"
         "manual" -> "adăugat manual"
         "converted" -> "convertit în aplicație"
+        "received" -> if (source.isNotBlank()) "primit de pe $source" else "primit de pe calculator"
         else -> if (source.isNotBlank()) "descărcat în aplicație · $source" else "descărcat în aplicație"
     }
 
@@ -86,6 +87,7 @@ data class LibraryEntry(
         "browser" -> "descărcat în browser"
         "manual" -> "adăugat manual"
         "converted" -> "convertit"
+        "received" -> "primit de pe calculator"
         else -> "aplicație"
     }
 
@@ -873,7 +875,7 @@ object AndroidMetadataReader {
     }
 
     private fun looksJunkPdfTitle(t: String): Boolean =
-        Regex("^(untitled|microsoft word|document\\d*|slide\\s*\\d*|page\\s*\\d*|\\d+\\.pdf)$", RegexOption.IGNORE_CASE).containsMatchIn(t.trim())
+        Regex("^(ejc cover page|early journal content.*|jstor.*|untitled|microsoft word|document\\d*|slide\\s*\\d*|page\\s*\\d*|\\d+\\.pdf)$", RegexOption.IGNORE_CASE).containsMatchIn(t.trim())
 
     private fun firstText(doc: org.w3c.dom.Document, localName: String): String? {
         val nl = doc.getElementsByTagNameNS("*", localName)
@@ -1523,6 +1525,21 @@ object LibraryStore {
             list.add(base)
             saveAndPublishLocked(list)
         }
+    }
+
+    /** Un fișier primit de pe calculator ([PhoneReceiver]): intră în bibliotecă cu datele știute acolo (titlu, autori, revistă…). */
+    fun addReceived(part: File, fileName: String, size: Long, sha256: String, meta: JSONObject?, from: String): PhoneReceiver.Received {
+        findExactDuplicate("", size, sha256)?.let { part.delete(); return PhoneReceiver.Received(it.displayTitle(), already = true) }
+        val e = LibraryEntry(
+            origin = "received", source = from, isArticle = meta?.optBoolean("article") ?: false,
+            title = meta.str("title"), authors = meta.arr("authors").map { it.toString().trim() }.filter { it.isNotEmpty() }.toMutableList(),
+            year = meta?.optInt("year") ?: 0, venue = meta.str("venue"), language = meta.str("lang"), doi = meta.str("doi"), isbn = meta.str("isbn"),
+            pageCount = meta?.optInt("pages") ?: 0, contentHash = sha256,
+        )
+        val (uri, name) = DownloadManager.publish(part, fileName)
+        val item = DownloadItem(name, from, isBook = !e.isArticle, meta = e).apply { total = size }
+        registerFinishedDownload(item, uri, name)
+        return PhoneReceiver.Received((item.meta ?: e).displayTitle(), already = false)
     }
 
     fun changeOrganization(newMode: String, onDone: ((ReorgReport) -> Unit)? = null) {

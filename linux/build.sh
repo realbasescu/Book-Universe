@@ -24,7 +24,7 @@ done
 "$CSC" -target:winexe -optimize+ -codepage:65001 -define:LINUX -warn:1 -out:"$APP/BookDownloader.exe" \
     -r:System.dll -r:System.Core.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll \
     -r:System.Net.Http.dll -r:System.Web.Extensions.dll -r:System.IO.Compression.dll \
-    -r:System.Xml.dll -r:System.Xml.Linq.dll "$@"
+    -r:System.Xml.dll -r:System.Xml.Linq.dll -r:System.Numerics.dll "$@"
 echo "EXE: $APP/BookDownloader.exe"
 
 # 2. fontul de iconițe (Material Icons la codurile Segoe MDL2)

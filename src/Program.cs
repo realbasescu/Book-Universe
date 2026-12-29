@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCopyright("MIT")]
 #if !LINUX
 // Versiunea aplicației: singurul loc unde se schimbă (build.ps1 o dă și installerului).
-[assembly: AssemblyVersion("1.8.0.0")]
-[assembly: AssemblyFileVersion("1.8.0.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
 #endif
 [assembly: ComVisible(false)]
 

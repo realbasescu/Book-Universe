@@ -749,7 +749,7 @@ object DownloadManager {
     }
 
     /** Mută fișierul terminat în Download/Book Downloader (MediaStore pe Android 10+, fișier direct pe Android 8–9). */
-    private fun publish(part: File, name: String): Pair<String, String> {
+    internal fun publish(part: File, name: String): Pair<String, String> {
         val mime = FileSafety.mimeFor(FileNames.ext(name))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = app.contentResolver

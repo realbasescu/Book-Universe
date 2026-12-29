@@ -30,7 +30,7 @@ namespace BookDownloader
         Panel pageBooks, pageStores, pageArticles, pageBiblio, pageDownloads, pageMirrors, pageSettings;
         NavButton navBooks, navStores, navArticles, navBiblio, navDownloads, navMirrors, navSettings;
         NeonButton btnTheme;
-        readonly List<ContextMenuStrip> menus = new List<ContextMenuStrip>();
+        readonly List<ToolStripDropDownMenu> menus = new List<ToolStripDropDownMenu>();
         readonly List<Action> themeHooks = new List<Action>();   // controale cu culori derivate (amestecuri), recalculate la schimbarea temei
         StatusDot dotLibGen, dotSciHub, dotSlum;
         Card toast;
@@ -829,15 +829,28 @@ namespace BookDownloader
         {
             var m = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), BackColor = Theme.Surface2, ForeColor = Theme.Text, Font = Theme.UI, ShowImageMargin = false };
             menus.Add(m);
+            FillMenu(m, items);
+            return m;
+        }
+
+        /// <summary>Un element { text, acțiune } sau { text, object[][] } (submeniu); null = linie despărțitoare.</summary>
+        void FillMenu(ToolStripDropDownMenu m, object[][] items)
+        {
             foreach (var it in items)
             {
                 if (it == null) { m.Items.Add(new ToolStripSeparator()); continue; }
-                var action = (Action)it[1];
                 var mi = new ToolStripMenuItem((string)it[0]) { ForeColor = Theme.Text, Padding = new Padding(S(4), S(3), S(4), S(3)) };
-                mi.Click += (s, e) => action();
+                var action = it[1] as Action;
+                if (action != null) mi.Click += (s, e) => action();
+                else
+                {
+                    var sub = new ToolStripDropDownMenu { Renderer = m.Renderer, BackColor = Theme.Surface2, ForeColor = Theme.Text, Font = Theme.UI, ShowImageMargin = false };
+                    menus.Add(sub);
+                    FillMenu(sub, (object[][])it[1]);
+                    mi.DropDown = sub;
+                }
                 m.Items.Add(mi);
             }
-            return m;
         }
 
         static Color FormatColor(string ext)
@@ -1684,6 +1697,7 @@ namespace BookDownloader
             lvDownloads.ContextMenuStrip = DarkMenu(
                 new object[] { "Deschide fișierul", (Action)OpenSelectedFile },
                 new object[] { "Arată în folder", (Action)OpenFolder },
+                SendMenu(),
                 new object[] { "Convertește în alt format…", (Action)ConvertSelected },
                 new object[] { "Detectează metadate (primele pagini + OCR)…", (Action)(() => OpenMetadataDetectDialog(true)) },
                 new object[] { "Editează detalii (titlu, autor, tip, an…)", (Action)EditSelectedLibraryEntry },
@@ -2773,6 +2787,12 @@ namespace BookDownloader
             }
             e.TextColor = e.Item.Selected ? Theme.Accent : Theme.Text;
             base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = e.Item != null && e.Item.Selected ? Theme.Accent : Theme.Muted;
+            base.OnRenderArrow(e);
         }
 
         class DarkColors : ProfessionalColorTable

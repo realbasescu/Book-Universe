@@ -7,7 +7,9 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -15,8 +17,8 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using MetadataDetector;
 
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace BookDownloader
 {
@@ -29,7 +31,7 @@ namespace BookDownloader
     public static class LinuxSelfTest
     {
         /// <summary>Versiunea Windows din care e făcută această versiune Linux.</summary>
-        public const string BasedOnWindows = "1.8.0";
+        public const string BasedOnWindows = "1.9.0";
 
         public static bool Handle(string[] args)
         {
@@ -261,6 +263,21 @@ namespace BookDownloader
             rep.Check("Sniff: tipul real al fișierelor", () =>
                 FileSafety.ExtensionFor(pdf) == "pdf" && FileSafety.ExtensionFor(epub) == "epub" ? null : Fail("greșit"));
 
+            rep.Check("Trimiterea pe telefon: legătură criptată, cod, fișier identic", () => CheckTransfer(pdf, dir));
+            rep.Check("Trimiterea cu cod QR: pagina și descărcarea", () =>
+            {
+                using (var sv = new ShareServer(new List<TransferFile> { TransferFile.From(pdf, new Dictionary<string, object> { { "title", "Enigma Otiliei" } }) }))
+                using (var wc = new WebClient { Encoding = Encoding.UTF8, Proxy = null })
+                {
+                    string html = wc.DownloadString(sv.Url("127.0.0.1"));
+                    var m = System.Text.RegularExpressions.Regex.Match(html, "href=\"([^\"]+)\"");
+                    if (!m.Success || !html.Contains("Enigma Otiliei")) return Fail("pagina nu are linkul");
+                    rep.Line("    adrese locale: " + string.Join(", ", ShareServer.LocalAddresses().Select(a => a.Key + " (" + a.Value + ")")));
+                    return wc.DownloadData("http://127.0.0.1:" + sv.Port + m.Groups[1].Value).SequenceEqual(File.ReadAllBytes(pdf)) ? null : Fail("fișierul descărcat diferă");
+                }
+            });
+            rep.Line("  trimitere Bluetooth: " + (new[] { "bluetooth-sendto", "blueman-sendto", "bluedevil-sendfile" }.Select(Platform.Which).FirstOrDefault(x => x != null) ?? "—") + " · e-mail: " + (Platform.Which("xdg-email") ?? "—"));
+
             // ---- partea grafică: harta și browserul intern au nevoie de bucla de mesaje
             RunUi(rep, dir, net);
             rep.Line(rep.Failed == 0 ? "REZULTAT: totul a mers" : "REZULTAT: " + rep.Failed + " verificări au eșuat");
@@ -469,6 +486,43 @@ namespace BookDownloader
         }
 
         // ================================================================== turul cu capturi de ecran
+        /// <summary>Trimite un fișier prin protocolul telefonului către un receptor din același proces, prin rețeaua locală.</summary>
+        static string CheckTransfer(string file, string dir)
+        {
+            var pc = new TransferPeers(Path.Combine(dir, "peers-pc.json"));
+            var phone = new TransferPeers(Path.Combine(dir, "peers-telefon.json"));
+            var li = new TcpListener(IPAddress.Loopback, 0);
+            li.Start();
+            string phoneCode = null, pcCode = null;
+            var got = new MemoryStream();
+            var recv = Task.Run(() =>
+            {
+                using (var c = li.AcceptTcpClient())
+                using (var l = new SecureLink(c.GetStream(), false))
+                {
+                    l.Handshake(phone.MyId, "Telefon", 0, 0, id => "");
+                    phoneCode = l.Code;
+                    l.Say(SecureLink.READY, new byte[0]);
+                    while (true)
+                    {
+                        var f = l.Hear();
+                        if (f.Key == SecureLink.FINISH) return;
+                        if (f.Key == SecureLink.PIECE) got.Write(f.Value, 0, f.Value.Length);
+                        if (f.Key == SecureLink.END) l.Say(SecureLink.DONE, new byte[0]);
+                    }
+                }
+            });
+            try
+            {
+                new PhoneSender { ConfirmCode = (n, c) => { pcCode = c; return true; } }.Send(PhoneFinder.Connect("127.0.0.1", ((IPEndPoint)li.LocalEndpoint).Port, 3000),
+                    new FoundPhone { Name = "Telefon", Host = "127.0.0.1" }, new List<TransferFile> { TransferFile.From(file, null) }, pc, "Linux", CancellationToken.None);
+                recv.Wait(10000);
+            }
+            finally { li.Stop(); }
+            if (phoneCode == null || phoneCode != pcCode) return Fail("coduri diferite: " + phoneCode + " / " + pcCode);
+            return got.ToArray().SequenceEqual(File.ReadAllBytes(file)) ? null : Fail("fișierul primit diferă");
+        }
+
         static int RunTour(string dir)
         {
             Environment.SetEnvironmentVariable("BOOKDOWNLOADER_NO_BROWSER", "1");
@@ -557,6 +611,15 @@ namespace BookDownloader
                     string pdf = Directory.GetFiles(dir, "*.pdf").FirstOrDefault() ?? Directory.GetFiles(Path.GetDirectoryName(dir.TrimEnd('/')) ?? dir, "*.pdf", SearchOption.AllDirectories).FirstOrDefault();
                     if (pdf != null) dialog("converteste", () => t.GetMethod("ShowConvertDialog", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(main, new object[] { pdf }));
                     await Task.Delay(2500);
+                    if (pdf != null)
+                    {
+                        // ferestrele de trimitere din meniul click-dreapta
+                        var one = new List<TransferFile> { TransferFile.From(pdf, null) };
+                        dialog("trimite-telefon", () => t.GetMethod("SendToPhoneApp", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(main, new object[] { one }));
+                        await Task.Delay(1500);
+                        dialog("trimite-qr", () => t.GetMethod("SendByQr", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(main, new object[] { one }));
+                        await Task.Delay(1500);
+                    }
                     // alte teme
                     // ca butonul „Temă” din aplicație (recolorează și controalele existente)
                     var applyTheme = t.GetMethod("ApplyTheme", BindingFlags.NonPublic | BindingFlags.Instance);
